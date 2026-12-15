@@ -1,0 +1,54 @@
+{
+  "hits": [
+    {
+      "objectID": "50634426",
+      "title": "Launch HN: Versine (YC F26) – MCP to send and receive money",
+      "created_at": "2026-11-24T20:44:15Z",
+      "created_at_i": 1795553055,
+      "story_id": 50634426,
+      "_tags": [
+        "story",
+        "author_hn_user_1",
+        "story_50634426",
+        "launch_hn"
+      ],
+      "author": "hn_user_1",
+      "story_text": "Hi HN, we are the founders of Versine.<p>Try it at <a href=\"https:&#x2F;&#x2F;versine.example\">https:&#x2F;&#x2F;versine.example</a>"
+    },
+    {
+      "objectID": "50562320",
+      "title": "Launch HN: Onlook (YC W25) – An open-source developer tool for designers",
+      "url": "https://github.com/onlook-dev/onlook/",
+      "created_at": "2026-11-19T16:34:04Z",
+      "created_at_i": 1795106044,
+      "story_id": 50562320,
+      "_tags": [
+        "story",
+        "author_hn_user_2",
+        "story_50562320",
+        "launch_hn"
+      ],
+      "author": "hn_user_2",
+      "story_text": "Hi HN, we are the founders of Onlook.<p>Try it at <a href=\"https:&#x2F;&#x2F;onlook.example\">https:&#x2F;&#x2F;onlook.example</a>"
+    },
+    {
+      "objectID": "50339913",
+      "title": "Launch HN: Momentic (YC W24) – Agents that catch bugs by using your app",
+      "url": "https://momentic.ai/",
+      "created_at": "2026-11-02T17:05:25Z",
+      "created_at_i": 1793639125,
+      "story_id": 50339913,
+      "_tags": [
+        "story",
+        "author_hn_user_3",
+        "story_50339913",
+        "launch_hn"
+      ],
+      "author": "hn_user_3",
+      "story_text": "Hi HN, we are the founders of Momentic.<p>Try it at <a href=\"https:&#x2F;&#x2F;momentic.example\">https:&#x2F;&#x2F;momentic.example</a>"
+    }
+  ],
+  "nbHits": 3,
+  "page": 0,
+  "hitsPerPage": 10
+}

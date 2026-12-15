@@ -1,0 +1,54 @@
+{
+  "jobs": [
+    {
+      "jobId": "8228714003",
+      "title": "Software Engineer - Cloud",
+      "companyName": "AMP Sortation",
+      "companyDomain": "ampsortation.com",
+      "companySlug": "amp-robotics",
+      "companyStaffCount": 296,
+      "locations": [
+        "Louisville, Colorado",
+        "Portsmouth, Virginia"
+      ],
+      "remote": false,
+      "hybrid": false,
+      "timeStamp": "2026-12-10T16:11:28Z",
+      "applyUrl": "https://job-boards.greenhouse.io/ampsortation/jobs/8228714003?gh_src=cfab8d303us",
+      "url": "https://job-boards.greenhouse.io/ampsortation/jobs/8228714003"
+    },
+    {
+      "jobId": "8474576",
+      "title": "Senior AI Applications Engineer, Finance",
+      "companyName": "Instacart",
+      "companyDomain": "instacart.com",
+      "companySlug": "instacart",
+      "companyStaffCount": 25209,
+      "locations": [
+        "United States - Remote"
+      ],
+      "remote": true,
+      "hybrid": false,
+      "timeStamp": "2026-12-10T17:27:11Z",
+      "applyUrl": "https://instacart.careers/job/?gh_jid=8474576",
+      "url": "https://instacart.careers/job/?gh_jid=8474576"
+    },
+    {
+      "jobId": "7cbe930a-4d01-4ab0-9744-4d2778cf2d93",
+      "title": "Business Development, Acquiring Partner Success, New York City",
+      "companyName": "Klarna",
+      "companyDomain": "klarna.com",
+      "companySlug": "klarna",
+      "companyStaffCount": 3705,
+      "locations": [
+        "New York"
+      ],
+      "remote": false,
+      "hybrid": false,
+      "timeStamp": "2026-12-10T18:31:00.472000Z",
+      "applyUrl": "https://jobs.deel.com/klarna/job-details/7cbe930a-4d01-4ab0-9744-4d2778cf2d93/overview",
+      "url": "https://jobs.deel.com/klarna/job-details/7cbe930a-4d01-4ab0-9744-4d2778cf2d93/overview"
+    }
+  ],
+  "total": 11406
+}

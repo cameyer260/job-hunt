@@ -1,0 +1,70 @@
+[
+  {
+    "id": "2ad0ab10-34c3-410d-883b-8052864a95cd",
+    "text": "Forward Deployed Software Engineer, Internship - Commercial",
+    "categories": {
+      "commitment": "Internship",
+      "location": "Seoul, South Korea",
+      "team": "Delta",
+      "allLocations": [
+        "Seoul, South Korea"
+      ]
+    },
+    "createdAt": 1786369767811,
+    "country": "KR",
+    "workplaceType": "onsite",
+    "hostedUrl": "https://jobs.lever.co/palantir/2ad0ab10-34c3-410d-883b-8052864a95cd",
+    "applyUrl": "https://jobs.lever.co/palantir/2ad0ab10-34c3-410d-883b-8052864a95cd/apply"
+  },
+  {
+    "id": "774cf5c9-bf6a-4d77-bf60-d50ef1beb1a0",
+    "text": "Deployment Strategist, Internship",
+    "categories": {
+      "commitment": "Internship",
+      "location": "Paris, France",
+      "team": "Echo",
+      "allLocations": [
+        "Paris, France"
+      ]
+    },
+    "createdAt": 1778517108152,
+    "country": "FR",
+    "workplaceType": "onsite",
+    "hostedUrl": "https://jobs.lever.co/palantir/774cf5c9-bf6a-4d77-bf60-d50ef1beb1a0",
+    "applyUrl": "https://jobs.lever.co/palantir/774cf5c9-bf6a-4d77-bf60-d50ef1beb1a0/apply"
+  },
+  {
+    "id": "bd7766c4-6aea-4b37-8d47-a8864bb9bd69",
+    "text": "Finance Operator Intern",
+    "categories": {
+      "commitment": "Internship",
+      "location": "New York, NY",
+      "team": "Finance",
+      "allLocations": [
+        "New York, NY"
+      ]
+    },
+    "createdAt": 1793405734399,
+    "country": "US",
+    "workplaceType": "hybrid",
+    "hostedUrl": "https://jobs.lever.co/palantir/bd7766c4-6aea-4b37-8d47-a8864bb9bd69",
+    "applyUrl": "https://jobs.lever.co/palantir/bd7766c4-6aea-4b37-8d47-a8864bb9bd69/apply"
+  },
+  {
+    "id": "6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "text": "Administrative Business Partner",
+    "categories": {
+      "commitment": "Full-time",
+      "location": "Singapore, Singapore",
+      "team": "Administrative",
+      "allLocations": [
+        "Singapore, Singapore"
+      ]
+    },
+    "createdAt": 1786469891368,
+    "country": "SG",
+    "workplaceType": "hybrid",
+    "hostedUrl": "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd",
+    "applyUrl": "https://jobs.lever.co/palantir/6ed76ce8-4156-4b60-b120-403538bd66cd/apply"
+  }
+]

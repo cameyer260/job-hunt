@@ -1,0 +1,78 @@
+[paths]
+# Keep your tracker outside the source folder. Use an absolute path or start with ~/.
+# CSVs are created on demand. Write profile.md here before drafting outreach.
+data_dir = "~/job-hunt-data"
+# Directory checked for Simplify_Tracked_Jobs_*.csv exports
+downloads_dir = "~/Downloads"
+# Optional cache and log directories. See README.md for platform defaults.
+# cache_dir = "~/.cache/job-hunt"
+# state_dir = "~/.local/state/job-hunt"
+
+[cache]
+ttl_days = 7
+max_run_logs = 100
+
+[http]
+user_agent = "job-hunt/0.1 (contact: personal-job-search)"
+# Set your name and contact email before using SEC discovery (including populate and run).
+# The CLI sends this string in requests to SEC EDGAR.
+sec_user_agent = "Your Name you@example.com"
+request_delay_ms = 250
+max_concurrency = 6
+timeout_secs = 20
+
+# Default AI settings per task type.
+# Choose claude, codex, agy, pi, grok or cursor. Use job-hunt ai to preview.
+# Use --ai, --model and --effort for one command. Persist with job-hunt ai --save.
+# Leave model and effort as "" for provider defaults. Cursor needs a model for effort.
+[ai.extract]
+# Used for discover (Form D, RSS, HN), site team extraction, and scan (fuzzy dedupe tie-breaker)
+harness = "claude"
+model = "claude-sonnet-5-5"
+effort = "medium"
+
+[ai.brief]
+# Used for generating outreach/<slug>.md briefs
+harness = "claude"
+model = "claude-sonnet-5-5"
+effort = "high"
+
+[filters]
+# The target season is Summer/Fall 2027 in the source code.
+# Seasonless postings kept if posted on or after this date
+seasonless_min_posted = "2026-08-01"
+# SEC Form D filter bounds (USD)
+sec_min_offering_usd = 1_500_000
+sec_max_offering_usd = 50_000_000
+sec_lookback_days = 30
+# Startup outreach team size & YC bounds
+min_team_size = 10
+max_team_size = 150
+yc_min_batch_year = 2024
+
+[vc_boards]
+getro = [
+  { name = "Accel", url = "https://jobs.accel.com/jobs?q=intern" },
+  { name = "General Catalyst", url = "https://jobs.generalcatalyst.com/jobs?q=intern" },
+  { name = "Khosla", url = "https://jobs.khoslaventures.com/jobs?q=intern" },
+  { name = "Techstars", url = "https://jobs.techstars.com/jobs?q=intern" },
+]
+consider = [
+  { name = "Sequoia", host = "https://jobs.sequoiacap.com", board_id = "sequoia-capital" },
+  { name = "Bessemer", host = "https://jobs.bvp.com", board_id = "bessemer-ventures" },
+]
+ssr = [
+  { name = "a16z", url = "https://jobs.a16z.com/jobs?q=intern" },
+  { name = "Greylock", url = "https://jobs.greylock.com/jobs" },
+]
+
+[contacts]
+# Optional API keys (read from the named environment variables)
+hunter_api_key_env = "HUNTER_API_KEY"
+apollo_api_key_env = "APOLLO_API_KEY"
+github_token_env = "GITHUB_TOKEN"
+
+[ui]
+host = "127.0.0.1"
+port = 7474
+open_browser = true

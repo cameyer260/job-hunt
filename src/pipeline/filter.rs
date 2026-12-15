@@ -1,0 +1,1245 @@
+//! Role/track, level/degree, and season filtering for postings.
+//!
+//! Location is NEVER a filter criterion here: international and non-US postings always pass
+//! (location only affects ranking in `rank.rs`).
+
+use crate::config::FiltersConfig;
+use crate::models::RawPosting;
+use crate::pipeline::normalize::{detect_remote, expand_title_aliases};
+use chrono::NaiveDate;
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilteredPostingMeta {
+    pub role_tier: u8,
+    pub normalized_seasons: Vec<String>,
+    pub remote: bool,
+}
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("static regex must compile")
+}
+
+/// Full posting filter: active + visible, intern level & undergrad-friendly degree, included
+/// role track, and Summer/Fall 2027 (or recent seasonless). Location is never checked.
+pub fn filter_posting(raw: &RawPosting, filters: &FiltersConfig) -> Option<FilteredPostingMeta> {
+    if !raw.active || !raw.is_visible {
+        return None;
+    }
+    if raw.company.trim().is_empty() || raw.title.trim().is_empty() {
+        return None;
+    }
+    if !passes_level_and_degree(&raw.title, &raw.degrees, raw.source_is_internship) {
+        return None;
+    }
+    let role_tier = classify_role_tier(&raw.title, raw.category.as_deref())?;
+    let normalized_seasons = filter_seasons(
+        &raw.seasons,
+        &raw.title,
+        raw.posted,
+        raw.updated,
+        filters.seasonless_cutoff_date(),
+    )?;
+    let remote = detect_remote(&raw.locations, &raw.title, raw.remote);
+    Some(FilteredPostingMeta {
+        role_tier,
+        normalized_seasons,
+        remote,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Role / track
+// ---------------------------------------------------------------------------
+
+/// QA / test-only roles: dropped even when the title says "Software Engineer"
+/// (e.g. "Software Engineer in Test", "Software Test Engineer", "SDET").
+static QA_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(qa|qe|quality assurance|sdet|in test|software test(ing)?|test (engineer|engineering|developer|automation|analyst|intern|technician)|testing (engineer|intern)|tester|quality engineer(ing)?)\b",
+    )
+});
+
+/// IT-support roles that are never software engineering, even with "infrastructure" in them.
+static IT_HARD_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(it (support|infrastructure|help ?desk|technician|operations|services|specialist)|help ?desk|service desk|desktop support)\b",
+    )
+});
+
+/// Core SWE titles: the only override for role-noun exclusions and for the Hardware / Product /
+/// Quant category gates.
+static EXPLICIT_CORE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(software (engineer|engineering|developer|development)|full stack|forward deployed|programmer)\b",
+    )
+});
+
+/// Explicit SWE-family signals that override the *domain* exclusion lists below
+/// ("Software Engineer Intern, Machine Learning" stays; "Machine Learning Engineer" goes).
+static EXPLICIT_KEEP: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(software (engineer|engineering|developer|development|intern|internship|co op|coop)|full stack|forward deployed|programmer|backend|frontend|infra|infrastructure|devops|site reliability|security (engineer|engineering|software)|application security|appsec|data (engineer|engineering)|analytics engineer(ing)?|platform (engineer|engineering)|ai (software |product )?engineer(ing)?|ai (developer|development)|applied ai|gen ?ai engineer|generative ai engineer|llms? engineer|web (design )?(developer|development|engineer)|ux engineer(ing)?)\b",
+    )
+});
+
+/// What the person *is* (Researcher, Scientist, Analyst, Designer, ...). Only a core SWE title
+/// overrides these, so "Student Researcher - AI Infrastructure" and "SRE Metrics Analyst" go.
+static ROLE_NOUN_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(researchers?|research (intern|internship|assistant|associate|scientist|engineer|fellow)|scientists?|statistician|analysts?|designers?|managers?|assistants?|technicians?|recruiters?|accountants?|traders?|consultants?|writers?|editors?|tutors?|teachers?|instructors?|artists?|animators?|clerks?|receptionists?|paralegals?|counsel|actuary|economists?|pharmacists?|nurses?|operators?)\b",
+    )
+});
+
+/// Bank-style technology analyst programs are SWE internships
+/// ("Technology Summer Analyst - Application Development", "Engineering Summer Analyst").
+static TECH_ANALYST: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(technology (summer |placement )?analyst|(engineering|technology|software) summer analyst|summer analyst\b.*\b(technology|engineering|application development|software)|analyst\b.*\b(application development|software (engineering|development)))\b",
+    )
+});
+
+/// Domain exclusions (overridden by `EXPLICIT_KEEP`).
+static ML_RESEARCH_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(machine learning|deep learning|nlp|natural language|computer vision|reinforcement learning|perception|mlops|research|data science|applied science|quant(itative)? (research(er)?|trad(er|ing)|analyst|strategist)|trading|statistics)\b",
+    )
+});
+
+static IT_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(^it\b|\b(it (intern|internship|analyst)|tech(nical)? support|support (engineer|specialist|technician|analyst|intern)|customer support|sys ?admin|system administrator|systems administrator|information technology|information systems|network (engineer|administrator|admin|technician)|database administrator|dba)\b)",
+    )
+});
+
+static HARDWARE_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(hardware|mechanical|electrical|firmware|embedded|asic|fpga|pcba?|civil|chemical|robotics|mechatronics?|aerospace|avionics|structural|manufacturing|industrial (engineer|engineering|design|automation|controls)|process engineer(ing)?|materials?|biomedical|nuclear|optical|photonics|rf|analog|circuits?|silicon|semiconductors?|design verification|physical design|vlsi|thermal|power electronics|battery|propulsion|cad|hvac|facilities|construction|environmental|petroleum|mining|geotechnical|field engineer|controls engineer|gnc|packaging)\b",
+    )
+});
+
+static NON_ENG_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(product manag(er|ement)|associate product|apm|product intern|product owner|program manag(er|ement)|technical program|tpm|project manag(er|ement)|ux|user experience|(product|ux|ui|graphic|visual|interaction|industrial|game|motion|brand|web) design|design intern|marketing|sales|finance|financial|accounting|pr|public relations|communications?|legal|hr|human resources|people (ops|operations|team)|recruit(ing|ment)|talent|operations|ops|business|strategy|consulting|solutions architect|customer success|account (manager|executive)|content|technical writing|editorial|journalism|journalist|social media|community|partnerships?|investment|banking|actuarial|economics|policy|compliance|audit|tax|supply chain|procurement|logistics|administrative|clinical|nursing|pharmacy|customer service|underwriting|competitive intelligence|market (research|intelligence))\b",
+    )
+});
+
+static FDE_TIER: LazyLock<Regex> = LazyLock::new(|| re(r"\bforward deployed\b"));
+static FULL_STACK_TIER: LazyLock<Regex> = LazyLock::new(|| re(r"\bfull stack\b"));
+static DATA_ENG_TIER: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(data (engineer|engineering|platform|infrastructure|pipelines?|warehouse|warehousing)|analytics engineer(ing)?|etl|big data)\b",
+    )
+});
+static AI_ENG: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(ai (software |product )?(engineer|engineering|developer)|applied ai|gen ?ai|generative ai|llms?)\b",
+    )
+});
+static OTHER_TIER: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(frontend|backend|ui (engineer|developer)|ux engineer(ing)?|web (design )?(developer|engineer|development)|design engineer(ing)?|ai|artificial intelligence|gen ?ai|generative|llms?|machine learning|mobile|ios|android|react native|flutter|infra|infrastructure|platform|cloud|distributed|systems?|site reliability|devops|security|appsec|infosec|cyber ?security|product engineer(ing)?|solutions engineer(ing)?|customer engineer(ing)?|implementation engineer(ing)?|integrations? engineer(ing)?|embedded|firmware)\b",
+    )
+});
+static SWE_TIER: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(software|developer|programmer|programming|coding|engineer|engineering|technical|technology|tech|computer science|computer engineering|cs|rnd|(application|software|web) development)\b",
+    )
+});
+
+/// "Research and Development" / "R&D" is engineering, not research science.
+static RND_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\b(research and development|research development|r d)\b"));
+
+/// Lowercase, alias-expanded, punctuation-free title used by the role classifier.
+fn role_text(title: &str) -> String {
+    let lowered = title.to_lowercase().replace(['’', '‘', '`', '\''], "");
+    let expanded = expand_title_aliases(&lowered);
+    let spaced = expanded
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    RND_RE.replace_all(&spaced, "rnd").into_owned()
+}
+
+fn category_tokens(category: Option<&str>) -> Vec<String> {
+    category
+        .unwrap_or_default()
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Role tier for included tracks, or `None` when the role should be dropped.
+///
+/// `1` SWE / general engineering, `2` Full Stack, `3` FDE, `4` other included specialties
+/// (Frontend, Backend, AI Engineer, Mobile, Infra/Platform/Cloud, SRE/DevOps, Security,
+/// Product Engineer, ...), `5` Data Engineering. The narrowest matching specialty wins, so
+/// "Forward Deployed Software Engineer" is tier 3 and "AI Software Engineer" is tier 4.
+///
+/// Exclusions run first, in three strengths: QA/IT-support always drop; role nouns
+/// (Researcher, Scientist, Analyst, Designer, ...) drop unless the title is core SWE; domains
+/// (ML, research, hardware, IT, non-engineering functions) drop unless an explicit SWE-family
+/// keyword (Software Engineer, Backend, Infra, Data Engineer, AI Engineer, ...) is present.
+pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
+    let s = role_text(title);
+    if s.is_empty() {
+        return None;
+    }
+
+    // 1. Exclusions FIRST.
+    if QA_EXCLUDE.is_match(&s) || IT_HARD_EXCLUDE.is_match(&s) {
+        return None;
+    }
+    let core = EXPLICIT_CORE.is_match(&s);
+    let tech_analyst = TECH_ANALYST.is_match(&s);
+    if ROLE_NOUN_EXCLUDE.is_match(&s) && !core && !tech_analyst {
+        return None;
+    }
+    let explicit_keep = core || EXPLICIT_KEEP.is_match(&s);
+    let domain_excluded = ML_RESEARCH_EXCLUDE.is_match(&s)
+        || IT_EXCLUDE.is_match(&s)
+        || HARDWARE_EXCLUDE.is_match(&s)
+        || NON_ENG_EXCLUDE.is_match(&s);
+    if domain_excluded && !explicit_keep {
+        return None;
+    }
+
+    // 2. Source category gates (Simplify: Software, AI/ML/Data, Hardware, Product, Quant).
+    let cat = category_tokens(category);
+    let has_cat = |names: &[&str]| cat.iter().any(|t| names.contains(&t.as_str()));
+    if has_cat(&["hardware", "product", "quant", "quantitative"]) && !core {
+        return None;
+    }
+    if has_cat(&["ai", "ml", "data", "machine"])
+        && !(AI_ENG.is_match(&s) || DATA_ENG_TIER.is_match(&s) || explicit_keep)
+    {
+        return None;
+    }
+
+    // 3. Tier assignment, narrowest specialty first.
+    if FDE_TIER.is_match(&s) {
+        return Some(3);
+    }
+    if FULL_STACK_TIER.is_match(&s) {
+        return Some(2);
+    }
+    if DATA_ENG_TIER.is_match(&s) {
+        return Some(5);
+    }
+    if OTHER_TIER.is_match(&s) {
+        return Some(4);
+    }
+    if SWE_TIER.is_match(&s) {
+        return Some(1);
+    }
+    if has_cat(&["software"]) {
+        return Some(1);
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Level / degree
+// ---------------------------------------------------------------------------
+
+static INTERN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(interns?|internships?|winternship|co-?ops?|co op|students?|undergrad(uate)?s?)\b")
+});
+static NON_INTERNSHIP_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(apprentices?|apprenticeships?|returning new grad|previous .*interns? only)\b")
+});
+static SENIOR_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(new grads?|new graduates?|senior|sr|staff|principal|manager|director|lead|ii|iii|iv|full[- ]time|head of|vp|experienced|mid[- ]level)\b",
+    )
+});
+static PHD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(\bph\.?\s?d\b|\bdoctora(te|l)\b|\bpost-?docs?\b|\bpost-?doctoral\b|\bmasters? only\b|\bmaster's only\b|\bms/phd\b|\bm\.s\./ph\.d|\bgraduate students?\b|\bgrad students?\b)",
+    )
+});
+static MASTERS_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(\bmaster's\b|\bmasters\b|\bmba\b|\bm\.s\.|\bms (student|candidate|degree|program)\b|\bms/|\bmsc\b|\bm\.eng\b|\bmeng\b)",
+    )
+});
+static UNDERGRAD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(\bundergrad(uate)?s?\b|\bbachelor'?s?\b|\bbs/|\bbs\b|\bb\.s\.|\bba/|\bb\.a\.|\bbsc\b|\bbeng\b|\bassociate'?s? degree\b)",
+    )
+});
+
+fn degree_is_undergrad_friendly(d: &str) -> bool {
+    let d = d.trim().to_lowercase();
+    d.contains("bachelor")
+        || d.contains("undergrad")
+        || d.contains("associate")
+        || d.contains("high school")
+        || d.contains("any")
+        || matches!(
+            d.as_str(),
+            "bs" | "ba" | "b.s." | "b.a." | "bsc" | "b.sc." | "beng"
+        )
+        || d.starts_with("bs ")
+        || d.starts_with("ba ")
+}
+
+fn degree_is_graduate(d: &str) -> bool {
+    let d = d.trim().to_lowercase();
+    d.contains("phd")
+        || d.contains("ph.d")
+        || d.contains("doctor")
+        || d.contains("master")
+        || d.contains("mba")
+        || matches!(d.as_str(), "ms" | "m.s." | "msc" | "m.sc." | "meng")
+}
+
+/// Intern/co-op level check plus PhD-only / Master's-only rejection (title + `degrees`).
+pub fn passes_level_and_degree(
+    title: &str,
+    degrees: &[String],
+    source_is_internship: bool,
+) -> bool {
+    let t = title.to_lowercase().replace(['’', '‘', '`'], "'");
+
+    if NON_INTERNSHIP_RE.is_match(&t) {
+        return false;
+    }
+    let level_ok = if INTERN_RE.is_match(&t) {
+        true
+    } else {
+        source_is_internship && !SENIOR_RE.is_match(&t)
+    };
+    if !level_ok {
+        return false;
+    }
+
+    let undergrad_mentioned = UNDERGRAD_RE.is_match(&t);
+    if (PHD_RE.is_match(&t) || MASTERS_RE.is_match(&t)) && !undergrad_mentioned {
+        return false;
+    }
+
+    if !degrees.is_empty() {
+        let any_undergrad = degrees.iter().any(|d| degree_is_undergrad_friendly(d));
+        let any_grad = degrees.iter().any(|d| degree_is_graduate(d));
+        if any_grad && !any_undergrad {
+            return false;
+        }
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Seasons
+// ---------------------------------------------------------------------------
+
+/// Target recruiting window: Summer 2027 + Fall 2027 (incl. co-ops in that window).
+const TARGET_YEAR: i32 = 2027;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Term {
+    Spring,
+    Summer,
+    Fall,
+    Winter,
+}
+
+impl Term {
+    fn label(self) -> &'static str {
+        match self {
+            Term::Spring => "Spring",
+            Term::Summer => "Summer",
+            Term::Fall => "Fall",
+            Term::Winter => "Winter",
+        }
+    }
+
+    fn parse(tok: &str) -> Option<Term> {
+        Some(match tok {
+            "summer" => Term::Summer,
+            "fall" | "autumn" => Term::Fall,
+            "spring" => Term::Spring,
+            "winter" => Term::Winter,
+            // Month ranges, e.g. "Co-op (May - August 2027)" / "January - April 2027".
+            "january" | "jan" | "february" | "feb" | "march" | "april" | "apr" => Term::Spring,
+            "may" | "june" | "jun" | "july" | "jul" | "august" | "aug" => Term::Summer,
+            "september" | "sept" | "sep" | "october" | "oct" | "november" | "nov" | "december"
+            | "dec" => Term::Fall,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+struct SeasonScan {
+    pairs: Vec<(Term, i32)>,
+    bare_years: Vec<i32>,
+    named_terms: Vec<Term>,
+    coop: bool,
+}
+
+static SEASON_TOKEN_RE: LazyLock<Regex> = LazyLock::new(|| re(r"[a-z]+|[0-9]+"));
+static COOP_WORD_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bco[- ]?ops?\b"));
+
+fn is_grad_context(tok: &str) -> bool {
+    tok.starts_with("grad") || tok == "class"
+}
+
+/// Extract `(term, year)` pairs, bare years, and co-op mentions from free text.
+/// Years in graduation context ("Class of 2028", "2028 grads") are ignored.
+fn scan_seasons(text: &str, out: &mut SeasonScan) {
+    let lowered = text.to_lowercase();
+    if COOP_WORD_RE.is_match(&lowered) {
+        out.coop = true;
+    }
+    let tokens: Vec<&str> = SEASON_TOKEN_RE
+        .find_iter(&lowered)
+        .map(|m| m.as_str())
+        .collect();
+    // Season words only bind to a year that follows within `MAX_GAP` words, so
+    // "Summer Intern 2027" binds while "Spring Boot Developer Intern 2027" does not.
+    const MAX_GAP: usize = 2;
+    const CONNECTORS: &[&str] = &["and", "or", "to", "through", "thru", "until", "of"];
+    let mut pending: Vec<Term> = Vec::new();
+    let mut gap = 0usize;
+    for (i, tok) in tokens.iter().enumerate() {
+        if let Some(term) = Term::parse(tok) {
+            // A year may precede the term, or be implicit in a 2027 tracker.
+            if matches!(*tok, "spring" | "summer" | "winter" | "fall" | "autumn") {
+                if (*tok == "spring" && tokens.get(i + 1) == Some(&"boot"))
+                    || tokens[i.saturating_sub(2)..i]
+                        .iter()
+                        .any(|t| is_grad_context(t))
+                {
+                    continue;
+                }
+                out.named_terms.push(term);
+            }
+            pending.push(term);
+            gap = 0;
+            continue;
+        }
+        if !tok.chars().all(|c| c.is_ascii_digit()) {
+            if !CONNECTORS.contains(tok) {
+                gap += 1;
+                if gap > MAX_GAP {
+                    pending.clear();
+                }
+            }
+            continue;
+        }
+        let year = match tok.len() {
+            4 => tok.parse::<i32>().ok().filter(|y| (2000..2100).contains(y)),
+            2 if !pending.is_empty() => tok
+                .parse::<i32>()
+                .ok()
+                .filter(|y| (20..40).contains(y))
+                .map(|y| 2000 + y),
+            _ => None,
+        };
+        let Some(year) = year else { continue };
+        let lookback = &tokens[i.saturating_sub(3)..i];
+        let grad_context = lookback.iter().any(|t| is_grad_context(t))
+            || tokens.get(i + 1).is_some_and(|t| is_grad_context(t));
+        if grad_context {
+            pending.clear();
+            continue;
+        }
+        if pending.is_empty() {
+            out.bare_years.push(year);
+        } else {
+            out.pairs.extend(pending.drain(..).map(|t| (t, year)));
+        }
+    }
+}
+
+/// Season filter. Keeps Summer/Fall(Autumn) 2027 and co-ops in that window; drops postings
+/// whose stated seasons are all outside it (Spring/Winter 2027, 2026, 2028, ...).
+///
+/// With no stated season (`N/A`, `Rolling`, empty, ...) the posting is kept as
+/// `["unspecified"]` when `max(posted, updated) >= cutoff`, or when the source exposes no date
+/// at all, unless the title carries an out-of-window year.
+pub fn filter_seasons(
+    seasons: &[String],
+    title: &str,
+    posted: Option<NaiveDate>,
+    updated: Option<NaiveDate>,
+    cutoff: NaiveDate,
+) -> Option<Vec<String>> {
+    // A role's explicit start term takes precedence over tracker-wide defaults.
+    let mut scan = SeasonScan::default();
+    scan_seasons(title, &mut scan);
+    if scan.pairs.is_empty() {
+        if !scan.bare_years.is_empty() && !scan.bare_years.contains(&TARGET_YEAR) {
+            return None;
+        }
+        if scan.named_terms.is_empty() {
+            for s in seasons {
+                scan_seasons(s, &mut scan);
+            }
+        }
+        if scan.pairs.is_empty() {
+            for term in scan.named_terms {
+                scan.pairs.push((term, TARGET_YEAR));
+            }
+        }
+    }
+
+    let mut in_window: Vec<String> = Vec::new();
+    for (term, year) in &scan.pairs {
+        if *year == TARGET_YEAR && matches!(term, Term::Summer | Term::Fall) {
+            let label = format!("{} {year}", term.label());
+            if !in_window.contains(&label) {
+                in_window.push(label);
+            }
+        }
+    }
+    if !in_window.is_empty() {
+        return Some(in_window);
+    }
+    if !scan.pairs.is_empty() {
+        return None;
+    }
+
+    if !scan.bare_years.is_empty() {
+        if scan.bare_years.contains(&TARGET_YEAR) {
+            let label = if scan.coop {
+                format!("Co-op {TARGET_YEAR}")
+            } else {
+                TARGET_YEAR.to_string()
+            };
+            return Some(vec![label]);
+        }
+        return None;
+    }
+
+    match posted.max(updated) {
+        None => Some(vec!["unspecified".to_string()]),
+        Some(latest) if latest >= cutoff => Some(vec!["unspecified".to_string()]),
+        Some(_) => None,
+    }
+}
+
+pub fn passes_team_size(team_size: Option<u32>, min: u32, max: u32) -> bool {
+    match team_size {
+        Some(n) => n >= min && n <= max,
+        None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    fn cutoff() -> NaiveDate {
+        d("2026-08-01")
+    }
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn raw(title: &str) -> RawPosting {
+        RawPosting {
+            source: "simplify".into(),
+            company: "Acme".into(),
+            title: title.into(),
+            locations: strings(&["San Francisco, CA"]),
+            seasons: strings(&["Summer 2027"]),
+            degrees: strings(&["Bachelor's"]),
+            category: Some("Software".into()),
+            posted: Some(d("2026-11-01")),
+            url: "https://boards.greenhouse.io/acme/jobs/1".into(),
+            active: true,
+            is_visible: true,
+            source_is_internship: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tiers_for_included_roles() {
+        let cases: &[(&str, u8)] = &[
+            ("Software Engineer Intern", 1),
+            ("SWE Intern", 1),
+            ("Software Developer Intern", 1),
+            ("SDE Intern", 1),
+            ("Software Development Engineer Intern", 1),
+            ("Software Engineering Internship - Summer 2027", 1),
+            ("Engineering Intern", 1),
+            ("Technical Intern", 1),
+            ("Full Stack Engineer Intern", 2),
+            ("Full-Stack Developer Intern", 2),
+            ("Fullstack Software Engineer Intern", 2),
+            ("Software Engineer Intern, Full Stack", 2),
+            ("Forward Deployed Engineer Intern", 3),
+            ("FDE Intern", 3),
+            ("Forward Deployed Software Engineer, Intern", 3),
+            ("Frontend Engineer Intern", 4),
+            ("Front-End Developer Intern", 4),
+            ("Backend Software Engineer Intern", 4),
+            ("Back-End Engineer Intern", 4),
+            ("AI Engineer Intern", 4),
+            ("AI Software Engineer Intern", 4),
+            ("Applied AI Engineer Intern", 4),
+            ("GenAI Engineer Intern", 4),
+            ("LLM Engineer Intern", 4),
+            ("iOS Engineer Intern", 4),
+            ("Android Developer Intern", 4),
+            ("Mobile Software Engineer Intern", 4),
+            ("Infrastructure Engineer Intern", 4),
+            ("Platform Engineer Intern", 4),
+            ("Cloud Engineer Intern", 4),
+            ("Distributed Systems Intern", 4),
+            ("Site Reliability Engineer Intern", 4),
+            ("SRE Intern", 4),
+            ("DevOps Engineer Intern", 4),
+            ("Security Engineer Intern", 4),
+            ("AppSec Intern", 4),
+            ("Product Engineer Intern", 4),
+            ("Software Engineer Intern - Machine Learning", 4),
+            ("Data Engineer Intern", 5),
+            ("Data Engineering Intern", 5),
+            ("Data Platform Engineer Intern", 5),
+            ("Analytics Engineer Intern", 5),
+        ];
+        for (title, tier) in cases {
+            assert_eq!(classify_role_tier(title, None), Some(*tier), "{title}");
+        }
+    }
+
+    #[test]
+    fn excluded_roles_are_dropped() {
+        for title in [
+            "Machine Learning Engineer Intern",
+            "ML Engineer Intern",
+            "AI/ML Engineer Intern",
+            "Research Scientist Intern",
+            "Research Intern",
+            "AI Research Intern",
+            "AI Scientist Intern",
+            "Deep Learning Intern",
+            "NLP Intern",
+            "Computer Vision Intern",
+            "Applied Scientist Intern",
+            "Data Scientist Intern",
+            "Data Science Intern",
+            "Quantitative Researcher Intern",
+            "Quant Trader Intern",
+            "QA Engineer Intern",
+            "Quality Assurance Intern",
+            "SDET Intern",
+            "Software Engineer in Test Intern",
+            "Software Development Engineer in Test Intern",
+            "Software Test Engineer Intern",
+            "IT Support Intern",
+            "Help Desk Intern",
+            "Technical Support Intern",
+            "System Administrator Intern",
+            "IT Infrastructure Intern",
+            "Hardware Engineer Intern",
+            "Mechanical Engineering Intern",
+            "Electrical Engineer Intern",
+            "Firmware Engineer Intern",
+            "ASIC Design Intern",
+            "FPGA Engineer Intern",
+            "PCB Design Intern",
+            "Civil Engineering Intern",
+            "Chemical Engineer Intern",
+            "Robotics Hardware Intern",
+            "Product Manager Intern",
+            "Program Manager Intern",
+            "Technical Program Manager Intern",
+            "UX Designer Intern",
+            "UI/UX Design Intern",
+            "Product Design Intern",
+            "Marketing Intern",
+            "Sales Engineer Intern",
+            "Finance Intern",
+            "PR & Communications Intern",
+            "Legal Intern",
+            "HR Intern",
+            "Recruiting Intern",
+            "Operations Intern",
+            "Business Analyst Intern",
+            "Data Analyst Intern",
+            "Solutions Architect Intern",
+            "Summer 2027 Intern",
+        ] {
+            assert_eq!(
+                classify_role_tier(title, None),
+                None,
+                "{title} must be dropped"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_swe_overrides_soft_exclusions() {
+        assert_eq!(
+            classify_role_tier("Embedded Software Engineer Intern", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Robotics Software Engineer Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern, Research Infrastructure", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Machine Learning Infrastructure Engineer Intern", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern - Trading Systems", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern - Financial Products", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Salesforce Developer Intern", None),
+            Some(1)
+        );
+        assert_eq!(classify_role_tier("Robotics Software Co-op", None), Some(1));
+        assert_eq!(classify_role_tier("UX Engineer Intern", None), Some(4));
+        assert_eq!(
+            classify_role_tier("Web Design/Development Intern", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("AI Developer Intern - Finance", None),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Application Programmer Analyst Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Animation & Cinematic Tools Engineering Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Industrial Placement", None),
+            Some(1)
+        );
+    }
+
+    /// Regressions found by running the filter over the live Simplify 2027 listings.
+    #[test]
+    fn real_listing_regressions() {
+        // Role nouns are only overridden by core SWE titles, not by domain keywords.
+        assert_eq!(
+            classify_role_tier(
+                "Student Researcher - AI Foundation Models Infrastructure",
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Site Reliability Engineering Metrics Analyst Intern", None),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Research Engineer Intern - Core Platform", None),
+            None
+        );
+        // Bank technology analyst programs are SWE internships.
+        assert_eq!(
+            classify_role_tier(
+                "Technology Summer Analyst Intern - Application Development",
+                None
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Summer Analyst Intern - Americas - Engineering", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Technology Analyst Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Summer Analyst Intern - Multiple Teams", None),
+            None
+        );
+        // R&D is engineering, not research science.
+        assert_eq!(
+            classify_role_tier("Research and Development Engineer Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("R&D Software Engineer Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Research and Development Intern", Some("Software")),
+            Some(1)
+        );
+        // IT-prefixed titles are IT, even in Simplify's Software category.
+        assert_eq!(
+            classify_role_tier("IT Back Office Co-op", Some("Software")),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("IT Software Engineer Intern", None),
+            Some(1)
+        );
+        // UK "Industrial Placement" means internship, not industrial engineering.
+        assert_eq!(
+            classify_role_tier("Analytics Engineer Industrial Placement Intern", None),
+            Some(5)
+        );
+        assert_eq!(
+            classify_role_tier("Industrial Engineering Intern", None),
+            None
+        );
+        assert_eq!(
+            classify_role_tier(
+                "Competitive Intelligence Undergraduate Intern",
+                Some("Software")
+            ),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("AI Product Operator Intern", Some("Software")),
+            None
+        );
+    }
+
+    #[test]
+    fn category_gates() {
+        assert_eq!(
+            classify_role_tier("Hardware Systems Intern", Some("Hardware")),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Systems Engineer Intern", Some("Hardware")),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern", Some("Hardware")),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Technical Intern", Some("Product")),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Full Stack Engineer Intern", Some("Product")),
+            Some(2)
+        );
+        assert_eq!(
+            classify_role_tier("Quantitative Developer Intern", Some("Quant")),
+            None
+        );
+        assert_eq!(
+            classify_role_tier("Quantitative Developer Intern", None),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern", Some("Quant")),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("AI Engineer Intern", Some("AI/ML/Data")),
+            Some(4)
+        );
+        assert_eq!(
+            classify_role_tier("Data Engineer Intern", Some("AI/ML/Data")),
+            Some(5)
+        );
+        assert_eq!(
+            classify_role_tier("Software Engineer Intern", Some("AI/ML/Data")),
+            Some(1)
+        );
+        assert_eq!(
+            classify_role_tier("Machine Learning Engineer Intern", Some("AI/ML/Data")),
+            None
+        );
+        assert_eq!(classify_role_tier("AI Intern", Some("AI/ML/Data")), None);
+        assert_eq!(
+            classify_role_tier("Engineering Intern", Some("AI/ML/Data")),
+            None
+        );
+        // Seasonal-only titles still pass when the source says it's a Software role.
+        assert_eq!(
+            classify_role_tier("Summer 2027 Intern", Some("Software")),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn level_requires_intern_or_internship_source() {
+        assert!(passes_level_and_degree(
+            "Software Engineer Intern",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Software Engineering Internship",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Software Engineer Co-op",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Software Engineer (Coop)",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Student Software Engineer",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Undergrad Software Engineer",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree("Software Engineer", &[], true));
+        assert!(!passes_level_and_degree("Software Engineer", &[], false));
+        assert!(!passes_level_and_degree(
+            "Senior Software Engineer",
+            &[],
+            true
+        ));
+        assert!(!passes_level_and_degree("Software Engineer II", &[], true));
+        assert!(!passes_level_and_degree(
+            "Software Engineer, New Grad",
+            &[],
+            true
+        ));
+        assert!(!passes_level_and_degree(
+            "Returning New Grad Software Engineer I - For Current/Previous HNTB Interns ONLY",
+            &[],
+            true
+        ));
+        assert!(!passes_level_and_degree("Staff Engineer", &[], true));
+        assert!(!passes_level_and_degree("Engineering Manager", &[], true));
+        assert!(!passes_level_and_degree("Tech Lead", &[], true));
+        assert!(!passes_level_and_degree(
+            "Software Engineer (Full-Time)",
+            &[],
+            true
+        ));
+        assert!(passes_level_and_degree(
+            "New Grad / Intern Software Engineer",
+            &[],
+            false
+        ));
+    }
+
+    #[test]
+    fn rejects_phd_and_masters_only() {
+        for title in [
+            "PhD Software Engineer Intern",
+            "Software Engineer Intern (Ph.D.)",
+            "Doctoral Intern - Software",
+            "Postdoc Software Intern",
+            "Software Engineer Intern - MS/PhD",
+            "Software Engineer Intern (Master's Only)",
+            "Masters Software Engineering Intern",
+            "MBA Intern",
+            "Graduate Student Software Intern",
+        ] {
+            assert!(!passes_level_and_degree(title, &[], true), "{title}");
+        }
+        for title in [
+            "Software Engineer Intern - BS/MS/PhD",
+            "Software Engineer Intern (Bachelor's/Master's)",
+            "Undergraduate or PhD Software Intern",
+            "Mastercard Software Engineer Intern",
+        ] {
+            assert!(passes_level_and_degree(title, &[], true), "{title}");
+        }
+    }
+
+    #[test]
+    fn degrees_field_rejects_grad_only() {
+        let t = "Software Engineer Intern";
+        assert!(!passes_level_and_degree(t, &strings(&["PhD"]), true));
+        assert!(!passes_level_and_degree(
+            t,
+            &strings(&["Master's", "PhD"]),
+            true
+        ));
+        assert!(passes_level_and_degree(
+            t,
+            &strings(&["Bachelor's", "Master's", "PhD"]),
+            true
+        ));
+        assert!(passes_level_and_degree(t, &strings(&["Bachelor's"]), true));
+        assert!(passes_level_and_degree(t, &strings(&["Associate's"]), true));
+        assert!(passes_level_and_degree(t, &[], true));
+    }
+
+    #[test]
+    fn seasons_keep_summer_fall_2027_only() {
+        let c = cutoff();
+        let keep =
+            |seasons: &[&str], title: &str| filter_seasons(&strings(seasons), title, None, None, c);
+        assert_eq!(
+            keep(&["Summer 2027"], "SWE Intern"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&["Fall 2027"], "SWE Intern"),
+            Some(strings(&["Fall 2027"]))
+        );
+        assert_eq!(
+            keep(&["Autumn 2027"], "SWE Intern"),
+            Some(strings(&["Fall 2027"]))
+        );
+        assert_eq!(
+            keep(&["Spring 2027", "Summer 2027"], "SWE Intern"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "SWE Intern - Summer 2027"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "SWE Intern (Summer/Fall 2027)"),
+            Some(strings(&["Summer 2027", "Fall 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "Software Co-op (May - August 2027)"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&["Fall 2027 Co-op"], "Software Co-op"),
+            Some(strings(&["Fall 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "SWE Intern Summer '27"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "2027 Software Engineering Intern"),
+            Some(strings(&["2027"]))
+        );
+        assert_eq!(
+            keep(&[], "Software Engineering Co-op 2027"),
+            Some(strings(&["Co-op 2027"]))
+        );
+
+        assert_eq!(keep(&["Spring 2027"], "SWE Intern"), None);
+        assert_eq!(keep(&["Winter 2027"], "SWE Intern"), None);
+        assert_eq!(keep(&["Winter 2027", "Spring 2027"], "SWE Co-op"), None);
+        assert_eq!(keep(&["Summer 2026"], "SWE Intern"), None);
+        assert_eq!(keep(&["Fall 2026"], "SWE Intern"), None);
+        assert_eq!(keep(&["Spring 2026"], "SWE Intern"), None);
+        assert_eq!(keep(&["Summer 2025"], "SWE Intern"), None);
+        assert_eq!(keep(&["Spring 2028"], "SWE Intern"), None);
+        assert_eq!(keep(&[], "Spring 2027 Software Co-op"), None);
+        // Explicit out-of-window season is not rescued by a bare year in the title.
+        assert_eq!(keep(&["Spring 2027"], "SWE Intern 2027"), None);
+        // "Summer of 2027" still parses; distant season words don't bind to a year.
+        assert_eq!(
+            keep(&[], "SWE Intern, Summer of 2027"),
+            Some(strings(&["Summer 2027"]))
+        );
+        assert_eq!(
+            keep(&[], "Spring Boot Developer Intern 2027"),
+            Some(strings(&["2027"]))
+        );
+    }
+
+    #[test]
+    fn posting_specific_terms_override_generic_tracker_labels() {
+        let seasons = strings(&["Summer 2027"]);
+        for title in [
+            "Software Engineering Co-op - Spring 2027",
+            "Winter Software Engineering Intern",
+            "2027 Spring SWE Intern",
+            "2026 Summer Intern - Software",
+            "SWE Intern - Winter '27",
+            "Fall 2026 & Winter 2027 Intern",
+        ] {
+            assert_eq!(
+                filter_seasons(&seasons, title, None, None, cutoff()),
+                None,
+                "{title}"
+            );
+        }
+        for title in [
+            "Spring/Summer 2027 Intern",
+            "SWE Intern - Grad Year: Spring 2028",
+        ] {
+            assert_eq!(
+                filter_seasons(&seasons, title, None, None, cutoff()),
+                Some(seasons.clone())
+            );
+        }
+        assert!(!passes_level_and_degree(
+            "Software Development Intern Apprentice",
+            &[],
+            true
+        ));
+    }
+
+    #[test]
+    fn seasonless_postings_use_date_cutoff() {
+        let c = cutoff();
+        let unspecified = Some(strings(&["unspecified"]));
+        for na in [
+            &["N/A"][..],
+            &["Not specified"],
+            &["Rolling"],
+            &["unspecified"],
+            &[""],
+            &[],
+        ] {
+            assert_eq!(
+                filter_seasons(&strings(na), "SWE Intern", Some(d("2026-09-15")), None, c),
+                unspecified
+            );
+            assert_eq!(
+                filter_seasons(&strings(na), "SWE Intern", Some(d("2026-03-01")), None, c),
+                None
+            );
+        }
+        // Updated after cutoff rescues an old posted date.
+        assert_eq!(
+            filter_seasons(
+                &[],
+                "SWE Intern",
+                Some(d("2026-03-01")),
+                Some(d("2026-08-01")),
+                c
+            ),
+            unspecified
+        );
+        // No dates at all (ATS boards) -> keep as unspecified...
+        assert_eq!(
+            filter_seasons(&strings(&["N/A"]), "SWE Intern", None, None, c),
+            unspecified
+        );
+        // ...unless the title carries an old year.
+        assert_eq!(filter_seasons(&[], "SWE Intern 2026", None, None, c), None);
+        assert_eq!(filter_seasons(&[], "SWE Intern 2025", None, None, c), None);
+        // Graduation years are not seasons.
+        assert_eq!(
+            filter_seasons(&[], "SWE Intern (Class of 2028)", None, None, c),
+            unspecified
+        );
+        assert_eq!(
+            filter_seasons(&[], "SWE Intern for 2029 grads", None, None, c),
+            unspecified
+        );
+    }
+
+    #[test]
+    fn filter_posting_never_drops_on_location() {
+        let filters = FiltersConfig::default();
+        for loc in [
+            "London, UK",
+            "Toronto, ON, Canada",
+            "Bangalore, India",
+            "Berlin, Germany",
+            "São Paulo, Brazil",
+            "Tokyo, Japan",
+            "Sydney, Australia",
+            "Remote in Canada",
+            "",
+        ] {
+            let mut p = raw("Software Engineer Intern");
+            p.locations = if loc.is_empty() {
+                vec![]
+            } else {
+                strings(&[loc])
+            };
+            let meta = filter_posting(&p, &filters);
+            assert!(meta.is_some(), "location {loc:?} must never be filtered");
+        }
+    }
+
+    #[test]
+    fn filter_posting_end_to_end() {
+        let filters = FiltersConfig::default();
+
+        let meta = filter_posting(&raw("SWE Intern"), &filters).unwrap();
+        assert_eq!(meta.role_tier, 1);
+        assert_eq!(meta.normalized_seasons, strings(&["Summer 2027"]));
+        assert!(!meta.remote);
+
+        let mut remote = raw("Full Stack Engineer Intern");
+        remote.locations = strings(&["Remote - US"]);
+        let meta = filter_posting(&remote, &filters).unwrap();
+        assert_eq!(meta.role_tier, 2);
+        assert!(meta.remote);
+
+        let mut inactive = raw("SWE Intern");
+        inactive.active = false;
+        assert!(filter_posting(&inactive, &filters).is_none());
+
+        let mut hidden = raw("SWE Intern");
+        hidden.is_visible = false;
+        assert!(filter_posting(&hidden, &filters).is_none());
+
+        let mut blank_company = raw("SWE Intern");
+        blank_company.company = "  ".into();
+        assert!(filter_posting(&blank_company, &filters).is_none());
+
+        assert!(filter_posting(&raw("Machine Learning Engineer Intern"), &filters).is_none());
+        assert!(filter_posting(&raw("Senior Software Engineer"), &filters).is_none());
+
+        let mut phd = raw("Software Engineer Intern");
+        phd.degrees = strings(&["PhD"]);
+        assert!(filter_posting(&phd, &filters).is_none());
+
+        let mut spring = raw("Software Engineer Intern");
+        spring.seasons = strings(&["Spring 2027"]);
+        assert!(filter_posting(&spring, &filters).is_none());
+
+        let mut seasonless_recent = raw("Software Engineer Intern");
+        seasonless_recent.seasons = strings(&["N/A"]);
+        seasonless_recent.posted = Some(d("2026-10-01"));
+        assert_eq!(
+            filter_posting(&seasonless_recent, &filters)
+                .unwrap()
+                .normalized_seasons,
+            strings(&["unspecified"])
+        );
+
+        let mut seasonless_old = seasonless_recent.clone();
+        seasonless_old.posted = Some(d("2026-05-01"));
+        assert!(filter_posting(&seasonless_old, &filters).is_none());
+
+        // Title-less level signal is fine when the source guarantees internships.
+        let mut ats = raw("Software Engineer");
+        ats.source_is_internship = true;
+        assert!(filter_posting(&ats, &filters).is_some());
+        ats.source_is_internship = false;
+        assert!(filter_posting(&ats, &filters).is_none());
+    }
+
+    #[test]
+    fn team_size_filter() {
+        assert!(passes_team_size(Some(10), 10, 150));
+        assert!(passes_team_size(Some(150), 10, 150));
+        assert!(!passes_team_size(Some(9), 10, 150));
+        assert!(!passes_team_size(Some(151), 10, 150));
+        assert!(passes_team_size(None, 10, 150));
+    }
+}

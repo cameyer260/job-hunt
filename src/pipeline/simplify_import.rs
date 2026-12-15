@@ -1,0 +1,995 @@
+//! Simplify Job Tracker CSV (`Simplify_Tracked_Jobs_YYYY-MM-DD.csv`) -> `applications.csv`.
+//!
+//! Append-only and idempotent: existing `applications.csv` rows (notes, statuses, ...) are
+//! never rewritten, re-importing the same export adds nothing, and matching `postings.csv`
+//! rows are marked `applied`.
+
+use crate::models::{Application, Posting, SimplifyCsvRow};
+use crate::pipeline::normalize::{company_match_key, normalize_company, normalize_title, title_match_key, url_match_key};
+use crate::storage::{
+    read_applications, read_postings, write_applications, write_postings, APPLICATIONS_FILE,
+    POSTINGS_FILE,
+};
+use anyhow::{bail, Context, Result};
+use chrono::NaiveDate;
+use serde::Serialize;
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const SIMPLIFY_EXPORT_PREFIX: &str = "Simplify_Tracked_Jobs_";
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ImportSummary {
+    pub source_file: String,
+    pub total_rows: usize,
+    pub added_applications: usize,
+    pub skipped_duplicates: usize,
+    pub marked_postings_applied: usize,
+}
+
+fn is_simplify_export_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with(&SIMPLIFY_EXPORT_PREFIX.to_ascii_lowercase()) && lower.ends_with(".csv")
+}
+
+/// Newest `Simplify_Tracked_Jobs_*.csv` in `downloads_dir` (including browser duplicates like
+/// `Simplify_Tracked_Jobs_2026-12-09 (1).csv`) by modified time, ties broken by file name
+/// descending.
+pub fn find_newest_simplify_csv(downloads_dir: &Path) -> Option<PathBuf> {
+    fs::read_dir(downloads_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?.to_string();
+            if !is_simplify_export_name(&name) {
+                return None;
+            }
+            let meta = fs::metadata(&path).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((modified, name, path))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, _, path)| path)
+}
+
+pub fn import_simplify_csv(csv_path: &Path, data_dir: &Path) -> Result<ImportSummary> {
+    let bytes = fs::read(csv_path)
+        .with_context(|| format!("Failed to read Simplify export {}", csv_path.display()))?;
+    import_simplify_bytes(&bytes, &csv_path.display().to_string(), data_dir)
+}
+
+pub fn import_simplify_bytes(
+    csv_bytes: &[u8],
+    source_label: &str,
+    data_dir: &Path,
+) -> Result<ImportSummary> {
+    let rows = parse_simplify_rows(csv_bytes)
+        .with_context(|| format!("Failed to parse Simplify export {source_label}"))?;
+
+    let apps_existed = data_dir.join(APPLICATIONS_FILE).exists();
+    let mut apps = read_applications(data_dir)?;
+    let mut index = MatchIndex::from_applications(&apps);
+
+    let mut summary = ImportSummary {
+        source_file: source_label.to_string(),
+        ..Default::default()
+    };
+
+    for row in &rows {
+        if row.company_name.trim().is_empty() && row.job_title.trim().is_empty() {
+            continue;
+        }
+        summary.total_rows += 1;
+        if is_unsubmitted_status(&row.status) {
+            // Bookmarked-but-not-applied jobs never belong in applications.csv.
+            continue;
+        }
+        let app = map_row(row);
+        let key = MatchKey::new(&app.company, &app.role, &app.job_url, &app.date_applied);
+        if index.matches(&key) {
+            summary.skipped_duplicates += 1;
+            continue;
+        }
+        index.insert(key);
+        apps.push(app);
+        summary.added_applications += 1;
+    }
+
+    if summary.added_applications > 0 || !apps_existed {
+        write_applications(data_dir, &apps)?;
+    }
+
+    if data_dir.join(POSTINGS_FILE).exists() {
+        let mut postings = read_postings(data_dir)?;
+        // Duplicates may have a less specific Simplify title than the saved
+        // application. Only the reconciled role can mark other postings applied.
+        let marked = index.mark_applied(&mut postings);
+        if marked > 0 {
+            write_postings(data_dir, &postings)?;
+        }
+        summary.marked_postings_applied = marked;
+    }
+
+    Ok(summary)
+}
+
+fn parse_simplify_rows(csv_bytes: &[u8]) -> Result<Vec<SimplifyCsvRow>> {
+    let bytes = csv_bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(csv_bytes);
+    let mut rdr = csv::ReaderBuilder::new()
+        .flexible(true)
+        .trim(csv::Trim::None)
+        .from_reader(bytes);
+    let headers: csv::StringRecord = rdr
+        .headers()
+        .context("Failed to read CSV header row")?
+        .iter()
+        .map(str::trim)
+        .collect();
+    for required in ["Job Title", "Company Name"] {
+        if !headers.iter().any(|h| h == required) {
+            bail!(
+                "not a Simplify tracked-jobs export: missing `{required}` column (found: {})",
+                headers.iter().collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+    rdr.set_headers(headers);
+
+    let mut rows = Vec::new();
+    for (idx, record) in rdr.deserialize::<SimplifyCsvRow>().enumerate() {
+        rows.push(record.with_context(|| format!("Failed to parse CSV row {}", idx + 2))?);
+    }
+    Ok(rows)
+}
+
+fn is_unsubmitted_status(status: &str) -> bool {
+    let s = status.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    matches!(
+        s.as_str(),
+        "saved" | "bookmarked" | "wishlist" | "interested" | "not_applied"
+    )
+}
+
+/// `APPLIED` -> `Applied`, `IN_REVIEW` -> `In Review`, `SCREENING` -> `Screening`.
+/// A blank status means the job is tracked as applied.
+fn title_case_status(status: &str) -> String {
+    let words: Vec<String> = status
+        .split(['_', '-', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let lower = w.to_lowercase();
+            let mut chars = lower.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "Applied".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn map_row(row: &SimplifyCsvRow) -> Application {
+    Application {
+        company: row.company_name.trim().to_string(),
+        role: row.job_title.trim().to_string(),
+        location: row.location.trim().to_string(),
+        date_applied: row.applied_date.trim().to_string(),
+        current_status: title_case_status(&row.status),
+        last_update_date: row.status_date.trim().to_string(),
+        next_step_or_deadline: String::new(),
+        sources: "Simplify".to_string(),
+        job_url: row.job_url.trim().to_string(),
+        notes: row.notes.trim().to_string(),
+    }
+}
+
+/// Extract a stable Simplify click-redirect ID (`simplify.jobs/jobs/click/<uuid>`) when
+/// present. Unlike cross-source posting matching, Simplify exports and `applications.csv` share
+/// this exact per-listing UUID, so it is a reliable 1:1 duplicate key during import.
+fn simplify_click_key(raw_url: &str) -> Option<String> {
+    let trimmed = raw_url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let idx = lower.find("simplify.jobs/jobs/click/")?;
+    let after = &lower[idx + "simplify.jobs/jobs/click/".len()..];
+    let id = after.split(['?', '#', '/']).next()?.trim();
+    if id.len() >= 8 {
+        Some(format!("simplify-click:{id}"))
+    } else {
+        None
+    }
+}
+
+fn parse_applied_date(raw: &str) -> Option<NaiveDate> {
+    let s = raw.trim();
+    let head = s.get(..10).unwrap_or(s);
+    NaiveDate::parse_from_str(head, "%Y-%m-%d")
+        .or_else(|_| NaiveDate::parse_from_str(s, "%m/%d/%Y"))
+        .ok()
+}
+
+/// Strip parenthetical qualifiers like `(Charter)` or `(S&P Global)`.
+fn strip_parens(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0u32;
+    for ch in s.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                out.push(' ');
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                out.push(' ');
+            }
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+const COMPANY_QUALIFIERS: &[&str] = &[
+    "the",
+    "technologies",
+    "technology",
+    "software",
+    "industries",
+    "semiconductor",
+    "systems",
+    "solutions",
+    "group",
+    "care",
+    "automation",
+    "trading",
+    "institute",
+    "capital",
+    "mobility",
+    "automotive",
+    "enterprises",
+    "hamilton",
+    "home",
+    "comfort",
+    "rent",
+    "a",
+    "car",
+    "mission",
+    "division",
+    "careers",
+    "page",
+    "international",
+    "southern",
+    "california",
+    "ww",
+    "global",
+    "usa",
+    "us",
+];
+
+fn core_company_tokens(raw: &str) -> Vec<String> {
+    let cleaned = normalize_company(&strip_parens(raw));
+    let filtered: Vec<String> = cleaned
+        .split_whitespace()
+        .filter(|t| !COMPANY_QUALIFIERS.contains(t))
+        .map(|s| s.to_string())
+        .collect();
+    if filtered.is_empty() {
+        cleaned.split_whitespace().map(|s| s.to_string()).collect()
+    } else {
+        filtered
+    }
+}
+
+/// True when two company names clearly refer to the same organization despite cleaned
+/// parentheticals (`Spectrum` vs `Spectrum (Charter)`), spacing (`EquipmentShare` vs `Equipment
+/// Share`), or division qualifiers (`Hadrian` vs `Hadrian Automation`, `W.W. Grainger` vs
+/// `Grainger`).
+fn companies_related(a: &MatchKey, b: &MatchKey) -> bool {
+    if a.company.is_empty() || b.company.is_empty() {
+        return false;
+    }
+    a.company == b.company
+        || (!a.company_no_parens.is_empty() && a.company_no_parens == b.company_no_parens)
+        || (!a.core_joined.is_empty() && a.core_joined == b.core_joined)
+}
+
+fn is_generic_swe_key(title_key: &str) -> bool {
+    matches!(
+        title_key,
+        "engineer software"
+            | "developer software"
+            | "engineer"
+            | "intern"
+            | "engineer generalist software"
+            | "developer generalist software"
+    )
+}
+
+fn is_swe_compatible_title(title_key: &str) -> bool {
+    title_key.split_whitespace().any(|t| {
+        matches!(
+            t,
+            "software"
+                | "developer"
+                | "engineer"
+                | "computer"
+                | "full"
+                | "stack"
+                | "backend"
+                | "frontend"
+                | "systems"
+                | "ai"
+                | "data"
+                | "platform"
+                | "cloud"
+                | "security"
+                | "embedded"
+                | "mobile"
+                | "automation"
+                | "web"
+                | "forward"
+                | "deployed"
+                | "technology"
+                | "tech"
+                | "program"
+                | "internship"
+                | "intern"
+                | "generalist"
+        )
+    })
+}
+
+/// Space-stripped equality (`SWE Core AI` == `Software Engineer Intern - CoreAI`).
+fn titles_equivalent_ignoring_spacing(a: &MatchKey, b: &MatchKey) -> bool {
+    if a.title == b.title {
+        return true;
+    }
+    let compact_a = a.title_norm.replace(' ', "");
+    let compact_b = b.title_norm.replace(' ', "");
+    !compact_a.is_empty() && compact_a == compact_b
+}
+
+/// Compatible role check used ONLY when company AND applied date (±2 days) already match.
+/// Keeps genuinely distinct same-day specialty applications (e.g. Backend vs iOS) separate.
+fn roles_compatible_same_day(a: &MatchKey, b: &MatchKey) -> bool {
+    if a.title == b.title {
+        return true;
+    }
+    if (is_generic_swe_key(&a.title) && is_swe_compatible_title(&b.title))
+        || (is_generic_swe_key(&b.title) && is_swe_compatible_title(&a.title))
+    {
+        return true;
+    }
+    // Shared boilerplate like "software engineer" is not evidence that
+    // two different specialties (e.g. iOS and backend) are the same role.
+    let set_a: HashSet<&str> = a.title.split_whitespace().collect();
+    let set_b: HashSet<&str> = b.title.split_whitespace().collect();
+    // A single extra character in a long specialty token (e.g. SysfEng vs
+    // SysEng) is a common transcription error in hand-cleaned rows.
+    let diff_a: Vec<_> = set_a.difference(&set_b).copied().collect();
+    let diff_b: Vec<_> = set_b.difference(&set_a).copied().collect();
+    if let ([a], [b]) = (diff_a.as_slice(), diff_b.as_slice()) {
+        if a.len().min(b.len()) >= 6 && strsim::levenshtein(a, b) == 1 {
+            return true;
+        }
+    }
+    let jaccard = set_a.intersection(&set_b).count() as f64 / set_a.union(&set_b).count() as f64;
+    jaccard >= 0.25
+        && set_a.intersection(&set_b).any(|t| {
+            !matches!(
+                *t,
+                "software" | "engineer" | "developer" | "intern" | "summer" | "fall"
+            )
+        })
+}
+
+/// Role identity: a specific job URL (including Simplify's unique click UUID during import, while
+/// still rejecting `https://example.com/` and `N/A`) and/or normalized `(company, title)` with
+/// cleaned-name + same-day (±2d) reconciliation for manually tidied `applications.csv` entries.
+#[derive(Clone)]
+struct MatchKey {
+    url: Option<String>,
+    simplify_click: Option<String>,
+    company: String,
+    company_no_parens: String,
+    brand: String,
+    core_joined: String,
+    title: String,
+    title_norm: String,
+    applied_date: Option<NaiveDate>,
+}
+
+impl MatchKey {
+    fn new(company: &str, title: &str, url: &str, applied_date: &str) -> Self {
+        let core_joined = core_company_tokens(company).join("");
+        let stripped_co = strip_parens(company);
+        Self {
+            url: url_match_key(url),
+            simplify_click: simplify_click_key(url),
+            company: company_match_key(company),
+            company_no_parens: company_match_key(&stripped_co),
+            brand: normalize_company(&stripped_co),
+            core_joined,
+            title: title_match_key(company, title),
+            title_norm: normalize_title(title),
+            applied_date: parse_applied_date(applied_date),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MatchIndex {
+    urls: HashSet<String>,
+    simplify_clicks: HashSet<String>,
+    roles: HashSet<(String, String)>,
+    entries: Vec<MatchKey>,
+}
+
+impl MatchIndex {
+    pub(super) fn from_applications(apps: &[Application]) -> Self {
+        let mut index = Self::default();
+        for a in apps {
+            index.insert(MatchKey::new(
+                &a.company,
+                &a.role,
+                &a.job_url,
+                &a.date_applied,
+            ));
+        }
+        index
+    }
+
+    pub(super) fn mark_applied(&self, postings: &mut [Posting]) -> usize {
+        let mut marked = 0;
+        for p in postings {
+            if crate::storage::merge::is_sticky_posting_status(&p.status) {
+                continue;
+            }
+            if self.matches_posting(&MatchKey::new(&p.company, &p.title, &p.url, "")) {
+                p.status = "applied".to_string();
+                marked += 1;
+            }
+        }
+        marked
+    }
+
+    fn insert(&mut self, key: MatchKey) {
+        if let Some(u) = &key.url {
+            self.urls.insert(u.clone());
+        }
+        if let Some(c) = &key.simplify_click {
+            self.simplify_clicks.insert(c.clone());
+        }
+        if !key.company.is_empty() {
+            self.roles.insert((key.company.clone(), key.title.clone()));
+        }
+        self.entries.push(key);
+    }
+
+    fn matches(&self, key: &MatchKey) -> bool {
+        if key.url.as_ref().is_some_and(|u| self.urls.contains(u)) {
+            return true;
+        }
+        if key
+            .simplify_click
+            .as_ref()
+            .is_some_and(|c| self.simplify_clicks.contains(c))
+        {
+            return true;
+        }
+        if !key.company.is_empty() && self.roles.contains(&(key.company.clone(), key.title.clone()))
+        {
+            return true;
+        }
+        self.entries.iter().any(|existing| {
+            if !companies_related(existing, key) {
+                // A shortened brand such as Apex for Apex Space is only safe
+                // with corroborating date and role, never on a posting alone.
+                return existing.applied_date.is_some()
+                    && existing.applied_date == key.applied_date
+                    && existing.title == key.title
+                    && !is_generic_swe_key(&key.title)
+                    && [(&existing.brand, &key.brand), (&key.brand, &existing.brand)]
+                        .iter()
+                        .any(|(full, short)| {
+                            short.len() >= 4
+                                && full
+                                    .rsplit_once(' ')
+                                    .is_some_and(|(base, _)| base == *short)
+                        });
+            }
+            if titles_equivalent_ignoring_spacing(existing, key) {
+                return true;
+            }
+            // If both rows share a related company AND were applied within ±2 days, reconcile
+            // generic Simplify titles ("Software Engineer Intern") with fuller user-edited titles.
+            if let (Some(d1), Some(d2)) = (existing.applied_date, key.applied_date) {
+                if (d1 - d2).num_days().abs() <= 2 && roles_compatible_same_day(existing, key) {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
+    /// Stricter matching when flipping `postings.csv` rows to `applied` (no date-based fuzzy
+    /// merging since postings don't have an applied date).
+    fn matches_posting(&self, key: &MatchKey) -> bool {
+        if key.url.as_ref().is_some_and(|u| self.urls.contains(u))
+            || key
+                .simplify_click
+                .as_ref()
+                .is_some_and(|c| self.simplify_clicks.contains(c))
+        {
+            return true;
+        }
+        if !key.company.is_empty() && self.roles.contains(&(key.company.clone(), key.title.clone()))
+        {
+            return true;
+        }
+        self.entries
+            .iter()
+            .any(|existing| companies_related(existing, key) && existing.title == key.title)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Posting;
+    use std::fs::File;
+    use std::time::Duration;
+
+    const HEADER: &str = "Job Title,Company Name,Location,Job URL,Applied Date,Status,Status Date,Archived,Date Archived,Notes,job_type\n";
+
+    fn export(rows: &[&str]) -> String {
+        let mut s = HEADER.to_string();
+        for r in rows {
+            s.push_str(r);
+            s.push('\n');
+        }
+        s
+    }
+
+    fn sample_export() -> String {
+        export(&[
+            "Software Engineer Intern,Acme,\"San Francisco, CA\",https://job-boards.greenhouse.io/acme/jobs/1,2026-11-01,APPLIED,2026-11-01,No,,,Internship",
+            "SWE Intern - Summer 2027,Beta Inc.,Remote,https://simplify.jobs/jobs/click/11111111-2222-3333-4444-555555555555,2026-11-02,IN_REVIEW,2026-11-05,No,,\"referral, from Jo\",Internship",
+            "Backend Engineer Intern,Gamma,\"New York, NY\",https://example.com/,2026-11-03,REJECTED,2026-11-20,No,,,Internship",
+            "Frontend Engineer Intern,Delta,\"Chicago, IL\",https://example.com/,2026-11-04,SCREENING,2026-11-21,No,,,Internship",
+            "Data Engineer Intern,Epsilon,Austin,N/A,2026-11-05,SAVED,2026-11-05,No,,,Internship",
+        ])
+    }
+
+    fn read_apps(dir: &Path) -> Vec<Application> {
+        read_applications(dir).unwrap()
+    }
+
+    #[test]
+    fn imports_and_maps_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = import_simplify_bytes(sample_export().as_bytes(), "test.csv", dir.path()).unwrap();
+        assert_eq!(s.source_file, "test.csv");
+        assert_eq!(s.total_rows, 5);
+        assert_eq!(s.added_applications, 4, "SAVED row is not an application");
+        assert_eq!(s.skipped_duplicates, 0);
+        assert_eq!(s.marked_postings_applied, 0);
+
+        let apps = read_apps(dir.path());
+        assert_eq!(apps.len(), 4);
+        let a = &apps[0];
+        assert_eq!(a.company, "Acme");
+        assert_eq!(a.role, "Software Engineer Intern");
+        assert_eq!(a.location, "San Francisco, CA");
+        assert_eq!(a.date_applied, "2026-11-01");
+        assert_eq!(a.current_status, "Applied");
+        assert_eq!(a.last_update_date, "2026-11-01");
+        assert_eq!(a.next_step_or_deadline, "");
+        assert_eq!(a.sources, "Simplify");
+        assert_eq!(a.job_url, "https://job-boards.greenhouse.io/acme/jobs/1");
+        assert_eq!(apps[1].current_status, "In Review");
+        assert_eq!(apps[1].notes, "referral, from Jo");
+        assert_eq!(apps[2].current_status, "Rejected");
+        assert_eq!(apps[3].current_status, "Screening");
+        // Distinct jobs sharing the `https://example.com/` placeholder are NOT duplicates.
+        assert_eq!(apps[2].company, "Gamma");
+        assert_eq!(apps[3].company, "Delta");
+    }
+
+    #[test]
+    fn import_is_idempotent_and_preserves_existing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = vec![Application {
+            company: "Acme, Inc.".into(),
+            role: "SWE Intern".into(),
+            location: "SF".into(),
+            date_applied: "2026-10-30".into(),
+            current_status: "Interviewing".into(),
+            last_update_date: "2026-11-15".into(),
+            next_step_or_deadline: "Onsite 12/15".into(),
+            sources: "Company site".into(),
+            job_url: "N/A".into(),
+            notes: "Recruiter: keep this note".into(),
+        }];
+        write_applications(dir.path(), &existing).unwrap();
+
+        let first = import_simplify_bytes(sample_export().as_bytes(), "a.csv", dir.path()).unwrap();
+        assert_eq!(first.added_applications, 3);
+        assert_eq!(
+            first.skipped_duplicates, 1,
+            "Acme SWE matched by normalized company+title"
+        );
+
+        let after_first = fs::read(dir.path().join(APPLICATIONS_FILE)).unwrap();
+        let second =
+            import_simplify_bytes(sample_export().as_bytes(), "a.csv", dir.path()).unwrap();
+        assert_eq!(second.added_applications, 0);
+        assert_eq!(second.skipped_duplicates, 4);
+        assert_eq!(
+            fs::read(dir.path().join(APPLICATIONS_FILE)).unwrap(),
+            after_first,
+            "re-import must not touch applications.csv"
+        );
+
+        let apps = read_apps(dir.path());
+        assert_eq!(apps.len(), 4);
+        assert_eq!(
+            apps[0], existing[0],
+            "existing notes/status preserved verbatim"
+        );
+    }
+
+    #[test]
+    fn duplicate_detection_by_canonical_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = vec![Application {
+            company: "Acme Holdings".into(),
+            role: "Platform Intern".into(),
+            job_url: "https://boards.greenhouse.io/acme/jobs/1".into(),
+            ..Default::default()
+        }];
+        write_applications(dir.path(), &existing).unwrap();
+        let csv = export(&["Software Engineer Intern,Acme,SF,https://job-boards.greenhouse.io/acme/jobs/1?gh_src=simplify,2026-11-01,APPLIED,2026-11-01,No,,,Internship"]);
+        let s = import_simplify_bytes(csv.as_bytes(), "b.csv", dir.path()).unwrap();
+        assert_eq!(s.added_applications, 0);
+        assert_eq!(s.skipped_duplicates, 1);
+    }
+
+    #[test]
+    fn reordered_titles_are_duplicates_but_different_roles_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = vec![
+            Application {
+                company: "NVIDIA".into(),
+                role: "NVIDIA 2027 Internships: Software Engineering".into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Acme".into(),
+                role: "2027 Summer Intern: Engineering - Software".into(),
+                ..Default::default()
+            },
+        ];
+        write_applications(dir.path(), &existing).unwrap();
+        let csv = export(&[
+            "Software Engineer Intern,NVIDIA Corporation,SF,https://example.com/,2026-11-01,APPLIED,2026-11-01,No,,,Internship",
+            "Software Engineer Intern,Acme,SF,https://example.com/,2026-11-01,APPLIED,2026-11-01,No,,,Internship",
+            // Same company, extra specialty token -> NOT silently treated as a duplicate.
+            "Software Engineer Intern - Generalist,Acme,SF,https://example.com/,2026-11-01,APPLIED,2026-11-01,No,,,Internship",
+        ]);
+        let s = import_simplify_bytes(csv.as_bytes(), "r.csv", dir.path()).unwrap();
+        assert_eq!(s.skipped_duplicates, 2);
+        assert_eq!(s.added_applications, 1);
+    }
+
+    #[test]
+    fn marks_matching_postings_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let postings = vec![
+            Posting {
+                id: "p1".into(),
+                company: "Acme".into(),
+                title: "Software Engineer Intern - Summer 2027".into(),
+                url: "https://boards.greenhouse.io/acme/jobs/1".into(),
+                ..Default::default()
+            },
+            Posting {
+                id: "p2".into(),
+                company: "Beta".into(),
+                title: "Software Engineering Intern".into(),
+                url: "https://jobs.lever.co/beta/x".into(),
+                ..Default::default()
+            },
+            Posting {
+                id: "p3".into(),
+                company: "Gamma".into(),
+                title: "Data Engineer Intern".into(),
+                ..Default::default()
+            },
+            Posting {
+                id: "p4".into(),
+                company: "Epsilon".into(),
+                title: "Data Engineer Intern".into(),
+                ..Default::default()
+            },
+        ];
+        write_postings(dir.path(), &postings).unwrap();
+
+        let s = import_simplify_bytes(sample_export().as_bytes(), "c.csv", dir.path()).unwrap();
+        assert_eq!(s.marked_postings_applied, 2);
+        let after = read_postings(dir.path()).unwrap();
+        assert_eq!(after[0].status, "applied", "URL match");
+        assert_eq!(
+            after[1].status, "applied",
+            "company + alias-normalized title match"
+        );
+        assert_eq!(after[2].status, "new", "same company, different role");
+        assert_eq!(
+            after[3].status, "new",
+            "SAVED (not applied) never marks postings"
+        );
+
+        // Already-present applications still sync postings on re-import.
+        let mut reset = after.clone();
+        reset[0].status = "new".into();
+        write_postings(dir.path(), &reset).unwrap();
+        let again = import_simplify_bytes(sample_export().as_bytes(), "c.csv", dir.path()).unwrap();
+        assert_eq!(again.added_applications, 0);
+        assert_eq!(again.marked_postings_applied, 1);
+        assert_eq!(read_postings(dir.path()).unwrap()[0].status, "applied");
+    }
+
+    #[test]
+    fn handles_bom_header_whitespace_and_writes_empty_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = format!(
+            "\u{feff}Job Title , Company Name,Location,Job URL,Applied Date,Status,Status Date,Archived,Date Archived,Notes,job_type\n{}\n",
+            "Software Engineer Intern,Acme,SF,N/A,2026-11-01,APPLIED,2026-11-01,No,,,Internship"
+        );
+        let s = import_simplify_bytes(csv.as_bytes(), "bom.csv", dir.path()).unwrap();
+        assert_eq!(s.added_applications, 1);
+        assert_eq!(read_apps(dir.path())[0].company, "Acme");
+
+        let empty_dir = tempfile::tempdir().unwrap();
+        let s = import_simplify_bytes(HEADER.as_bytes(), "empty.csv", empty_dir.path()).unwrap();
+        assert_eq!(s.total_rows, 0);
+        assert!(
+            empty_dir.path().join(APPLICATIONS_FILE).exists(),
+            "created with headers"
+        );
+    }
+
+    #[test]
+    fn rejects_non_simplify_csv() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = import_simplify_bytes(b"foo,bar\n1,2\n", "x.csv", dir.path()).unwrap_err();
+        assert!(format!("{err:#}").contains("Job Title"));
+        assert!(!dir.path().join(APPLICATIONS_FILE).exists());
+    }
+
+    #[test]
+    fn import_from_path() {
+        let downloads = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let path = downloads
+            .path()
+            .join("Simplify_Tracked_Jobs_2026-12-09.csv");
+        fs::write(&path, sample_export()).unwrap();
+        let s = import_simplify_csv(&path, data.path()).unwrap();
+        assert_eq!(s.added_applications, 4);
+        assert!(s
+            .source_file
+            .ends_with("Simplify_Tracked_Jobs_2026-12-09.csv"));
+        assert!(import_simplify_csv(&downloads.path().join("missing.csv"), data.path()).is_err());
+    }
+
+    #[test]
+    fn finds_newest_export_by_mtime_then_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let touch = |name: &str, offset_secs: u64| {
+            let p = dir.path().join(name);
+            fs::write(&p, HEADER).unwrap();
+            File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(base + Duration::from_secs(offset_secs))
+                .unwrap();
+            p
+        };
+        assert_eq!(find_newest_simplify_csv(dir.path()), None);
+
+        touch("Simplify_Tracked_Jobs_2026-12-01.csv", 100);
+        let newest = touch("Simplify_Tracked_Jobs_2026-11-01.csv", 200);
+        touch("other.csv", 999);
+        touch("Simplify_Tracked_Jobs_2026-12-09.txt", 999);
+        fs::create_dir(dir.path().join("Simplify_Tracked_Jobs_dir.csv")).unwrap();
+        assert_eq!(find_newest_simplify_csv(dir.path()), Some(newest));
+
+        // Same mtime -> file name descending wins.
+        touch("Simplify_Tracked_Jobs_2026-12-09.csv", 300);
+        let tie = touch("Simplify_Tracked_Jobs_2026-12-09 (1).csv", 300);
+        let winner = find_newest_simplify_csv(dir.path()).unwrap();
+        assert_eq!(
+            winner,
+            dir.path().join("Simplify_Tracked_Jobs_2026-12-09.csv")
+        );
+        assert_ne!(winner, tie);
+
+        assert_eq!(find_newest_simplify_csv(&dir.path().join("nope")), None);
+    }
+
+    /// Opt-in check against real local data. Originals are copied into a tempdir and never
+    /// mutated; only counts are printed.
+    /// `JOB_HUNT_REAL_SIMPLIFY_CSV=<export.csv> JOB_HUNT_REAL_DATA_DIR=<data_dir>
+    ///  cargo test --lib real_export -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_export_import_is_idempotent() {
+        let Ok(csv_path) = std::env::var("JOB_HUNT_REAL_SIMPLIFY_CSV") else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        if let Ok(data_dir) = std::env::var("JOB_HUNT_REAL_DATA_DIR") {
+            for f in [APPLICATIONS_FILE, POSTINGS_FILE] {
+                let src = Path::new(&data_dir).join(f);
+                if src.exists() {
+                    fs::copy(&src, tmp.path().join(f)).unwrap();
+                }
+            }
+        }
+        let before = read_applications(tmp.path()).unwrap();
+        let first = import_simplify_csv(Path::new(&csv_path), tmp.path()).unwrap();
+        let after_first = read_applications(tmp.path()).unwrap();
+        let second = import_simplify_csv(Path::new(&csv_path), tmp.path()).unwrap();
+        eprintln!(
+            "existing={} first(added={}, dupes={}, total={}) second(added={}, dupes={})",
+            before.len(),
+            first.added_applications,
+            first.skipped_duplicates,
+            first.total_rows,
+            second.added_applications,
+            second.skipped_duplicates
+        );
+        assert_eq!(second.added_applications, 0);
+        assert_eq!(after_first.len(), before.len() + first.added_applications);
+        assert_eq!(
+            &after_first[..before.len()],
+            &before[..],
+            "existing rows untouched"
+        );
+        assert_eq!(read_applications(tmp.path()).unwrap(), after_first);
+    }
+
+    #[test]
+    fn matches_simplify_click_uuid_cleaned_companies_and_same_day_generic_titles() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = vec![
+            Application {
+                company: "C3 AI".into(),
+                role: "Software Engineer Intern (Summer 2027)".into(),
+                date_applied: "2026-11-30".into(),
+                job_url: "https://simplify.jobs/jobs/click/53349dba-052e-4660-9999-111111111111"
+                    .into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Spectrum (Charter)".into(),
+                role: "2027 Summer Intern: Software Engineer - P&T".into(),
+                date_applied: "2026-11-13".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Microsoft".into(),
+                role: "Software Engineer Intern - CoreAI".into(),
+                date_applied: "2026-09-01".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Capital One".into(),
+                role: "Technology Internship Program (Summer 2027)".into(),
+                date_applied: "2026-08-03".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Stripe".into(),
+                role: "Backend Engineer Intern".into(),
+                date_applied: "2026-12-01".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+        ];
+        write_applications(dir.path(), &existing).unwrap();
+        let csv = export(&[
+            "SWE Intern,C3.ai,SF,https://simplify.jobs/jobs/click/53349dba-052e-4660-9999-111111111111,2026-11-30,APPLIED,2026-11-30,No,,,Internship",
+            "Software Engineer Intern,Spectrum,St. Louis,https://example.com/,2026-11-13,REJECTED,2026-11-15,No,,,Internship",
+            "SWE Core AI,microsoft,Redmond,https://example.com/,2026-08-04,REJECTED,2026-08-04,No,,,Internship",
+            "Software Engineer Intern,capital one,McLean,https://example.com/,2026-08-03,REJECTED,2026-08-03,No,,,Internship",
+            // Genuinely distinct specialty on the same day at Stripe must NOT be dropped:
+            "iOS Mobile Engineer Intern,Stripe,SF,https://example.com/,2026-12-01,APPLIED,2026-12-01,No,,,Internship",
+        ]);
+        let s = import_simplify_bytes(csv.as_bytes(), "real_patterns.csv", dir.path()).unwrap();
+        assert_eq!(s.skipped_duplicates, 4);
+        assert_eq!(s.added_applications, 1);
+    }
+
+    #[test]
+    fn import_keeps_distinct_specialties_companies_and_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = export(&[
+            "Backend Software Engineer Intern,Acme,SF,N/A,2026-12-01,APPLIED,,,,,Internship",
+            "iOS Software Engineer Intern,Acme,SF,N/A,2026-12-01,APPLIED,,,,,Internship",
+            "Software Engineer Intern,Sierra,SF,N/A,2026-12-01,APPLIED,,,,,Internship",
+            "Software Engineer Intern,Sierra Space,SF,N/A,2026-12-08,APPLIED,,,,,Internship",
+            "Software Engineer Intern,Shield AI,SF,N/A,2026-12-01,APPLIED,,,,,Internship",
+        ]);
+        let postings = vec![
+            Posting {
+                company: "Shield".into(),
+                title: "SWE Intern".into(),
+                ..Default::default()
+            },
+            Posting {
+                company: "Acme".into(),
+                title: "Backend SWE Intern".into(),
+                status: "skipped".into(),
+                ..Default::default()
+            },
+        ];
+        write_postings(dir.path(), &postings).unwrap();
+        let s = import_simplify_bytes(csv.as_bytes(), "distinct.csv", dir.path()).unwrap();
+        assert_eq!(s.added_applications, 5);
+        assert_eq!(s.marked_postings_applied, 0);
+        assert_eq!(read_postings(dir.path()).unwrap(), postings);
+    }
+
+    #[test]
+    fn generic_export_does_not_hide_a_different_opening_after_reconciliation() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Application {
+            company: "Acme".into(),
+            role: "Full Stack Web Development Co-op".into(),
+            date_applied: "2026-08-21".into(),
+            ..Default::default()
+        };
+        write_applications(dir.path(), &[app]).unwrap();
+        let posting = Posting {
+            company: "Acme".into(),
+            title: "Software Engineering Intern (Summer 2027)".into(),
+            ..Default::default()
+        };
+        write_postings(dir.path(), &[posting]).unwrap();
+        let csv = export(&["SWE Intern,Acme,SF,N/A,2026-08-21,APPLIED,,,,,Internship"]);
+        let summary = import_simplify_bytes(csv.as_bytes(), "tracker.csv", dir.path()).unwrap();
+        assert_eq!(summary.added_applications, 0);
+        assert_eq!(summary.marked_postings_applied, 0);
+        assert_eq!(read_postings(dir.path()).unwrap()[0].status, "new");
+    }
+
+    #[test]
+    fn status_title_casing() {
+        assert_eq!(title_case_status("APPLIED"), "Applied");
+        assert_eq!(title_case_status("IN_REVIEW"), "In Review");
+        assert_eq!(title_case_status("SCREEN"), "Screen");
+        assert_eq!(title_case_status("REJECTED"), "Rejected");
+        assert_eq!(title_case_status("OFFER"), "Offer");
+        assert_eq!(title_case_status("INTERVIEWING"), "Interviewing");
+        assert_eq!(title_case_status("GHOSTED"), "Ghosted");
+        assert_eq!(title_case_status(" "), "Applied");
+        assert!(is_unsubmitted_status("SAVED"));
+        assert!(!is_unsubmitted_status("APPLIED"));
+    }
+}

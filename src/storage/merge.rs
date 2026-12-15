@@ -1,0 +1,316 @@
+use crate::models::{OutreachLead, Posting};
+use std::collections::{HashMap, HashSet};
+
+/// Sticky posting statuses that scans must NEVER overwrite.
+pub fn is_sticky_posting_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "applied" | "skipped"
+    )
+}
+
+/// Sticky outreach statuses that discovery must NEVER reset to `new`.
+pub fn is_sticky_outreach_status(status: &str) -> bool {
+    !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
+}
+
+/// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
+/// - New posting -> `status = new` (or `applied` if dedupe already marked it `applied`).
+/// - Existing `applied` / `skipped` -> sticky forever; user `notes` and `first_seen` preserved.
+/// - Existing `new` posting absent from fresh scan -> marked `closed` ONLY IF **all** active sources
+///   listed on that posting succeeded during this scan (and at least one source ran cleanly).
+/// - Safety guard: if any active source that previously reported a posting errored or was skipped in
+///   this scan, that posting is NEVER falsely marked `closed`.
+pub fn merge_postings(
+    existing: Vec<Posting>,
+    fresh: Vec<Posting>,
+    succeeded_sources: &HashSet<String>,
+    failed_sources: &HashSet<String>,
+) -> Vec<Posting> {
+    let mut by_id: HashMap<String, Posting> = HashMap::new();
+    for mut p in existing {
+        crate::pipeline::normalize::migrate_posting_id(&mut p.id, &p.url);
+        by_id.insert(p.id.clone(), p);
+    }
+
+    let mut seen_ids: HashSet<String> = HashSet::new();
+
+    for mut incoming in fresh {
+        seen_ids.insert(incoming.id.clone());
+        if let Some(prev) = by_id.get(&incoming.id) {
+            // Preserve first_seen & notes
+            if !prev.first_seen.is_empty() {
+                incoming.first_seen = prev.first_seen.clone();
+            }
+            if !prev.notes.is_empty() && incoming.notes.is_empty() {
+                incoming.notes = prev.notes.clone();
+            }
+            // Sticky status preservation
+            if is_sticky_posting_status(&prev.status) {
+                incoming.status = prev.status.clone();
+            } else if prev.status == "closed" && incoming.status == "new" {
+                // Re-opened role!
+                incoming.status = "new".to_string();
+            }
+            // Merge sources union
+            incoming.sources = merge_semicolon_list(&prev.sources, &incoming.sources);
+        }
+        by_id.insert(incoming.id.clone(), incoming);
+    }
+
+    // Check vanished postings
+    for (id, posting) in by_id.iter_mut() {
+        if seen_ids.contains(id) {
+            continue;
+        }
+        if is_sticky_posting_status(&posting.status) || posting.status == "closed" {
+            continue;
+        }
+        // Retired direct boards remain in provenance. A listing seen only there
+        // has no current evidence of closure. Mixed rows follow their live feeds.
+        let posting_sources: Vec<String> = posting
+            .sources
+            .split(';')
+            .map(|s| s.trim().to_string())
+            .filter(|s| {
+                !s.is_empty()
+                    && (!s.starts_with("ats:")
+                        || succeeded_sources.contains(s)
+                        || failed_sources.contains(s))
+            })
+            .collect();
+
+        if posting_sources.is_empty() {
+            continue;
+        }
+
+        // Only mark closed if EVERY active source that reported this posting ran AND succeeded (none failed/skipped)
+        let all_sources_succeeded = posting_sources
+            .iter()
+            .all(|src| succeeded_sources.contains(src) && !failed_sources.contains(src));
+
+        if all_sources_succeeded {
+            posting.status = "closed".to_string();
+        }
+    }
+
+    by_id.into_values().collect()
+}
+
+/// Merge newly discovered startup leads into existing `outreach.csv` rows while preserving
+/// user statuses, enriched contacts, brief paths, dates, and notes.
+pub fn merge_outreach(existing: Vec<OutreachLead>, fresh: Vec<OutreachLead>) -> Vec<OutreachLead> {
+    let mut by_id: HashMap<String, OutreachLead> = HashMap::new();
+    for mut lead in existing {
+        // Older exports used the offering size to guess a stage without a label.
+        if lead.source == "sec_form_d" && lead.stage_or_batch.ends_with(" (Form D)") {
+            lead.stage_or_batch = lead
+                .stage_or_batch
+                .replace(" (Form D)", " (estimated from Form D)");
+        }
+        by_id.insert(lead.id.clone(), lead);
+    }
+
+    for mut incoming in fresh {
+        if let Some(prev) = by_id.get(&incoming.id) {
+            if is_sticky_outreach_status(&prev.status) {
+                incoming.status = prev.status.clone();
+            }
+            // Preserve enriched / user-populated fields if already set
+            if !prev.website.is_empty() && incoming.website.is_empty() {
+                incoming.website = prev.website.clone();
+            }
+            if !prev.city.is_empty() && incoming.city.is_empty() {
+                incoming.city = prev.city.clone();
+                incoming.location_rank = prev.location_rank;
+            }
+            if !prev.stage_or_batch.is_empty() && incoming.stage_or_batch.is_empty() {
+                incoming.stage_or_batch = prev.stage_or_batch.clone();
+            }
+            if !prev.team_size.is_empty() && incoming.team_size.is_empty() {
+                incoming.team_size = prev.team_size.clone();
+            }
+            if !prev.yc_slug.is_empty() && incoming.yc_slug.is_empty() {
+                incoming.yc_slug = prev.yc_slug.clone();
+            }
+            if !prev.contact_name.is_empty() {
+                if !crate::contacts::names_match(&prev.contact_name, &incoming.contact_name) {
+                    // Do not combine one person's name with another's accounts.
+                    incoming.contact_title.clear();
+                    incoming.email.clear();
+                    incoming.email_confidence.clear();
+                    incoming.linkedin.clear();
+                    incoming.x.clear();
+                }
+                incoming.contact_name = prev.contact_name.clone();
+            }
+            if !prev.contact_title.is_empty() {
+                incoming.contact_title = prev.contact_title.clone();
+            }
+            if !prev.email.is_empty() {
+                incoming.email = prev.email.clone();
+                incoming.email_confidence = prev.email_confidence.clone();
+            }
+            if !prev.linkedin.is_empty() {
+                incoming.linkedin = prev.linkedin.clone();
+            }
+            if !prev.x.is_empty() {
+                incoming.x = prev.x.clone();
+            }
+            if !prev.brief_path.is_empty() {
+                incoming.brief_path = prev.brief_path.clone();
+            }
+            if !prev.sent_date.is_empty() {
+                incoming.sent_date = prev.sent_date.clone();
+            }
+            if !prev.follow_up_date.is_empty() {
+                incoming.follow_up_date = prev.follow_up_date.clone();
+            }
+            if !prev.notes.is_empty() {
+                incoming.notes = prev.notes.clone();
+            }
+            // Refresh recurring signals, including downward corrections and decay.
+            let same_event = prev.signal_date == incoming.signal_date
+                && (prev.signal == incoming.signal || prev.source == incoming.source);
+            incoming.source = merge_semicolon_list(&prev.source, &incoming.source);
+            if !same_event
+                && prev.signal_score > incoming.signal_score
+                && prev.signal_date >= incoming.signal_date
+            {
+                incoming.signal_score = prev.signal_score;
+                incoming.signal = prev.signal.clone();
+                incoming.signal_date = prev.signal_date.clone();
+            }
+        }
+        by_id.insert(incoming.id.clone(), incoming);
+    }
+
+    by_id.into_values().collect()
+}
+
+pub fn merge_semicolon_list(a: &str, b: &str) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    for item in a.split(';').chain(b.split(';')) {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && !seen.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+            seen.push(trimmed.to_string());
+        }
+    }
+    seen.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_posting(id: &str, sources: &str, status: &str) -> Posting {
+        Posting {
+            id: id.into(),
+            company: "Acme".into(),
+            title: "Software Engineer Intern".into(),
+            sources: sources.into(),
+            status: status.into(),
+            first_seen: "2026-12-01".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn refreshed_signals_can_decline_and_contacts_stay_together() {
+        let old = OutreachLead {
+            id: "a".into(),
+            contact_name: "Robin Smith".into(),
+            signal_score: 118.0,
+            status: "sent".into(),
+            ..Default::default()
+        };
+        let fresh = OutreachLead {
+            id: "a".into(),
+            contact_name: "Alex Brown".into(),
+            email: "alex@acme.test".into(),
+            linkedin: "https://linkedin.com/in/alex".into(),
+            signal_score: 95.0,
+            ..Default::default()
+        };
+        let lead = merge_outreach(vec![old], vec![fresh]).pop().unwrap();
+        assert_eq!(lead.contact_name, "Robin Smith");
+        assert!(lead.linkedin.is_empty() && lead.email.is_empty());
+        assert_eq!(lead.status, "sent");
+        assert_eq!(lead.signal_score, 95.0);
+    }
+
+    #[test]
+    fn case_sensitive_links_split_without_copying_status_to_another_job() {
+        use crate::pipeline::{dedupe::dedupe_cross_source, normalize::compute_posting_id};
+        let job = |code: &str| {
+            let url = format!("https://go.vansh.nyc/{code}");
+            let id = compute_posting_id("", "", "", &url);
+            Posting {
+                url,
+                ..mk_posting(&id, "vanshb03", "new")
+            }
+        };
+        let a = job("1xT");
+        let b = job("1xt");
+        let mut legacy = a.clone();
+        legacy.id = b.id.clone();
+        legacy.status = "skipped".into();
+        legacy.notes = "keep me".into();
+        let fresh = dedupe_cross_source(vec![a, b]);
+        assert_eq!(fresh.len(), 2);
+        let merged = merge_postings(vec![legacy], fresh, &HashSet::new(), &HashSet::new());
+        assert_eq!(merged.len(), 2);
+        for p in merged {
+            if p.url.ends_with("1xT") {
+                assert_eq!(p.status, "skipped");
+                assert_eq!(p.notes, "keep me");
+            } else {
+                assert_eq!(p.status, "new");
+                assert!(p.notes.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn retired_sources_keep_history_without_blocking_current_feeds() {
+        let rows = vec![
+            mk_posting("solo", "ats:Acme", "new"),
+            mk_posting("mixed", "ats:Acme; simplify", "new"),
+            mk_posting("partial", "ats:Acme; applyguy", "new"),
+        ];
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &HashSet::from(["simplify".into()]),
+            &HashSet::from(["applyguy".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        assert_eq!(status("solo"), "new");
+        assert_eq!(status("mixed"), "closed");
+        assert_eq!(status("partial"), "new");
+    }
+
+    #[test]
+    fn sticky_statuses_never_overwritten_and_vanished_marks_closed() {
+        let existing = vec![
+            mk_posting("p1", "simplify", "applied"),
+            mk_posting("p2", "simplify", "skipped"),
+            mk_posting("p3", "simplify", "new"),
+            mk_posting("p4", "applyguy", "new"),
+        ];
+        let fresh = vec![
+            mk_posting("p1", "simplify", "new"),
+            mk_posting("p2", "simplify", "new"),
+        ];
+        let succeeded: HashSet<String> = ["simplify".to_string()].into_iter().collect();
+        let failed: HashSet<String> = ["applyguy".to_string()].into_iter().collect();
+
+        let merged = merge_postings(existing, fresh, &succeeded, &failed);
+        let map: HashMap<_, _> = merged.into_iter().map(|p| (p.id.clone(), p)).collect();
+
+        assert_eq!(map["p1"].status, "applied");
+        assert_eq!(map["p2"].status, "skipped");
+        assert_eq!(map["p3"].status, "closed"); // simplify succeeded and p3 vanished
+        assert_eq!(map["p4"].status, "new"); // applyguy FAILED, so p4 MUST NOT be closed!
+    }
+}

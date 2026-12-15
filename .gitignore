@@ -1,0 +1,16 @@
+/target/
+/dist/
+/config.toml
+/data/
+__pycache__/
+*.py[cod]
+.DS_Store
+# Local credentials and tracker files if a custom config uses this folder
+.env
+.env.*
+/profile.md
+/postings.csv
+/outreach.csv
+/applications.csv
+/outreach/
+/Simplify_Tracked_Jobs_*.csv

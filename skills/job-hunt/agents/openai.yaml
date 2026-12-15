@@ -1,0 +1,4 @@
+interface:
+  display_name: "Job Hunt"
+  short_description: "Find SWE internships and draft startup outreach"
+  default_prompt: "Use $job-hunt to show my ten newest unreviewed SWE internships and flag gaps in the latest scan."

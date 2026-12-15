@@ -1,0 +1,102 @@
+[
+  {
+    "id": 29226,
+    "name": "Greptile",
+    "slug": "greptile",
+    "website": "https://www.greptile.com",
+    "all_locations": "San Francisco, CA, USA",
+    "one_liner": "AI code review agent with complete context of your codebase",
+    "team_size": 35,
+    "batch": "Winter 2024",
+    "industry": "B2B",
+    "subindustry": "B2B -> Engineering, Product and Design",
+    "status": "Active",
+    "tags": [
+      "Developer Tools",
+      "AI"
+    ],
+    "isHiring": true,
+    "long_description": "AI code review agent with complete context of your codebase"
+  },
+  {
+    "id": 29254,
+    "name": "Reducto",
+    "slug": "reducto",
+    "website": "https://reducto.ai",
+    "all_locations": "San Francisco, CA, USA",
+    "one_liner": "The complete agentic document platform",
+    "team_size": 30,
+    "batch": "Winter 2024",
+    "industry": "B2B",
+    "subindustry": "B2B -> Engineering, Product and Design",
+    "status": "Active",
+    "tags": [
+      "Documents",
+      "Data Engineering",
+      "Enterprise Software",
+      "Search",
+      "AI"
+    ],
+    "isHiring": true,
+    "long_description": "The complete agentic document platform"
+  },
+  {
+    "id": 29256,
+    "name": "Momentic",
+    "slug": "momentic",
+    "website": "https://momentic.ai",
+    "all_locations": "San Francisco, CA, USA",
+    "one_liner": "Mo, the AI QA engineer that bug-bashes your app before every release",
+    "team_size": 18,
+    "batch": "Winter 2024",
+    "industry": "B2B",
+    "subindustry": "B2B -> Engineering, Product and Design",
+    "status": "Active",
+    "tags": [
+      "Developer Tools",
+      "B2B",
+      "Enterprise Software",
+      "AI"
+    ],
+    "isHiring": true,
+    "long_description": "Mo, the AI QA engineer that bug-bashes your app before every release"
+  },
+  {
+    "id": 30021,
+    "name": "telli",
+    "slug": "telli",
+    "website": "https://telli.com",
+    "all_locations": "Berlin, Berlin, Germany",
+    "one_liner": "intelligent interactions",
+    "team_size": 45,
+    "batch": "Fall 2024",
+    "industry": "B2B",
+    "subindustry": "B2B",
+    "status": "Active",
+    "tags": [],
+    "isHiring": true,
+    "long_description": "intelligent interactions"
+  },
+  {
+    "id": 29178,
+    "name": "Lantern",
+    "slug": "lantern-2",
+    "website": "http://lantern.dev",
+    "all_locations": "San Francisco, CA, USA",
+    "one_liner": "Postgres vector database extension to build AI applications",
+    "team_size": 3,
+    "batch": "Winter 2024",
+    "industry": "B2B",
+    "subindustry": "B2B",
+    "status": "Inactive",
+    "tags": [
+      "B2B",
+      "Open Source",
+      "Enterprise",
+      "AI",
+      "Databases"
+    ],
+    "isHiring": false,
+    "long_description": "Postgres vector database extension to build AI applications"
+  }
+]

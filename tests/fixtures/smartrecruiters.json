@@ -1,0 +1,73 @@
+{
+  "offset": 0,
+  "limit": 10,
+  "totalFound": 1374,
+  "content": [
+    {
+      "id": "744000166550129",
+      "name": "Intern – Control Systems Engineer",
+      "refNumber": "REF303043K",
+      "company": {
+        "identifier": "BoschGroup",
+        "name": "Bosch Group"
+      },
+      "releasedDate": "2026-12-10T23:56:35.692Z",
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000166550129",
+      "location": {
+        "city": "Clayton",
+        "region": "VIC",
+        "country": "au",
+        "remote": false,
+        "hybrid": false
+      }
+    },
+    {
+      "id": "744000166533729",
+      "name": "A.I. Integration Intern",
+      "refNumber": "REF290127H",
+      "company": {
+        "identifier": "BoschGroup",
+        "name": "Bosch Group"
+      },
+      "releasedDate": "2026-12-10T21:05:23.413Z",
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000166533729",
+      "location": {
+        "city": "Albion",
+        "region": "IN",
+        "country": "us",
+        "remote": false,
+        "hybrid": false
+      }
+    },
+    {
+      "id": "744000166575859",
+      "name": "Manager - Materials and Production Planner",
+      "refNumber": "REF298960I",
+      "company": {
+        "identifier": "BoschGroup",
+        "name": "Bosch Group"
+      },
+      "releasedDate": "2026-12-11T02:51:25.694Z",
+      "typeOfEmployment": {
+        "id": "permanent",
+        "label": "Full-time"
+      },
+      "ref": "https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000166575859",
+      "location": {
+        "city": "Bayan Lepas",
+        "region": "Pulau Pinang",
+        "country": "my",
+        "remote": false,
+        "hybrid": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+Job Title,Company Name,Location,Job URL,Applied Date,Status,Status Date,Archived,Date Archived,Notes,job_type
+Software Engineer Intern,Acme Robotics,"San Francisco, CA",https://job-boards.greenhouse.io/acmerobotics/jobs/1000001,2026-11-01,APPLIED,2026-11-01,No,,,Internship
+"Backend Engineer Intern, Platform","Globex, Inc.","New York, NY",https://simplify.jobs/jobs/click/00000000-0000-4000-8000-000000000002,2026-11-02,IN_REVIEW,2026-11-09,No,,"Referral, said ""apply early""",Internship
+Full Stack Engineer Intern,Initech,Remote,https://example.com/,2026-11-03,REJECTED,2026-11-20,Yes,2026-11-21,Synthetic rejection note,Internship
+Frontend Engineer Intern,Umbrella Labs,"Chicago, IL",https://example.com/,2026-11-04,APPLIED,2026-11-04,No,,,Internship
+Data Engineer Intern,Hooli,"Austin, TX",https://jobs.lever.co/hooli/00000000-0000-4000-8000-000000000005,,SAVED,2026-11-05,No,,Bookmarked only,Internship
+Software Engineer Intern,Stark Industries,"St. Louis, MO",https://jobs.ashbyhq.com/starkindustries/00000000-0000-4000-8000-000000000006,2026-11-06,APPLIED,2026-11-06,No,,"Line one
+Line two",Internship
+Forward Deployed Engineer Intern,Wayne Tech,Remote,https://simplify.jobs/jobs/click/00000000-0000-4000-8000-000000000007,2026-11-07,APPLIED,2026-11-07,No,,,Internship

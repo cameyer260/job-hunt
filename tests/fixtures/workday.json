@@ -1,0 +1,42 @@
+{
+  "total": 1113,
+  "jobPostings": [
+    {
+      "title": "DFT Intern - 2027",
+      "externalPath": "/job/China-Shanghai/DFT-Intern---2027_JR2027176",
+      "locationsText": "China, Shanghai",
+      "postedOn": "Posted 30+ Days Ago",
+      "bulletFields": [
+        "JR2027176"
+      ]
+    },
+    {
+      "title": "GPU Compiler Intern",
+      "externalPath": "/job/Switzerland-Zurich/GPU-Compiler-Intern_JR2029779",
+      "locationsText": "Switzerland, Zurich",
+      "postedOn": "Posted 29 Days Ago",
+      "bulletFields": [
+        "JR2029779"
+      ]
+    },
+    {
+      "title": "Software Engineering Intern",
+      "externalPath": "/job/Armenia-Yerevan/Software-Engineering-Intern_JR2030226",
+      "locationsText": "2 Locations",
+      "postedOn": "Posted 17 Days Ago",
+      "bulletFields": [
+        "JR2030226"
+      ]
+    },
+    {
+      "title": "Director, International Tax Planning",
+      "externalPath": "/job/US-CA-Santa-Clara/Director--International-Tax-Planning_JR2026240",
+      "locationsText": "US, CA, Santa Clara",
+      "postedOn": "Posted 15 Days Ago",
+      "bulletFields": [
+        "JR2026240"
+      ]
+    }
+  ],
+  "userAuthenticated": false
+}

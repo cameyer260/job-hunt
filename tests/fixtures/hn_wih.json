@@ -1,0 +1,97 @@
+{
+  "hits": [
+    {
+      "objectID": "50848540",
+      "created_at": "2026-12-11T04:21:05Z",
+      "created_at_i": 1796962865,
+      "story_id": 50716606,
+      "parent_id": 50716606,
+      "_tags": [
+        "comment",
+        "author_hn_user_1",
+        "story_50716606"
+      ],
+      "author": "hn_user_1",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "SumerSports | Remote (US) | ML Ops Platform Engineer | Full-Time<p>We build sports analytics software. Apply: jobs@example.com"
+    },
+    {
+      "objectID": "50846955",
+      "created_at": "2026-12-11T00:38:40Z",
+      "created_at_i": 1796949520,
+      "story_id": 50716606,
+      "parent_id": 50716606,
+      "_tags": [
+        "comment",
+        "author_hn_user_2",
+        "story_50716606"
+      ],
+      "author": "hn_user_2",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "Navi AI | San Francisco | Full-Time | On-Site<p>What we do: we capture everything a pilot sees and hears and turn it into automated debriefs. Seed-stage startup hiring software engineers."
+    },
+    {
+      "objectID": "50844602",
+      "created_at": "2026-12-10T21:15:19Z",
+      "created_at_i": 1796937319,
+      "story_id": 50716606,
+      "parent_id": 50716606,
+      "_tags": [
+        "comment",
+        "author_hn_user_3",
+        "story_50716606"
+      ],
+      "author": "hn_user_3",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "Multifactor (YC F25) | San Francisco | ONSITE | Full-time | Senior Software Engineer, Agent Infrastructure; Senior Full-Stack Engineer"
+    },
+    {
+      "objectID": "50843259",
+      "created_at": "2026-12-10T19:45:43Z",
+      "created_at_i": 1796931943,
+      "story_id": 50716606,
+      "parent_id": 50716606,
+      "_tags": [
+        "comment",
+        "author_hn_user_4",
+        "story_50716606"
+      ],
+      "author": "hn_user_4",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "ALBERT | REMOTE, ALMOST ANYWHERE | New grads who&#x27;ve SHIPPED AI features + Principal&#x2F;Distinguished engineers"
+    },
+    {
+      "objectID": "50828528",
+      "created_at": "2026-12-09T20:43:57Z",
+      "created_at_i": 1796849037,
+      "story_id": 50716606,
+      "parent_id": 50716606,
+      "_tags": [
+        "comment",
+        "author_hn_user_5",
+        "story_50716606"
+      ],
+      "author": "hn_user_5",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "SEEKING WORK | Remote (UTC+1) | Python &#x2F; Data Engineer<p>Contact: candidate@example.com"
+    },
+    {
+      "objectID": "50847080",
+      "created_at": "2026-12-11T00:53:07Z",
+      "created_at_i": 1796950387,
+      "story_id": 50716606,
+      "parent_id": 50804501,
+      "_tags": [
+        "comment",
+        "author_hn_user_6",
+        "story_50716606"
+      ],
+      "author": "hn_user_6",
+      "story_title": "Ask HN: Who is hiring? (December 2026)",
+      "comment_text": "Thanks, I just applied."
+    }
+  ],
+  "nbHits": 6,
+  "page": 0,
+  "hitsPerPage": 100
+}

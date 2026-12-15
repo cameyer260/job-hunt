@@ -1,0 +1,67 @@
+{
+  "jobs": [
+    {
+      "id": 6143238004,
+      "title": "Software Engineer Intern (Summer 2027)",
+      "absolute_url": "https://boards.greenhouse.io/figma/jobs/6143238004?gh_jid=6143238004",
+      "location": {
+        "name": "San Francisco, CA • New York, NY"
+      },
+      "first_published": "2026-09-14T13:36:20-04:00",
+      "updated_at": "2026-10-27T13:40:12-04:00",
+      "requisition_id": "2524",
+      "company_name": "Figma"
+    },
+    {
+      "id": 6152695004,
+      "title": "Software Engineer Intern (London, United Kingdom) (Summer 2027) ",
+      "absolute_url": "https://boards.greenhouse.io/figma/jobs/6152695004?gh_jid=6152695004",
+      "location": {
+        "name": "London, England"
+      },
+      "first_published": "2026-09-14T13:36:24-04:00",
+      "updated_at": "2026-10-27T13:40:12-04:00",
+      "requisition_id": "2544",
+      "company_name": "Figma"
+    },
+    {
+      "id": 6241542004,
+      "title": "PhD Intern, Software Engineer - Interaction Design (2027)",
+      "absolute_url": "https://boards.greenhouse.io/figma/jobs/6241542004?gh_jid=6241542004",
+      "location": {
+        "name": "San Francisco, CA • New York, NY"
+      },
+      "first_published": "2026-11-04T11:53:19-05:00",
+      "updated_at": "2026-11-04T11:53:19-05:00",
+      "requisition_id": "2707",
+      "company_name": "Figma"
+    },
+    {
+      "id": 6180005004,
+      "title": "Product Design Intern (2027)",
+      "absolute_url": "https://boards.greenhouse.io/figma/jobs/6180005004?gh_jid=6180005004",
+      "location": {
+        "name": "San Francisco, CA • New York, NY"
+      },
+      "first_published": "2026-09-14T13:36:15-04:00",
+      "updated_at": "2026-10-27T13:40:12-04:00",
+      "requisition_id": "2577",
+      "company_name": "Figma"
+    },
+    {
+      "id": 6233043004,
+      "title": "AI Engineer, Internal Tools",
+      "absolute_url": "https://boards.greenhouse.io/figma/jobs/6233043004?gh_jid=6233043004",
+      "location": {
+        "name": "San Francisco, CA • New York, NY • United States"
+      },
+      "first_published": "2026-10-27T14:11:12-04:00",
+      "updated_at": "2026-10-27T14:11:12-04:00",
+      "requisition_id": "2679",
+      "company_name": "Figma"
+    }
+  ],
+  "meta": {
+    "total": 5
+  }
+}

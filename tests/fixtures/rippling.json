@@ -1,0 +1,54 @@
+[
+  {
+    "uuid": "f9de04c3-e2c5-41f9-8e46-a0684707f89d",
+    "name": "Machine Learning Software Engineer Intern - Summer 2027",
+    "department": {
+      "id": "Engineering",
+      "label": "Engineering"
+    },
+    "url": "https://ats.rippling.com/rippling/jobs/f9de04c3-e2c5-41f9-8e46-a0684707f89d",
+    "workLocation": {
+      "label": "San Francisco, CA",
+      "id": "San Francisco, CA"
+    }
+  },
+  {
+    "uuid": "f255bf03-9173-4c0a-8a18-7cc43c27ded8",
+    "name": "Data Science Intern - Summer 2027",
+    "department": {
+      "id": "Engineering",
+      "label": "Engineering"
+    },
+    "url": "https://ats.rippling.com/rippling/jobs/f255bf03-9173-4c0a-8a18-7cc43c27ded8",
+    "workLocation": {
+      "label": "San Francisco, CA",
+      "id": "San Francisco, CA"
+    }
+  },
+  {
+    "uuid": "2130110f-3b5f-4d3c-92fb-a96b3c30b190",
+    "name": "Growth Manager, International Cross-Sell",
+    "department": {
+      "id": "Marketing",
+      "label": "Marketing"
+    },
+    "url": "https://ats.rippling.com/rippling/jobs/2130110f-3b5f-4d3c-92fb-a96b3c30b190",
+    "workLocation": {
+      "label": "San Francisco, CA",
+      "id": "San Francisco, CA"
+    }
+  },
+  {
+    "uuid": "2130110f-3b5f-4d3c-92fb-a96b3c30b190",
+    "name": "Growth Manager, International Cross-Sell",
+    "department": {
+      "id": "Marketing",
+      "label": "Marketing"
+    },
+    "url": "https://ats.rippling.com/rippling/jobs/2130110f-3b5f-4d3c-92fb-a96b3c30b190",
+    "workLocation": {
+      "label": "New York, NY",
+      "id": "New York, NY"
+    }
+  }
+]

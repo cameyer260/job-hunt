@@ -1,0 +1,234 @@
+pub mod merge;
+
+use crate::models::{Application, OutreachLead, Posting};
+use anyhow::{Context, Result};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const POSTINGS_FILE: &str = "postings.csv";
+pub const OUTREACH_FILE: &str = "outreach.csv";
+pub const APPLICATIONS_FILE: &str = "applications.csv";
+
+pub const PROFILE_FILE: &str = "profile.md";
+pub const OUTREACH_DIR: &str = "outreach";
+
+/// Read a CSV file into a Vec<T>. Returns empty Vec if file doesn't exist or is empty.
+pub fn read_csv<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let metadata = fs::metadata(path)?;
+    if metadata.len() == 0 {
+        return Ok(Vec::new());
+    }
+    let mut rdr = csv::ReaderBuilder::new()
+        .flexible(true)
+        .trim(csv::Trim::None)
+        .from_path(path)
+        .with_context(|| format!("Failed to open CSV {}", path.display()))?;
+
+    let mut rows = Vec::new();
+    for (idx, result) in rdr.deserialize::<T>().enumerate() {
+        let record = result.with_context(|| {
+            format!("Failed to deserialize row {} in {}", idx + 2, path.display())
+        })?;
+        rows.push(record);
+    }
+    Ok(rows)
+}
+
+/// Atomically write a slice of records to a CSV file (writes `<file>.tmp` in same directory, then renames).
+/// Preserves existing CRLF line endings if the target file already uses CRLF so git diffs stay minimal.
+pub fn write_csv_atomic<T: Serialize>(path: &Path, rows: &[T], empty_headers: &[&str]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let use_crlf = fs::read(path)
+        .ok()
+        .is_some_and(|b| b.windows(2).any(|w| w == b"\r\n"));
+
+    let tmp_path = path.with_extension("csv.tmp");
+    {
+        let mut builder = csv::WriterBuilder::new();
+        builder.has_headers(true);
+        if use_crlf {
+            builder.terminator(csv::Terminator::CRLF);
+        }
+        let mut wtr = builder
+            .from_path(&tmp_path)
+            .with_context(|| format!("Failed to create temp CSV {}", tmp_path.display()))?;
+
+        if rows.is_empty() {
+            wtr.write_record(empty_headers)?;
+        } else {
+            for row in rows {
+                wtr.serialize(row)?;
+            }
+        }
+        wtr.flush()?;
+    }
+
+    fs::rename(&tmp_path, path)
+        .with_context(|| format!("Failed to atomically rename {} -> {}", tmp_path.display(), path.display()))?;
+    Ok(())
+}
+
+pub fn read_postings(data_dir: &Path) -> Result<Vec<Posting>> {
+    read_csv(&data_dir.join(POSTINGS_FILE))
+}
+
+pub fn write_postings(data_dir: &Path, postings: &[Posting]) -> Result<()> {
+    write_csv_atomic(
+        &data_dir.join(POSTINGS_FILE),
+        postings,
+        &[
+            "id",
+            "company",
+            "title",
+            "role_tier",
+            "locations",
+            "location_rank",
+            "remote",
+            "seasons",
+            "posted",
+            "updated",
+            "sources",
+            "url",
+            "ats",
+            "status",
+            "first_seen",
+            "notes",
+        ],
+    )
+}
+
+pub fn read_outreach(data_dir: &Path) -> Result<Vec<OutreachLead>> {
+    read_csv(&data_dir.join(OUTREACH_FILE))
+}
+
+pub fn write_outreach(data_dir: &Path, leads: &[OutreachLead]) -> Result<()> {
+    write_csv_atomic(
+        &data_dir.join(OUTREACH_FILE),
+        leads,
+        &[
+            "id",
+            "company",
+            "website",
+            "city",
+            "location_rank",
+            "stage_or_batch",
+            "team_size",
+            "signal",
+            "signal_date",
+            "signal_score",
+            "source",
+            "yc_slug",
+            "contact_name",
+            "contact_title",
+            "email",
+            "email_confidence",
+            "linkedin",
+            "x",
+            "brief_path",
+            "status",
+            "sent_date",
+            "follow_up_date",
+            "notes",
+        ],
+    )
+}
+
+pub fn read_applications(data_dir: &Path) -> Result<Vec<Application>> {
+    read_csv(&data_dir.join(APPLICATIONS_FILE))
+}
+
+pub fn write_applications(data_dir: &Path, apps: &[Application]) -> Result<()> {
+    write_csv_atomic(
+        &data_dir.join(APPLICATIONS_FILE),
+        apps,
+        &[
+            "Company",
+            "Role",
+            "Location",
+            "Date Applied",
+            "Current Status",
+            "Last Update Date",
+            "Next Step / Deadline",
+            "Source(s)",
+            "Job URL",
+            "Notes",
+        ],
+    )
+}
+
+pub fn read_profile(data_dir: &Path) -> Result<String> {
+    let path = data_dir.join(PROFILE_FILE);
+    fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read candidate profile at {}", path.display()))
+}
+
+pub fn brief_file_path(data_dir: &Path, slug: &str) -> PathBuf {
+    let clean_slug = sanitize_slug(slug);
+    data_dir.join(OUTREACH_DIR).join(format!("{clean_slug}.md"))
+}
+
+pub fn brief_relative_path(slug: &str) -> String {
+    let clean_slug = sanitize_slug(slug);
+    format!("{OUTREACH_DIR}/{clean_slug}.md")
+}
+
+pub fn read_brief(data_dir: &Path, slug: &str) -> Result<Option<String>> {
+    let path = brief_file_path(data_dir, slug);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path)
+        .with_context(|| format!("Failed to read brief {}", path.display()))?;
+    Ok(Some(content))
+}
+
+pub fn write_brief_atomic(data_dir: &Path, slug: &str, content: &str) -> Result<PathBuf> {
+    let path = brief_file_path(data_dir, slug);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("md.tmp");
+    fs::write(&tmp, content)?;
+    fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+/// Convert any company name or slug into a safe lowercase filename slug (`[a-z0-9-]`).
+pub fn sanitize_slug(input: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in input.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "company".to_string()
+    } else {
+        trimmed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_slug_blocks_path_traversal() {
+        assert_eq!(sanitize_slug("../../etc/passwd"), "etc-passwd");
+        assert_eq!(sanitize_slug("Acme AI, Inc."), "acme-ai-inc");
+    }
+}

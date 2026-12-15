@@ -1,0 +1,70 @@
+[
+  {
+    "date_updated": 1796955004,
+    "url": "https://go.vansh.nyc/1XB",
+    "locations": [
+      "Orlando, FL"
+    ],
+    "sponsorship": "U.S. Citizenship is Required",
+    "active": true,
+    "company_name": "Lockheed Martin",
+    "title": "Software Engineer Intern, Simulation",
+    "source": "vanshb03",
+    "id": "e02a52f5-0bda-4707-8066-06d818790a22",
+    "date_posted": 1796951296,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1796965827,
+    "url": "https://go.vansh.nyc/1XJ",
+    "locations": [
+      "Germantown, MD"
+    ],
+    "sponsorship": "U.S. Citizenship is Required",
+    "active": true,
+    "company_name": "ViaSat",
+    "title": "System Test Automation Engineer Intern",
+    "source": "vanshb03",
+    "id": "ee2031bc-bec7-4bb8-8cc6-8bd06a6dc3a5",
+    "date_posted": 1796958501,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  },
+  {
+    "date_updated": 1796955111,
+    "url": "https://go.vansh.nyc/1XC",
+    "locations": [
+      "Marlborough, MA"
+    ],
+    "sponsorship": "Other",
+    "active": true,
+    "company_name": "Hologic, Inc.",
+    "title": "Software Engineer Co-op",
+    "source": "vanshb03",
+    "id": "4a896fd3-b2a8-4e7f-bbc8-7ab9d1b256f3",
+    "date_posted": 1796947200,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Spring"
+  },
+  {
+    "date_updated": 1796931573,
+    "url": "https://go.vansh.nyc/1WV",
+    "locations": [
+      "Annapolis Junction, MD"
+    ],
+    "sponsorship": "Other",
+    "active": false,
+    "company_name": "ClearEdge",
+    "title": "Software Engineer Intern, Artificial Intelligence/Machine Learning",
+    "source": "vanshb03",
+    "id": "4eb05f64-a219-4b6d-884d-b05a958b1239",
+    "date_posted": 1796917590,
+    "company_url": "",
+    "is_visible": true,
+    "season": "Summer"
+  }
+]

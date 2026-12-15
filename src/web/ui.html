@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>job-hunt</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0d1117; --panel: #141b24; --panel-2: #1b2430; --line: #263241;
+    --text: #e6edf3; --muted: #8b9bb0; --accent: #5eb1ff;
+    --green: #4ade80; --yellow: #fbbf24; --red: #f87171; --purple: #c4a1ff; --teal: #2dd4bf;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 20px;
+    border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -0.02em; }
+  #counts { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .spacer { flex: 1; }
+  main { padding: 0 20px 40px; }
+
+  button, .btn, input, select, textarea {
+    font: inherit; color: var(--text); background: var(--panel-2);
+    border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; }
+  button, .btn { cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+  button:hover:not(:disabled), .btn:hover { border-color: var(--accent); text-decoration: none; }
+  button:disabled { opacity: .55; cursor: default; }
+  .primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  input:focus, select:focus, textarea:focus, button:focus-visible, .btn:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: -1px; }
+
+  #health { margin: 12px 20px 0; }
+  .banner { border: 1px solid; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
+  .banner ul { margin: 6px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+  .banner.err { border-color: #7f2d2d; background: #2a1215; color: #ffc9c9; }
+  .banner.warn { border-color: #7a5a12; background: #2a2008; color: #ffe3a3; }
+  .pill-ok { border-radius: 999px; color: var(--green); border-color: #1f5133; background: #0f2418; }
+  #runs { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+    margin-top: 8px; max-height: 340px; overflow: auto; }
+  #runs details { margin-bottom: 6px; }
+  #runs table { margin-top: 6px; }
+
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 12px 0; }
+  nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    color: var(--muted); padding: 10px 14px; }
+  nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar input[type="search"] { min-width: 260px; }
+  .shown { color: var(--muted); font-size: 12px; }
+  .drop { border: 1px dashed var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; color: var(--muted); }
+  .drop.over, .drop:hover { border-color: var(--accent); color: var(--text); }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    background: var(--panel-2); white-space: nowrap; }
+  tbody tr:hover { background: #18212d; }
+  tr:last-child td { border-bottom: 0; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .clip { max-width: 260px; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px; min-width: 150px; }
+  .actions button, .actions .btn { font-size: 12px; padding: 3px 8px; }
+  td input.cell, td textarea.cell { width: 100%; min-width: 140px; background: transparent; }
+  td textarea.cell { resize: vertical; min-height: 32px; }
+  .empty { padding: 32px; text-align: center; color: var(--muted); }
+  .more { margin-top: 10px; }
+
+  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px;
+    font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+  .t1, .s-applied, .s-replied, .score-hi { color: var(--green); }
+  .t2, .s-go, .remote { color: var(--teal); }
+  .t3, .s-drafted { color: var(--purple); }
+  .t4, .s-new { color: var(--accent); }
+  .t5, .s-sent, .s-followed_up, .score-mid { color: var(--yellow); }
+  .s-skip, .s-skipped, .s-closed { color: var(--muted); }
+  select.status { font-weight: 600; }
+
+  .spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
+    border-radius: 50%; animation: spin .7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 10; }
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(760px, 100%); z-index: 11;
+    background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+  #drawer-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); }
+  #drawer-head h2 { font-size: 15px; margin: 0; flex: 1; }
+  #editor { flex: 1; margin: 16px; resize: none; font: 13px/1.55 ui-monospace, "JetBrains Mono", monospace; }
+  #preview { flex: 1; margin: 16px; overflow: auto; }
+  #preview pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; }
+  #preview code { background: var(--bg); padding: 0 4px; border-radius: 4px; }
+  #preview blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 12px; color: var(--muted); }
+  [hidden] { display: none !important; }
+
+  #toasts { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+  .toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--green);
+    border-radius: 6px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.4); overflow-wrap: anywhere; }
+  .toast.error { border-left-color: var(--red); }
+  .toast.warn { border-left-color: var(--yellow); }
+
+  @media (max-width: 700px) {
+    main { padding: 0 8px 32px; }
+    header { padding: 10px; }
+    #health { margin: 8px 8px 0; }
+    .toolbar input[type="search"] { min-width: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>job-hunt</h1>
+  <span id="counts">Loading…</span>
+  <span class="spacer"></span>
+  <button id="health-pill" class="pill-ok" hidden></button>
+  <button id="reload">Reload from disk</button>
+</header>
+
+<div id="health">
+  <div id="health-banners"></div>
+  <div id="runs" hidden></div>
+</div>
+
+<main>
+  <nav role="tablist">
+    <button role="tab" data-tab="postings" aria-selected="true">Postings</button>
+    <button role="tab" data-tab="outreach" aria-selected="false">Outreach</button>
+    <button role="tab" data-tab="applications" aria-selected="false">Applications</button>
+  </nav>
+
+  <section id="tab-postings">
+    <div class="toolbar">
+      <input type="search" id="p-search" placeholder="Search company, title, location…" aria-label="Search postings">
+      <select id="p-status" aria-label="Status">
+        <option value="new">Status: new</option>
+        <option value="all">Status: all</option>
+        <option value="applied">Status: applied</option>
+        <option value="skipped">Status: skipped</option>
+        <option value="closed">Status: closed</option>
+      </select>
+      <select id="p-tier" aria-label="Role tier">
+        <option value="">All role tiers</option>
+        <option value="1">1 · SWE</option>
+        <option value="2">2 · Full Stack</option>
+        <option value="3">3 · Forward Deployed</option>
+        <option value="4">4 · Other eng</option>
+        <option value="5">5 · Data Eng</option>
+      </select>
+      <select id="p-loc" aria-label="Location rank">
+        <option value="">All locations</option>
+        <option value="1">1 · Remote</option>
+        <option value="2">2 · SF / Bay Area</option>
+        <option value="3">3 · St. Louis</option>
+        <option value="4">4 · Chicago</option>
+        <option value="5">5 · NYC</option>
+        <option value="6">6 · Elsewhere</option>
+      </select>
+      <span class="shown" id="p-shown"></span>
+    </div>
+    <div id="p-table"></div>
+  </section>
+
+  <section id="tab-outreach" hidden>
+    <div class="toolbar">
+      <input type="search" id="o-search" placeholder="Search company, city, signal, contact…" aria-label="Search outreach">
+      <select id="o-status" aria-label="Status">
+        <option value="all">Status: all</option>
+        <option value="new">new</option>
+        <option value="go">go</option>
+        <option value="drafted">drafted</option>
+        <option value="sent">sent</option>
+        <option value="followed_up">followed_up</option>
+        <option value="replied">replied</option>
+        <option value="skip">skip</option>
+      </select>
+      <button id="prepare-go" class="primary" disabled title="Find missing contacts, then draft missing briefs for all startups marked go. Nothing is sent.">Prepare all go</button>
+      <span class="shown" id="o-shown"></span>
+    </div>
+    <div id="o-table"></div>
+  </section>
+
+  <section id="tab-applications" hidden>
+    <div class="toolbar">
+      <input type="search" id="a-search" placeholder="Search company, role, status, notes…" aria-label="Search applications">
+      <button class="primary" id="import-latest">Import Latest Simplify CSV</button>
+      <label class="drop" id="dropzone" tabindex="0">Upload Simplify CSV — click or drop a file
+        <input type="file" id="import-file" accept=".csv,text/csv" hidden>
+      </label>
+      <span class="shown" id="a-shown"></span>
+    </div>
+    <div id="a-table"></div>
+  </section>
+</main>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+  <div id="drawer-head">
+    <h2 id="drawer-title">Brief</h2>
+    <button id="preview-toggle">Preview</button>
+    <button id="copy-email">Copy Email</button>
+    <button class="primary" id="save-brief">Save</button>
+    <button id="close-drawer" aria-label="Close">✕</button>
+  </div>
+  <textarea id="editor" spellcheck="true" aria-label="Brief markdown"></textarea>
+  <div id="preview" hidden></div>
+</aside>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const PAGE = 250;
+const state = {
+  postings: [], outreach: [], applications: [],
+  limit: { postings: PAGE, outreach: PAGE, applications: PAGE },
+  preparing: false,
+  busy: new Set(),          // "enrich:<id>" / "brief:<id>"
+  brief: null,              // { slug, saved }
+};
+const OUTREACH_STATUSES = ["new", "go", "skip", "drafted", "sent", "followed_up", "replied"];
+const ROLE_TIERS = { 1: "SWE", 2: "Full Stack", 3: "FDE", 4: "Other eng", 5: "Data Eng" };
+
+// All scraped data is untrusted: escape every interpolation and allow only web/mail links.
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function safeUrl(u) {
+  u = String(u ?? "").trim();
+  if (!u) return "";
+  if (/^(https?:|mailto:)/i.test(u)) return u;
+  return /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(u) ? "https://" + u : "";
+}
+function link(url, label) {
+  const u = safeUrl(url);
+  return u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>` : "";
+}
+
+function toast(message, kind = "ok") {
+  const el = document.createElement("div");
+  el.className = "toast " + kind;
+  el.textContent = message;
+  $("toasts").append(el);
+  setTimeout(() => el.remove(), kind === "ok" ? 4000 : 9000);
+}
+
+async function api(method, url, body) {
+  const opts = { method, headers: {} };
+  if (body instanceof FormData) opts.body = body;
+  else if (body !== undefined) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  let res;
+  try { res = await fetch(url, opts); }
+  catch { throw new Error("Cannot reach the server. Is `job-hunt ui` still running?"); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = new Error(data?.error || `Request failed (HTTP ${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+// ---------- loading ----------
+async function load(name) {
+  try {
+    state[name] = await api("GET", "/api/" + name);
+    render[name]();
+  } catch (e) {
+    $(name[0] + "-table").innerHTML = `<div class="table-wrap empty">Could not load ${name}: ${esc(e.message)}</div>`;
+    toast(`Could not load ${name}: ${e.message}`, "error");
+  }
+  renderCounts();
+}
+function loadAll() {
+  return Promise.all([load("postings"), load("outreach"), load("applications"), loadHealth()]);
+}
+function renderCounts() {
+  const open = state.postings.filter((p) => p.status === "new").length;
+  const go = state.outreach.filter((l) => l.status === "go").length;
+  $("prepare-go").disabled = state.preparing || state.busy.size > 0 || !go;
+  if (!state.preparing) $("prepare-go").textContent = `Prepare all go (${go})`;
+  $("counts").textContent =
+    `${open} new of ${state.postings.length} postings · ${state.outreach.length} leads (${go} go) · ${state.applications.length} applications`;
+}
+
+// ---------- health ----------
+async function loadHealth() {
+  const banners = $("health-banners"), pill = $("health-pill");
+  let h;
+  try { h = await api("GET", "/api/health"); }
+  catch (e) {
+    banners.innerHTML = `<div class="banner err">Could not load run health: ${esc(e.message)}</div>`;
+    return;
+  }
+  const list = (cls, title, items) => {
+    if (!items.length) return "";
+    const ul = `<ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
+    if (cls === "warn" && items.length > 3) {
+      return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>
+        <details><summary style="cursor:pointer;margin-top:4px">Show all ${items.length} warnings</summary>${ul}</details></div>`;
+    }
+    return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>${ul}</div>`;
+  };
+  banners.innerHTML =
+    list("err", `${h.latest_errors.length} source error(s) in the latest runs`, h.latest_errors) +
+    list("warn", `${h.latest_warnings.length} warning(s) / drift in the latest runs`, h.latest_warnings);
+  const healthy = !h.latest_errors.length && !h.latest_warnings.length;
+  pill.hidden = !healthy;
+  pill.textContent = h.recent_runs.length ? "● Sources healthy" : "● No runs logged yet";
+
+  const runs = [...h.recent_runs].reverse();
+  $("runs").innerHTML = runs.length ? runs.map((r, i) => `
+    <details ${i === 0 ? "open" : ""}>
+      <summary><strong>${esc(r.command)}</strong> · ${esc(new Date(r.started_at).toLocaleString())}
+        · ${esc(r.duration_ms)} ms ${r.summary ? "· " + esc(r.summary) : ""}</summary>
+      ${r.sources.length ? `<table><thead><tr><th>Source</th><th>Status</th><th>HTTP</th><th>Fetched</th><th>Kept</th><th>Notes</th></tr></thead><tbody>
+        ${r.sources.map((s) => `<tr><td>${esc(s.source_name)}</td><td>${esc(s.status)}</td><td>${esc(s.http_status ?? "–")}</td>
+          <td>${esc(s.fetched_count)}</td><td>${esc(s.kept_count)}</td>
+          <td class="sub">${esc([s.error, ...s.warnings].filter(Boolean).join("; "))}</td></tr>`).join("")}
+      </tbody></table>` : ""}
+      ${r.warnings.map((w) => `<div class="sub">! ${esc(w)}</div>`).join("")}
+    </details>`).join("") : `<span class="sub">No runs logged yet.</span>`;
+}
+
+// ---------- tables ----------
+function matches(query, ...fields) {
+  const hay = fields.join(" ").toLowerCase();
+  return query.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
+function table(name, headers, rows, rowHtml, emptyText) {
+  const prefix = name[0];
+  $(prefix + "-shown").textContent = `${rows.length} shown`;
+  if (!rows.length) {
+    $(prefix + "-table").innerHTML = `<div class="table-wrap empty">${esc(emptyText)}</div>`;
+    return;
+  }
+  const limit = state.limit[name];
+  $(prefix + "-table").innerHTML = `<div class="table-wrap"><table>
+    <thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead>
+    <tbody>${rows.slice(0, limit).map(rowHtml).join("")}</tbody></table></div>
+    ${rows.length > limit ? `<button class="more" data-more="${name}">Show more (${rows.length - limit} hidden)</button>` : ""}`;
+}
+
+const postingDate = (p) => (p.updated > p.posted ? p.updated : p.posted);
+const render = {
+  postings() {
+    const q = $("p-search").value, status = $("p-status").value, tier = $("p-tier").value, loc = $("p-loc").value;
+    const rows = state.postings
+      .filter((p) => (status === "all" || p.status === status)
+        && (!tier || String(p.role_tier) === tier)
+        && (!loc || String(p.location_rank) === loc)
+        && matches(q, p.company, p.title, p.locations))
+      .sort((a, b) => postingDate(b).localeCompare(postingDate(a))
+        || a.role_tier - b.role_tier || a.location_rank - b.location_rank);
+    table("postings",
+      ["Posted / Updated", "Company", "Title", "Tier", "Locations", "Seasons", "Sources", "Status", "Notes", "Actions"],
+      rows, (p) => `<tr data-id="${esc(p.id)}">
+        <td class="nowrap">${esc(p.posted || "—")}${p.updated && p.updated !== p.posted ? `<div class="sub">upd ${esc(p.updated)}</div>` : ""}</td>
+        <td><strong>${esc(p.company)}</strong></td>
+        <td class="clip">${esc(p.title)}</td>
+        <td><span class="badge t${esc(p.role_tier)}">${esc(p.role_tier)} · ${esc(ROLE_TIERS[p.role_tier] || "Other")}</span></td>
+        <td class="clip">${esc(p.locations)} ${p.remote ? `<span class="badge remote">Remote</span>` : ""}</td>
+        <td>${esc(p.seasons)}</td>
+        <td class="sub">${esc(p.sources)}${p.sources && p.sources.split(";").every(s => s.trim().startsWith("ats:")) ? "<br><strong>Saved only · verify availability</strong>" : ""}</td>
+        <td><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></td>
+        <td><input class="cell" data-field="notes" value="${esc(p.notes)}" placeholder="Add note…" aria-label="Notes"></td>
+        <td><div class="actions">
+          ${safeUrl(p.url) ? `<a class="btn primary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">Apply ↗</a>` : ""}
+          ${p.status !== "applied" ? `<button data-set="applied">Applied</button>` : ""}
+          ${p.status !== "skipped" ? `<button data-set="skipped">Skip</button>` : ""}
+          ${p.status !== "new" ? `<button data-set="new">Reset</button>` : ""}
+        </div></td></tr>`,
+      state.postings.length ? "No postings match these filters." : "No postings yet. Run `job-hunt scan`.");
+  },
+
+  outreach() {
+    const q = $("o-search").value, status = $("o-status").value;
+    const rows = state.outreach
+      .filter((l) => (status === "all" || l.status === status)
+        && matches(q, l.company, l.city, l.signal, l.stage_or_batch, l.contact_name, l.email))
+      .sort((a, b) => b.signal_score - a.signal_score || a.location_rank - b.location_rank);
+    const action = (l, kind, label) => {
+      const busy = state.busy.has(`${kind}:${l.id}`);
+      return `<button data-action="${kind}" ${busy || state.preparing ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : ""}${label}</button>`;
+    };
+    table("outreach",
+      ["Score", "Company", "Stage / Batch", "Team", "Signal", "City", "Contact", "Status", "Notes", "Actions"],
+      rows, (l) => `<tr data-id="${esc(l.id)}">
+        <td><span class="badge ${l.signal_score >= 70 ? "score-hi" : l.signal_score >= 40 ? "score-mid" : ""}">${esc(Math.round(l.signal_score * 10) / 10)}</span></td>
+        <td><strong>${esc(l.company)}</strong><div class="sub">${link(l.website, "website ↗")}</div></td>
+        <td>${esc(l.stage_or_batch || "—")}</td>
+        <td>${esc(l.team_size || "—")}</td>
+        <td class="clip">${esc(l.signal)}<div class="sub">${esc(l.signal_date)}</div></td>
+        <td>${esc(l.city || "—")}</td>
+        <td class="clip">${l.contact_name ? `<strong>${esc(l.contact_name)}</strong>` : `<span class="sub">no contact</span>`}
+          <div class="sub">${esc(l.contact_title)}</div>
+          ${l.email ? `<div>${link("mailto:" + l.email, l.email)}${l.email_confidence ? ` <span class="sub">(${esc(l.email_confidence)})</span>` : ""}</div>` : ""}
+          <div>${link(l.linkedin, "LinkedIn")} ${link(/^@?\w+$/.test(l.x) ? "https://x.com/" + l.x.replace("@", "") : l.x, "X")}</div></td>
+        <td><select class="status s-${esc(l.status)}" data-field="status" aria-label="Status">
+          ${OUTREACH_STATUSES.map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select>
+          ${l.sent_date ? `<div class="sub nowrap">sent ${esc(l.sent_date)}</div>` : ""}
+          ${l.follow_up_date ? `<div class="sub nowrap">follow up ${esc(l.follow_up_date)}</div>` : ""}</td>
+        <td><input class="cell" data-field="notes" value="${esc(l.notes)}" placeholder="Add note…" aria-label="Notes"></td>
+        <td><div class="actions">
+          ${action(l, "enrich", "Enrich")}
+          ${action(l, "brief", "Brief")}
+          <button data-action="view">View/Edit Brief</button>
+        </div></td></tr>`,
+      state.outreach.length ? "No leads match these filters." : "No leads yet. Run `job-hunt discover`.");
+  },
+
+  applications() {
+    const q = $("a-search").value;
+    const rows = state.applications
+      .filter((a) => matches(q, a.Company, a.Role, a.Location, a["Current Status"], a.Notes, a["Next Step / Deadline"]))
+      .sort((a, b) => b["Date Applied"].localeCompare(a["Date Applied"]) || b.index - a.index);
+    const input = (a, field, key, label) =>
+      `<input class="cell" data-field="${field}" value="${esc(a[key])}" aria-label="${label}">`;
+    table("applications",
+      ["Company", "Role", "Location", "Applied", "Status", "Last update", "Next step / deadline", "Notes", "Source", "Job"],
+      rows, (a) => `<tr data-id="${a.index}">
+        <td><strong>${esc(a.Company)}</strong></td>
+        <td class="clip">${esc(a.Role)}</td>
+        <td class="clip">${esc(a.Location)}</td>
+        <td class="nowrap">${esc(a["Date Applied"])}</td>
+        <td>${input(a, "current_status", "Current Status", "Current status")}</td>
+        <td class="nowrap">${esc(a["Last Update Date"])}</td>
+        <td>${input(a, "next_step_or_deadline", "Next Step / Deadline", "Next step")}</td>
+        <td><textarea class="cell" data-field="notes" rows="1" aria-label="Notes">${esc(a.Notes)}</textarea></td>
+        <td class="sub">${esc(a["Source(s)"])}</td>
+        <td>${link(a["Job URL"], "Open ↗")}</td></tr>`,
+      state.applications.length ? "No applications match your search." : "No applications yet. Import a Simplify export to get started.");
+  },
+};
+
+// ---------- mutations ----------
+function replaceRow(name, row) {
+  const i = state[name].findIndex((r) => r.id === row.id);
+  if (i >= 0) state[name][i] = row;
+}
+
+async function patchPosting(id, body) {
+  try {
+    const row = await api("PATCH", "/api/postings/" + encodeURIComponent(id), body);
+    replaceRow("postings", row);
+    if (body.status) {
+      render.postings();
+      toast(body.status === "applied" ? `Marked applied: ${row.company}. Logged in applications.csv.` : `${row.company}: ${row.status}`);
+      if (body.status === "applied") await load("applications");
+    } else toast("Note saved");
+    renderCounts();
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function patchLead(id, body) {
+  try {
+    const row = await api("PATCH", "/api/outreach/" + encodeURIComponent(id), body);
+    replaceRow("outreach", row);
+    // Note edits skip the re-render so focus is not yanked from wherever the user went next.
+    if (body.status) render.outreach();
+    renderCounts();
+    toast(body.status ? `${row.company}: ${row.status}` : "Note saved");
+  } catch (e) { toast(e.message, "error"); render.outreach(); }
+}
+
+async function patchApplication(index, field, value) {
+  const body = { [field]: value };
+  if (field === "current_status") body.last_update_date = new Date().toLocaleDateString("en-CA");
+  try {
+    const row = await api("PATCH", "/api/applications/" + index, body);
+    const i = state.applications.findIndex((a) => a.index === row.index);
+    if (i >= 0) state.applications[i] = row;
+    if (field === "current_status") render.applications();
+    toast(`Saved ${row.Company}`);
+  } catch (e) { toast(e.message, "error"); }
+}
+
+async function runLeadAction(kind, lead) {
+  const key = `${kind}:${lead.id}`;
+  if (state.preparing || state.busy.has(key)) return;
+  let force = false;
+  if (kind === "brief" && lead.brief_path) {
+    force = confirm(`${lead.company} already has a brief.\n\nOK = regenerate it (overwrites your edits)\nCancel = keep it`);
+    if (!force) return openBrief(lead);
+  }
+  state.busy.add(key);
+  renderCounts();
+  render.outreach();
+  try {
+    const url = `/api/outreach/${encodeURIComponent(lead.id)}/${kind}`;
+    const res = await api("POST", url, kind === "brief" ? { force } : undefined);
+    replaceRow("outreach", res.lead);
+    if (kind === "enrich") {
+      const r = res.enrich_result;
+      toast(r.updated ? `Enriched ${lead.company}` : `No new contact info for ${lead.company}`);
+      if (r.warnings.length) toast(r.warnings.join("; "), "warn");
+    } else {
+      toast(`Brief ready for ${lead.company}`);
+      // Never replace a drawer the user is busy with.
+      if ($("drawer").hidden) showDrawer(res.lead, slugFor(res.lead), res.brief_content);
+    }
+  } catch (e) { toast(`${lead.company}: ${e.message}`, "error"); }
+  finally {
+    state.busy.delete(key);
+    render.outreach();
+    renderCounts();
+  }
+}
+
+// Snapshot the approved IDs. The server checks approval and missing fields again
+// immediately before each action, even if status changes in another tab.
+$("prepare-go").addEventListener("click", async () => {
+  const pending = state.outreach.filter(l => l.status === "go");
+  if (!pending.length || state.preparing || state.busy.size) return;
+  state.preparing = true;
+  renderCounts();
+  render.outreach();
+  let drafts = 0, errors = 0;
+  try {
+    for (const kind of ["enrich", "brief"]) {
+      for (const [i, lead] of pending.entries()) {
+        $("prepare-go").textContent = `${kind === "enrich" ? "Finding contacts" : "Drafting"} ${i+1}/${pending.length}`;
+        try {
+          const res = await api("POST", `/api/outreach/${encodeURIComponent(lead.id)}/${kind}`, {approved_only: true});
+          replaceRow("outreach", res.lead);
+          if (res.skipped) continue;
+          if (kind === "brief") drafts++;
+          if (res.enrich_result?.warnings.length) toast(`${lead.company} · ${res.enrich_result.warnings.join(" · ")}`, "warn");
+        } catch (e) {
+          errors++;
+          toast(`${lead.company} · ${e.message}`, "error");
+          if (!e.status) return;
+        }
+      }
+    }
+    toast(`${drafts} briefs ready · ${errors} errors · Nothing sent`, errors ? "warn" : "ok");
+  } finally {
+    state.preparing = false;
+    await load("outreach");
+  }
+});
+
+// ---------- brief drawer ----------
+function slugFor(lead) {
+  const fromPath = (lead.brief_path || "").split("/").pop().replace(/\.md$/, "");
+  return fromPath || lead.company.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "company";
+}
+async function openBrief(lead) {
+  const slug = slugFor(lead);
+  try {
+    const res = await api("GET", "/api/briefs/" + encodeURIComponent(slug));
+    showDrawer(lead, res.slug, res.content);
+  } catch (e) {
+    toast(e.status === 404 ? `No brief for ${lead.company} yet. Click “Brief” to generate one.` : e.message,
+      e.status === 404 ? "warn" : "error");
+  }
+}
+function showDrawer(lead, slug, content) {
+  state.brief = { slug, saved: content };
+  $("drawer-title").textContent = `${lead.company} — outreach/${slug}.md`;
+  $("editor").value = content;
+  setPreview(false);
+  $("drawer").hidden = $("scrim").hidden = false;
+  $("editor").focus();
+}
+function closeDrawer() {
+  if (state.brief && $("editor").value !== state.brief.saved && !confirm("Discard unsaved changes to this brief?")) return;
+  state.brief = null;
+  $("drawer").hidden = $("scrim").hidden = true;
+}
+function setPreview(on) {
+  $("preview").hidden = !on;
+  $("editor").hidden = on;
+  $("preview-toggle").textContent = on ? "Edit" : "Preview";
+  if (on) $("preview").innerHTML = markdown($("editor").value);
+}
+async function saveBrief() {
+  if (!state.brief) return;
+  const brief = state.brief, content = $("editor").value;
+  try {
+    await api("PUT", "/api/briefs/" + encodeURIComponent(brief.slug), { content });
+    brief.saved = content;
+    toast("Brief saved");
+  } catch (e) { toast(e.message, "error"); }
+}
+// The section under the first heading mentioning "email" (but not the follow-up).
+function emailSection(md) {
+  const lines = md.split("\n");
+  const heading = /^(#{1,6})\s+(.*)$/;
+  const start = lines.findIndex((l) => {
+    const m = l.match(heading);
+    return m && /e-?mail/i.test(m[2]) && !/follow/i.test(m[2]);
+  });
+  if (start < 0) return null;
+  const level = lines[start].match(heading)[1].length;
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    const m = l.match(heading);
+    if (m && (m[1].length <= level || /follow/i.test(m[2]))) break;
+    out.push(l);
+  }
+  const text = out.join("\n").trim().replace(/^```\w*\n|\n```$/g, "").replace(/^> ?/gm, "");
+  return text || null;
+}
+async function copyEmail() {
+  const md = $("editor").value, email = emailSection(md);
+  try {
+    await navigator.clipboard.writeText(email ?? md);
+    toast(email ? "Draft email copied" : "No email section found, so the whole brief was copied", email ? "ok" : "warn");
+  } catch { toast("Clipboard access was blocked", "error"); }
+}
+
+// Small Markdown renderer. Input is HTML-escaped before any tags are added.
+function markdown(src) {
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*([^*\s][^*]*)\*/g, "<em>$1</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g,
+      '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  let html = "", list = null, code = null, para = [];
+  const flush = () => {
+    if (para.length) { html += `<p>${para.map(inline).join("<br>")}</p>`; para = []; }
+    if (list) { html += `</${list}>`; list = null; }
+  };
+  for (const line of src.split("\n")) {
+    if (code !== null) {
+      if (line.startsWith("```")) { html += `<pre>${esc(code.join("\n"))}</pre>`; code = null; }
+      else code.push(line);
+      continue;
+    }
+    let m;
+    if (line.startsWith("```")) { flush(); code = []; }
+    else if ((m = line.match(/^(#{1,6})\s+(.*)/))) { flush(); html += `<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`; }
+    else if ((m = line.match(/^\s*(?:([-*+])|\d+\.)\s+(.*)/))) {
+      const tag = m[1] ? "ul" : "ol";
+      if (list !== tag) { flush(); html += `<${tag}>`; list = tag; }
+      html += `<li>${inline(m[2])}</li>`;
+    }
+    else if (/^\s*(---|\*\*\*)\s*$/.test(line)) { flush(); html += "<hr>"; }
+    else if ((m = line.match(/^>\s?(.*)/))) { flush(); html += `<blockquote>${inline(m[1])}</blockquote>`; }
+    else if (!line.trim()) flush();
+    else { if (list) flush(); para.push(line); }
+  }
+  if (code !== null) html += `<pre>${esc(code.join("\n"))}</pre>`;
+  flush();
+  return html;
+}
+
+// ---------- Simplify import ----------
+async function runImport(body) {
+  const button = $("import-latest");
+  button.disabled = true;
+  button.innerHTML = `<span class="spin"></span>Importing…`;
+  try {
+    const s = await api("POST", "/api/import-simplify", body);
+    toast(`Imported ${s.source_file || "CSV"}: ${s.added_applications} added, ${s.skipped_duplicates} skipped, ${s.marked_postings_applied} postings marked applied`);
+    await Promise.all([load("applications"), load("postings")]);
+  } catch (e) { toast(e.message, "error"); }
+  finally {
+    button.disabled = false;
+    button.textContent = "Import Latest Simplify CSV";
+  }
+}
+function upload(file) {
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  runImport(form);
+}
+
+// ---------- events ----------
+document.querySelectorAll("[role=tab]").forEach((tab) => tab.addEventListener("click", () => {
+  document.querySelectorAll("[role=tab]").forEach((t) => {
+    t.setAttribute("aria-selected", t === tab);
+    $("tab-" + t.dataset.tab).hidden = t !== tab;
+  });
+  history.replaceState(null, "", "#" + tab.dataset.tab);
+}));
+for (const [prefix, name] of [["p", "postings"], ["o", "outreach"], ["a", "applications"]]) {
+  $("tab-" + name).querySelector(".toolbar").addEventListener("input", (e) => {
+    if (e.target.type === "file") return;
+    state.limit[name] = PAGE;
+    render[name]();
+  });
+}
+document.addEventListener("click", (e) => {
+  const more = e.target.closest("[data-more]");
+  if (more) { state.limit[more.dataset.more] += PAGE; render[more.dataset.more](); }
+  if (e.target.closest("[data-runs]")) $("runs").hidden = !$("runs").hidden;
+});
+$("health-pill").addEventListener("click", () => { $("runs").hidden = !$("runs").hidden; });
+$("reload").addEventListener("click", () => loadAll().then(() => toast("Reloaded from disk")));
+
+$("p-table").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-set]");
+  if (b) { b.disabled = true; patchPosting(b.closest("tr").dataset.id, { status: b.dataset.set }); }
+});
+$("p-table").addEventListener("change", (e) => {
+  if (e.target.dataset.field) patchPosting(e.target.closest("tr").dataset.id, { notes: e.target.value });
+});
+$("o-table").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-action]");
+  if (!b) return;
+  const id = b.closest("tr").dataset.id;
+  const lead = state.outreach.find((l) => l.id === id);
+  if (!lead) return;
+  if (b.dataset.action === "view") openBrief(lead);
+  else runLeadAction(b.dataset.action, lead);
+});
+$("o-table").addEventListener("change", (e) => {
+  const field = e.target.dataset.field;
+  if (field) patchLead(e.target.closest("tr").dataset.id, { [field]: e.target.value });
+});
+$("a-table").addEventListener("change", (e) => {
+  const field = e.target.dataset.field;
+  if (field) patchApplication(e.target.closest("tr").dataset.id, field, e.target.value);
+});
+
+$("import-latest").addEventListener("click", () => runImport());
+$("import-file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
+const dz = $("dropzone");
+dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("import-file").click(); } });
+dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("over"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("over"));
+dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); upload(e.dataTransfer.files[0]); });
+
+$("preview-toggle").addEventListener("click", () => setPreview($("preview").hidden));
+$("copy-email").addEventListener("click", copyEmail);
+$("save-brief").addEventListener("click", saveBrief);
+$("close-drawer").addEventListener("click", closeDrawer);
+$("scrim").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => {
+  if ($("drawer").hidden) return;
+  if (e.key === "Escape") closeDrawer();
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveBrief(); }
+});
+window.addEventListener("beforeunload", (e) => {
+  if (state.brief && $("editor").value !== state.brief.saved) e.preventDefault();
+});
+
+document.querySelector(`[data-tab="${location.hash.slice(1)}"]`)?.click();
+loadAll();
+</script>
+</body>
+</html>
