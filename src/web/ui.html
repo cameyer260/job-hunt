@@ -662,7 +662,7 @@ async function runImport(body) {
   button.innerHTML = `<span class="spin"></span>Importing…`;
   try {
     const s = await api("POST", "/api/import-simplify", body);
-    toast(`Imported ${s.source_file || "CSV"}: ${s.added_applications} added, ${s.skipped_duplicates} skipped, ${s.marked_postings_applied} postings marked applied`);
+    toast(`Imported ${s.source_file || "CSV"}: ${s.added_applications} added, ${s.updated_applications || 0} updated, ${s.skipped_duplicates} skipped, ${s.marked_postings_applied} postings marked applied`);
     await Promise.all([load("applications"), load("postings")]);
   } catch (e) { toast(e.message, "error"); }
   finally {

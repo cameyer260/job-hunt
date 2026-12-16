@@ -141,10 +141,11 @@ pub fn cmd_import(cfg: &Config, args: &ImportArgs, quiet_if_missing: bool) -> Re
 
     let summary = simplify_import::import_simplify_csv(&csv_path, &cfg.data_dir())?;
     println!(
-        "Imported Simplify CSV ({}): {} rows read, {} new applications added, {} duplicates skipped, {} postings marked applied.",
+        "Imported Simplify CSV ({}): {} rows read, {} new applications added, {} statuses updated, {} duplicates skipped, {} postings marked applied.",
         summary.source_file,
         summary.total_rows,
         summary.added_applications,
+        summary.updated_applications,
         summary.skipped_duplicates,
         summary.marked_postings_applied
     );

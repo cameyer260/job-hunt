@@ -1,8 +1,8 @@
 //! Simplify Job Tracker CSV (`Simplify_Tracked_Jobs_YYYY-MM-DD.csv`) -> `applications.csv`.
 //!
-//! Append-only and idempotent: existing `applications.csv` rows (notes, statuses, ...) are
-//! never rewritten, re-importing the same export adds nothing, and matching `postings.csv`
-//! rows are marked `applied`.
+//! Idempotent reconciliation: new applications are appended, existing `applications.csv` rows
+//! preserve user notes/metadata while syncing newer or progressed statuses from Simplify,
+//! re-importing the same export is a no-op, and matching `postings.csv` rows are marked `applied`.
 
 use crate::models::{Application, Posting, SimplifyCsvRow};
 use crate::pipeline::normalize::{company_match_key, normalize_company, normalize_title, title_match_key, url_match_key};
@@ -13,7 +13,7 @@ use crate::storage::{
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -25,6 +25,7 @@ pub struct ImportSummary {
     pub source_file: String,
     pub total_rows: usize,
     pub added_applications: usize,
+    pub updated_applications: usize,
     pub skipped_duplicates: usize,
     pub marked_postings_applied: usize,
 }
@@ -92,16 +93,21 @@ pub fn import_simplify_bytes(
         }
         let app = map_row(row);
         let key = MatchKey::new(&app.company, &app.role, &app.job_url, &app.date_applied);
-        if index.matches(&key) {
-            summary.skipped_duplicates += 1;
+        if let Some(existing_idx) = index.find_match(&key) {
+            if maybe_update_status(&mut apps[existing_idx], &app) {
+                summary.updated_applications += 1;
+            } else {
+                summary.skipped_duplicates += 1;
+            }
             continue;
         }
-        index.insert(key);
+        let idx = apps.len();
+        index.insert(idx, key);
         apps.push(app);
         summary.added_applications += 1;
     }
 
-    if summary.added_applications > 0 || !apps_existed {
+    if summary.added_applications > 0 || summary.updated_applications > 0 || !apps_existed {
         write_applications(data_dir, &apps)?;
     }
 
@@ -176,6 +182,68 @@ fn title_case_status(status: &str) -> String {
     } else {
         words.join(" ")
     }
+}
+
+fn status_rank(status: &str) -> u8 {
+    let s = status
+        .trim()
+        .to_ascii_lowercase()
+        .replace(['_', '-'], " ");
+    let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    match collapsed.as_str() {
+        "" => 0,
+        "applied" | "submitted" => 1,
+        "in review" | "under review" | "screening" | "screen" | "online assessment" | "oa"
+        | "assessment" => 2,
+        "interviewing" | "interview" | "phone screen" | "technical screen" | "onsite"
+        | "final round" | "final" => 3,
+        "offer" | "accepted" | "rejected" | "withdrawn" | "ghosted" | "declined" | "closed" => 4,
+        _ => 2,
+    }
+}
+
+/// Sync a newer or progressed status from Simplify into an existing application row while
+/// preserving all other user-maintained fields (notes, next steps, sources, titles, URLs).
+fn maybe_update_status(existing: &mut Application, incoming: &Application) -> bool {
+    let incoming_status = incoming.current_status.trim();
+    if incoming_status.is_empty() {
+        return false;
+    }
+    let existing_status = existing.current_status.trim();
+    if existing_status.eq_ignore_ascii_case(incoming_status) {
+        return false;
+    }
+
+    let should_update = if existing_status.is_empty() {
+        true
+    } else {
+        let existing_date = parse_applied_date(&existing.last_update_date);
+        let incoming_date = parse_applied_date(&incoming.last_update_date);
+        match (existing_date, incoming_date) {
+            (Some(ed), Some(id)) => {
+                if id > ed {
+                    true
+                } else if id == ed {
+                    status_rank(incoming_status) > status_rank(existing_status)
+                } else {
+                    false
+                }
+            }
+            (None, Some(_)) => status_rank(incoming_status) >= status_rank(existing_status),
+            (_, None) => status_rank(incoming_status) > status_rank(existing_status),
+        }
+    };
+
+    if !should_update {
+        return false;
+    }
+
+    existing.current_status = incoming_status.to_string();
+    let incoming_date_str = incoming.last_update_date.trim();
+    if !incoming_date_str.is_empty() {
+        existing.last_update_date = incoming_date_str.to_string();
+    }
+    true
 }
 
 fn map_row(row: &SimplifyCsvRow) -> Application {
@@ -428,22 +496,20 @@ impl MatchKey {
 
 #[derive(Default)]
 pub(super) struct MatchIndex {
-    urls: HashSet<String>,
-    simplify_clicks: HashSet<String>,
-    roles: HashSet<(String, String)>,
+    urls: HashMap<String, usize>,
+    simplify_clicks: HashMap<String, usize>,
+    roles: HashMap<(String, String), usize>,
     entries: Vec<MatchKey>,
 }
 
 impl MatchIndex {
     pub(super) fn from_applications(apps: &[Application]) -> Self {
         let mut index = Self::default();
-        for a in apps {
-            index.insert(MatchKey::new(
-                &a.company,
-                &a.role,
-                &a.job_url,
-                &a.date_applied,
-            ));
+        for (idx, a) in apps.iter().enumerate() {
+            index.insert(
+                idx,
+                MatchKey::new(&a.company, &a.role, &a.job_url, &a.date_applied),
+            );
         }
         index
     }
@@ -462,35 +528,43 @@ impl MatchIndex {
         marked
     }
 
-    fn insert(&mut self, key: MatchKey) {
+    fn insert(&mut self, idx: usize, key: MatchKey) {
         if let Some(u) = &key.url {
-            self.urls.insert(u.clone());
+            self.urls.entry(u.clone()).or_insert(idx);
         }
         if let Some(c) = &key.simplify_click {
-            self.simplify_clicks.insert(c.clone());
+            self.simplify_clicks.entry(c.clone()).or_insert(idx);
         }
         if !key.company.is_empty() {
-            self.roles.insert((key.company.clone(), key.title.clone()));
+            self.roles
+                .entry((key.company.clone(), key.title.clone()))
+                .or_insert(idx);
         }
         self.entries.push(key);
     }
 
-    fn matches(&self, key: &MatchKey) -> bool {
-        if key.url.as_ref().is_some_and(|u| self.urls.contains(u)) {
-            return true;
+    fn find_match(&self, key: &MatchKey) -> Option<usize> {
+        if let Some(idx) = key.url.as_ref().and_then(|u| self.urls.get(u)).copied() {
+            return Some(idx);
         }
-        if key
+        if let Some(idx) = key
             .simplify_click
             .as_ref()
-            .is_some_and(|c| self.simplify_clicks.contains(c))
+            .and_then(|c| self.simplify_clicks.get(c))
+            .copied()
         {
-            return true;
+            return Some(idx);
         }
-        if !key.company.is_empty() && self.roles.contains(&(key.company.clone(), key.title.clone()))
-        {
-            return true;
+        if !key.company.is_empty() {
+            if let Some(idx) = self
+                .roles
+                .get(&(key.company.clone(), key.title.clone()))
+                .copied()
+            {
+                return Some(idx);
+            }
         }
-        self.entries.iter().any(|existing| {
+        self.entries.iter().position(|existing| {
             if !companies_related(existing, key) {
                 // A shortened brand such as Apex for Apex Space is only safe
                 // with corroborating date and role, never on a posting alone.
@@ -524,15 +598,18 @@ impl MatchIndex {
     /// Stricter matching when flipping `postings.csv` rows to `applied` (no date-based fuzzy
     /// merging since postings don't have an applied date).
     fn matches_posting(&self, key: &MatchKey) -> bool {
-        if key.url.as_ref().is_some_and(|u| self.urls.contains(u))
+        if key.url.as_ref().is_some_and(|u| self.urls.contains_key(u))
             || key
                 .simplify_click
                 .as_ref()
-                .is_some_and(|c| self.simplify_clicks.contains(c))
+                .is_some_and(|c| self.simplify_clicks.contains_key(c))
         {
             return true;
         }
-        if !key.company.is_empty() && self.roles.contains(&(key.company.clone(), key.title.clone()))
+        if !key.company.is_empty()
+            && self
+                .roles
+                .contains_key(&(key.company.clone(), key.title.clone()))
         {
             return true;
         }
@@ -654,6 +731,8 @@ mod tests {
         let existing = vec![Application {
             company: "Acme Holdings".into(),
             role: "Platform Intern".into(),
+            current_status: "Applied".into(),
+            last_update_date: "2026-11-01".into(),
             job_url: "https://boards.greenhouse.io/acme/jobs/1".into(),
             ..Default::default()
         }];
@@ -661,6 +740,7 @@ mod tests {
         let csv = export(&["Software Engineer Intern,Acme,SF,https://job-boards.greenhouse.io/acme/jobs/1?gh_src=simplify,2026-11-01,APPLIED,2026-11-01,No,,,Internship"]);
         let s = import_simplify_bytes(csv.as_bytes(), "b.csv", dir.path()).unwrap();
         assert_eq!(s.added_applications, 0);
+        assert_eq!(s.updated_applications, 0);
         assert_eq!(s.skipped_duplicates, 1);
     }
 
@@ -671,11 +751,15 @@ mod tests {
             Application {
                 company: "NVIDIA".into(),
                 role: "NVIDIA 2027 Internships: Software Engineering".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-11-01".into(),
                 ..Default::default()
             },
             Application {
                 company: "Acme".into(),
                 role: "2027 Summer Intern: Engineering - Software".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-11-01".into(),
                 ..Default::default()
             },
         ];
@@ -688,6 +772,7 @@ mod tests {
         ]);
         let s = import_simplify_bytes(csv.as_bytes(), "r.csv", dir.path()).unwrap();
         assert_eq!(s.skipped_duplicates, 2);
+        assert_eq!(s.updated_applications, 0);
         assert_eq!(s.added_applications, 1);
     }
 
@@ -853,21 +938,19 @@ mod tests {
         let after_first = read_applications(tmp.path()).unwrap();
         let second = import_simplify_csv(Path::new(&csv_path), tmp.path()).unwrap();
         eprintln!(
-            "existing={} first(added={}, dupes={}, total={}) second(added={}, dupes={})",
+            "existing={} first(added={}, updated={}, dupes={}, total={}) second(added={}, updated={}, dupes={})",
             before.len(),
             first.added_applications,
+            first.updated_applications,
             first.skipped_duplicates,
             first.total_rows,
             second.added_applications,
+            second.updated_applications,
             second.skipped_duplicates
         );
         assert_eq!(second.added_applications, 0);
+        assert_eq!(second.updated_applications, 0);
         assert_eq!(after_first.len(), before.len() + first.added_applications);
-        assert_eq!(
-            &after_first[..before.len()],
-            &before[..],
-            "existing rows untouched"
-        );
         assert_eq!(read_applications(tmp.path()).unwrap(), after_first);
     }
 
@@ -879,6 +962,8 @@ mod tests {
                 company: "C3 AI".into(),
                 role: "Software Engineer Intern (Summer 2027)".into(),
                 date_applied: "2026-11-30".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-11-30".into(),
                 job_url: "https://simplify.jobs/jobs/click/53349dba-052e-4660-9999-111111111111"
                     .into(),
                 ..Default::default()
@@ -887,6 +972,8 @@ mod tests {
                 company: "Spectrum (Charter)".into(),
                 role: "2027 Summer Intern: Software Engineer - P&T".into(),
                 date_applied: "2026-11-13".into(),
+                current_status: "Rejected".into(),
+                last_update_date: "2026-11-15".into(),
                 job_url: "https://example.com/".into(),
                 ..Default::default()
             },
@@ -894,6 +981,8 @@ mod tests {
                 company: "Microsoft".into(),
                 role: "Software Engineer Intern - CoreAI".into(),
                 date_applied: "2026-09-01".into(),
+                current_status: "Rejected".into(),
+                last_update_date: "2026-08-04".into(),
                 job_url: "https://example.com/".into(),
                 ..Default::default()
             },
@@ -901,6 +990,8 @@ mod tests {
                 company: "Capital One".into(),
                 role: "Technology Internship Program (Summer 2027)".into(),
                 date_applied: "2026-08-03".into(),
+                current_status: "Rejected".into(),
+                last_update_date: "2026-08-03".into(),
                 job_url: "https://example.com/".into(),
                 ..Default::default()
             },
@@ -908,6 +999,8 @@ mod tests {
                 company: "Stripe".into(),
                 role: "Backend Engineer Intern".into(),
                 date_applied: "2026-12-01".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-12-01".into(),
                 job_url: "https://example.com/".into(),
                 ..Default::default()
             },
@@ -977,6 +1070,128 @@ mod tests {
         assert_eq!(summary.added_applications, 0);
         assert_eq!(summary.marked_postings_applied, 0);
         assert_eq!(read_postings(dir.path()).unwrap()[0].status, "new");
+    }
+
+    #[test]
+    fn updates_existing_statuses_when_newer_or_progressed_and_preserves_other_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = vec![
+            // Newer Simplify date overrides Interviewing -> Rejected while preserving notes.
+            Application {
+                company: "Paylocity".into(),
+                role: "Tech Operations Intern".into(),
+                location: "Schaumburg, IL".into(),
+                date_applied: "2026-11-19".into(),
+                current_status: "Interviewing".into(),
+                last_update_date: "2026-12-09".into(),
+                next_step_or_deadline: "Final round".into(),
+                sources: "Simplify / Email".into(),
+                job_url: "https://2000recruiting.paylocity.com/Recruiting/Jobs/Details/49365".into(),
+                notes: "Keep this user note".into(),
+            },
+            // Newer Simplify date overrides Applied -> Rejected (matched via Simplify click UUID).
+            Application {
+                company: "Niantic Spatial".into(),
+                role: "Software Engineering Intern (Summer 2027)".into(),
+                date_applied: "2026-10-15".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-10-15".into(),
+                job_url: "https://simplify.jobs/jobs/click/8db764f7-caf2-46e5-88d8-976776e63ec3"
+                    .into(),
+                ..Default::default()
+            },
+            // Same-day progression (Applied -> Rejected) updates.
+            Application {
+                company: "Viam".into(),
+                role: "Software Engineer Intern".into(),
+                date_applied: "2026-09-09".into(),
+                current_status: "Applied".into(),
+                last_update_date: "2026-12-16".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            // Same-day regression (Interviewing -> Applied) must NOT overwrite.
+            Application {
+                company: "SameDayCo".into(),
+                role: "SWE Intern".into(),
+                date_applied: "2026-12-16".into(),
+                current_status: "Interviewing".into(),
+                last_update_date: "2026-12-16".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            // Older Simplify date must NOT overwrite newer email/manual status.
+            Application {
+                company: "StaleCo".into(),
+                role: "SWE Intern".into(),
+                date_applied: "2026-11-01".into(),
+                current_status: "Interviewing".into(),
+                last_update_date: "2026-12-10".into(),
+                job_url: "https://example.com/".into(),
+                ..Default::default()
+            },
+            // Same status with older Simplify date must NOT overwrite last_update_date.
+            Application {
+                company: "Centene".into(),
+                role: "Technology Summer 2027 Intern (Undergraduate)".into(),
+                date_applied: "2026-10-19".into(),
+                current_status: "Rejected".into(),
+                last_update_date: "2026-11-26".into(),
+                job_url: "https://simplify.jobs/jobs/click/76558865-7d58-4b69-9db8-d7742e15906a"
+                    .into(),
+                notes: "Recruiter interview".into(),
+                ..Default::default()
+            },
+        ];
+        write_applications(dir.path(), &existing).unwrap();
+
+        let csv = export(&[
+            "Tech Operations Intern,Paylocity,Schaumburg IL,https://2000recruiting.paylocity.com/Recruiting/Jobs/Details/49365,2026-11-26,REJECTED,2026-12-16,No,,,Internship",
+            "Software Engineer Intern,Niantic Spatial,SF,https://simplify.jobs/jobs/click/8db764f7-caf2-46e5-88d8-976776e63ec3,2026-10-15,REJECTED,2026-12-16,No,,,Internship",
+            "Software Engineer Intern,viam,N/A,https://example.com/,2026-09-09,REJECTED,2026-12-16,No,,,Internship",
+            "SWE Intern,SameDayCo,SF,https://example.com/,2026-12-16,APPLIED,2026-12-16,No,,,Internship",
+            "SWE Intern,StaleCo,SF,https://example.com/,2026-11-01,APPLIED,2026-11-01,No,,,Internship",
+            "Technology Summer 2027 Intern,Centene,Remote,https://simplify.jobs/jobs/click/76558865-7d58-4b69-9db8-d7742e15906a,2026-10-19,REJECTED,2026-11-10,No,,,Full-time",
+        ]);
+
+        let first = import_simplify_bytes(csv.as_bytes(), "sync.csv", dir.path()).unwrap();
+        assert_eq!(first.added_applications, 0);
+        assert_eq!(first.updated_applications, 3);
+        assert_eq!(first.skipped_duplicates, 3);
+
+        let apps = read_apps(dir.path());
+        assert_eq!(apps[0].current_status, "Rejected");
+        assert_eq!(apps[0].last_update_date, "2026-12-16");
+        assert_eq!(apps[0].notes, "Keep this user note");
+        assert_eq!(apps[0].next_step_or_deadline, "Final round");
+        assert_eq!(apps[0].sources, "Simplify / Email");
+
+        assert_eq!(apps[1].current_status, "Rejected");
+        assert_eq!(apps[1].last_update_date, "2026-12-16");
+
+        assert_eq!(apps[2].current_status, "Rejected");
+        assert_eq!(apps[2].last_update_date, "2026-12-16");
+
+        assert_eq!(apps[3].current_status, "Interviewing");
+        assert_eq!(apps[3].last_update_date, "2026-12-16");
+
+        assert_eq!(apps[4].current_status, "Interviewing");
+        assert_eq!(apps[4].last_update_date, "2026-12-10");
+
+        assert_eq!(apps[5].current_status, "Rejected");
+        assert_eq!(apps[5].last_update_date, "2026-11-26");
+        assert_eq!(apps[5].notes, "Recruiter interview");
+
+        // Re-importing the exact same export is a no-op and does not touch the file.
+        let bytes_after_first = fs::read(dir.path().join(APPLICATIONS_FILE)).unwrap();
+        let second = import_simplify_bytes(csv.as_bytes(), "sync.csv", dir.path()).unwrap();
+        assert_eq!(second.added_applications, 0);
+        assert_eq!(second.updated_applications, 0);
+        assert_eq!(second.skipped_duplicates, 6);
+        assert_eq!(
+            fs::read(dir.path().join(APPLICATIONS_FILE)).unwrap(),
+            bytes_after_first
+        );
     }
 
     #[test]
