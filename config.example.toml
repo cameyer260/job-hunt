@@ -49,6 +49,9 @@ sec_lookback_days = 30
 min_team_size = 10
 max_team_size = 150
 yc_min_batch_year = 2024
+# Keep only US / US-compatible locations in scans, discovery, and unreviewed (`new`) UI rows.
+# Set to false to include international roles and startups.
+us_only = true
 
 [vc_boards]
 getro = [

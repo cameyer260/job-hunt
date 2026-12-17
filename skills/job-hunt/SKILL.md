@@ -38,13 +38,13 @@ python3 "$HOME/.agents/skills/job-hunt/scripts/summary.py" --config "$cfg" --lim
 Keep the foreground dashboard separate from agent-run writes. Before writing, check for another writer to the same tracker. Stop the matching dashboard gracefully after active edits or preparation have finished. Keep other trackers and unrelated processes running. Remember the dashboard’s config and port for restart.
 
 1. **Refresh** — “Update my job hunt” means `populate --no-ui`. It imports the latest Simplify export if present, scans jobs and discovers startups. Existing `go` leads remain queued. Use `--skip-import` if requested.
-2. **Review** — Start `ui` as a separate background process you can manage after refresh, unless the user asked to skip the dashboard. Retain its PID and report its local URL. For an open-only request reuse the matching server when available. The user reviews Postings and marks startups `go` in Outreach.
+2. **Review** — Start `ui` as a separate background process you can manage after refresh, unless the user asked to skip the dashboard. Retain its PID and report its local URL. For an open-only request reuse the matching server when available. The user reviews Postings (which supports persistent `Applied`/`Skip` and a session-only **Hide** button that does not modify CSVs) and marks startups `go` in Outreach. By default `[filters].us_only = true` filters out clearly non-US roles, discovered startups, and unreviewed `new` UI rows (set `us_only = false` in config to include international locations).
 3. **Prepare** — When asked, stop the matching UI, run `prepare`, then reopen `ui` in the background unless asked otherwise. This looks up missing contacts and drafts missing briefs for `go` rows. With no approved leads it does no work. The user can also click **Prepare all go** in the dashboard. This covers all approved rows across filters. Avoid launching a duplicate batch.
 4. Report what changed, including failures, partial sources and remaining gaps. For an explicit combined refresh and preparation use `run --no-ui`. A board scan can take several minutes.
 
 | Narrower request | Command |
 | --- | --- |
-| Just openings | `scan` or `scan --sources github` for the five GitHub trackers. `--sources vc` selects investor boards. |
+| Just openings | `scan` or `scan --sources github` for the five GitHub trackers (`simplify`, `applyguy`, `vanshb03`, `speedyapply`, `jobright`; Jobright's 100-row rolling table never auto-closes aged-off rows on its own). `--sources vc` selects investor boards. |
 | Just startups | `discover`, optionally `--sources sec,rss,yc,hn`. Some advertised internships can also reach postings. |
 | No model calls | `scan --no-llm-dedupe` and/or `discover --no-llm`. Coverage is reduced. |
 | Reconcile submitted applications | `import [path]` reads a Simplify tracked-jobs CSV or finds the newest export if omitted. |

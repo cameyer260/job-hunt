@@ -260,7 +260,7 @@ fn greenhouse_snapshot() {
     assert_eq!(swe.posted, Some(day(2026, 9, 14)));
     assert_eq!(swe.updated, Some(day(2026, 10, 27)));
 
-    // London stays (location never filters); PhD, design, and the non-intern role go.
+    // London stays with us_only=false; PhD, design, and the non-intern role go.
     assert_eq!(
         kept_titles(&p),
         [
@@ -484,10 +484,15 @@ fn yc_oss_snapshot() {
         "reducto"
     );
 
-    let leads = index.recent_leads(&FiltersConfig::default());
-    let slugs: Vec<_> = leads.iter().filter_map(|l| l.yc_slug.as_deref()).collect();
-    assert_eq!(slugs, ["greptile", "reducto", "momentic", "telli"]);
-    assert!(leads.iter().all(|l| l.source == "yc"));
+    let all_leads = index.recent_leads(&all_locations_filters());
+    let all_slugs: Vec<_> = all_leads.iter().filter_map(|l| l.yc_slug.as_deref()).collect();
+    assert_eq!(all_slugs, ["greptile", "reducto", "momentic", "telli"]);
+    assert!(all_leads.iter().all(|l| l.source == "yc"));
+
+    // Default us_only=true drops Berlin-based `telli`.
+    let us_leads = index.recent_leads(&FiltersConfig::default());
+    let us_slugs: Vec<_> = us_leads.iter().filter_map(|l| l.yc_slug.as_deref()).collect();
+    assert_eq!(us_slugs, ["greptile", "reducto", "momentic"]);
 }
 
 #[test]
@@ -637,7 +642,7 @@ fn by_url<'a>(postings: &'a [Posting], needle: &str) -> &'a Posting {
 }
 
 #[test]
-fn end_to_end_filtering_drops_out_of_scope_roles_but_never_by_location() {
+fn end_to_end_filtering_drops_out_of_scope_roles_and_respects_us_only() {
     let postings = scan();
     for p in &postings {
         let t = p.title.to_lowercase();

@@ -641,6 +641,7 @@ mod tests {
         assert_eq!(cfg.ai.brief.effort, "high");
         assert_eq!(cfg.filters.min_team_size, 10);
         assert_eq!(cfg.filters.max_team_size, 150);
+        assert!(cfg.filters.us_only);
         assert_eq!(cfg.vc_boards.getro.len(), 4);
         assert_eq!(cfg.vc_boards.consider.len(), 2);
         assert_eq!(cfg.vc_boards.ssr.len(), 2);

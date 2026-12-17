@@ -246,30 +246,45 @@ impl YcIndex {
             .iter()
             .filter(|co| co.status.eq_ignore_ascii_case("active"))
             .filter(|co| batch_year(&co.batch).is_some_and(|y| y >= filters.yc_min_batch_year))
+            .filter(|co| {
+                !filters.us_only || crate::pipeline::filter::passes_us_location(&co.all_locations)
+            })
             .filter_map(|co| {
                 let team = co.team_size?;
                 let in_range = (filters.min_team_size..=filters.max_team_size).contains(&team);
-                (in_range && is_software_relevant(co)).then(|| RawStartupLead {
-                    company: co.name.clone(),
-                    website: co.website.clone(),
-                    city: co
+                (in_range && is_software_relevant(co)).then(|| {
+                    let segs: Vec<&str> = co
                         .all_locations
                         .split(';')
-                        .next()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string(),
-                    stage_or_batch: format!("YC {}", co.batch),
-                    team_size: Some(team),
-                    signal: format!("YC {} ({team} employees)", co.batch),
-                    source: "yc".to_string(),
-                    yc_slug: Some(co.slug.clone()),
-                    description: [&co.one_liner, &co.long_description]
-                        .into_iter()
-                        .find(|s| !s.is_empty())
-                        .cloned(),
-                    sw_ai_focus: Some(is_pure_software_ai_yc(co)),
-                    ..Default::default()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    let city = if filters.us_only {
+                        segs.iter()
+                            .copied()
+                            .find(|seg| crate::pipeline::filter::passes_us_location(seg))
+                            .or_else(|| segs.first().copied())
+                            .unwrap_or_default()
+                    } else {
+                        segs.first().copied().unwrap_or_default()
+                    }
+                    .to_string();
+                    RawStartupLead {
+                        company: co.name.clone(),
+                        website: co.website.clone(),
+                        city,
+                        stage_or_batch: format!("YC {}", co.batch),
+                        team_size: Some(team),
+                        signal: format!("YC {} ({team} employees)", co.batch),
+                        source: "yc".to_string(),
+                        yc_slug: Some(co.slug.clone()),
+                        description: [&co.one_liner, &co.long_description]
+                            .into_iter()
+                            .find(|s| !s.is_empty())
+                            .cloned(),
+                        sw_ai_focus: Some(is_pure_software_ai_yc(co)),
+                        ..Default::default()
+                    }
                 })
             })
             .collect()
@@ -587,6 +602,23 @@ mod tests {
         assert_eq!(lead.stage_or_batch, "YC Winter 2025");
         assert_eq!(lead.signal, "YC Winter 2025 (20 employees)");
         assert_eq!(lead.city, "San Francisco, CA, USA");
+
+        // Multi-office YC startup listing an international office first keeps its US office.
+        let intl_and_dual = r#"[
+          {"name":"BerlinCo","slug":"berlinco","all_locations":"Berlin, Germany","one_liner":"AI","team_size":20,"batch":"W25","status":"Active"},
+          {"name":"DualCo","slug":"dualco","all_locations":"London, UK; New York, NY, USA","one_liner":"AI","team_size":20,"batch":"W25","status":"Active"}
+        ]"#;
+        let idx = YcIndex::from_json(intl_and_dual).unwrap();
+        let us_leads = idx.recent_leads(&FiltersConfig::default());
+        assert_eq!(us_leads.len(), 1);
+        assert_eq!(us_leads[0].company, "DualCo");
+        assert_eq!(us_leads[0].city, "New York, NY, USA");
+
+        let all_leads = idx.recent_leads(&FiltersConfig {
+            us_only: false,
+            ..FiltersConfig::default()
+        });
+        assert_eq!(all_leads.len(), 2);
     }
 
     #[test]

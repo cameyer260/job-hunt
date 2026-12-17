@@ -24,7 +24,7 @@ A local, on-demand Rust CLI + lightweight local browser UI that automates findin
 - **Never** send emails or submit applications automatically. You always review, tweak, apply, and send.
 - **`applications.csv` is sacred** — only real applications you've submitted go in it. Found leads never go into `applications.csv`.
 - **Simplify integration:** Assumes the user may use Simplify's Chrome extension for autofill and periodically export their Simplify Job Tracker CSV to `downloads_dir`; `job-hunt import` syncs newly submitted applications cleanly into `applications.csv`.
-- **No scraping login-walled or anti-bot sites in v1** (LinkedIn, Wellfound, Built In, Jobright, Intern List, App Expo). Those stay manual for now.
+- **No scraping login-walled or anti-bot sites in v1** (LinkedIn, Wellfound, Built In, the Jobright web app, Intern List, App Expo). Those stay manual for now (Jobright's public GitHub internship README table is scanned).
 - **Limit AI access.** Rust fetches inputs and writes tracker files. Use headless prompts with each CLI’s tool restrictions or sandbox settings. The selected provider receives the supplied prompt. See the [execution details](ARCHITECTURE.md#c-headless-ai-srcai).
 - **Portability** — The [installation guide](README.md#install) covers configurable paths, dependencies and the optional shared agent skill.
 
@@ -54,7 +54,7 @@ The [example configuration](config.example.toml) stores files under `~/job-hunt-
 - **Season (filter):**
   - **Keep:** Summer 2027, Fall 2027, co-ops in that window, **and** postings with no stated season (`N/A` / rolling) if posted recently (e.g. Aug 2026+) — flagged as `season=unspecified`.
   - **Drop:** Spring 2027 or earlier (e.g. Winter/Spring 2026–2027, Summer 2026).
-- **Location:** **NOT filtered — ranked only.** No posting is dropped because of location.
+- **Location (filter + rank):** Defaults to **US-only (`[filters].us_only = true`)**, dropping clearly non-US postings and discovered startups (and hiding unreviewed `new` non-US rows in the UI API while preserving reviewed history). Set `us_only = false` to include international locations. Kept postings are ranked by location priority tier below.
 
 ### `postings.csv` Sorting (Exact 3-Level Sort)
 1. **Date posted / updated** — newest first.
@@ -72,11 +72,11 @@ The [example configuration](config.example.toml) stores files under `~/job-hunt-
    5. NYC
    6. Anywhere else
 
-*(Status preservation: rows marked `applied` or `skipped` keep their status permanently; roles that vanish from their source get marked `closed`.)*
+*(Status preservation: rows marked `applied` or `skipped` keep their status permanently; roles that vanish from all of their active non-rolling sources get marked `closed`, while rolling-window feeds like `jobright` never auto-close rows on their own.)*
 
 ### `outreach.csv` Ranking
 Sorted by **signal strength & freshness** (highest likelihood of taking a paid SWE intern):
-1. **Signal recency & type:** Just raised Seed ($1.5M–$8M) or Series A ($8M–$25M) in the last 1–90 days (SEC Form D or Funding RSS) or recent `Launch HN` → highest priority; recent YC batches (last ~2 years) and early Series B next; general leads below. Team size filter for cold outreach: **10–150 employees** (configurable in `config.toml`).
+1. **Signal recency & type:** Just raised Seed ($1.5M–$8M) or Series A ($8M–$25M) in the last 1–90 days (SEC Form D or Funding RSS) or recent `Launch HN` → highest priority; recent YC batches (last ~2 years) and early Series B next; general leads below. Team size filter for cold outreach: **10–150 employees** (configurable in `config.toml`), plus `[filters].us_only = true` by default to focus on US startups.
 2. **Location priority tier:** same order (Remote → SF/Bay Area → St. Louis → Chicago → NYC → Anywhere else).
 
 ### Deduplication (By Role, Not Company)
@@ -99,7 +99,7 @@ All endpoints below were verified live (`200 OK`, no login required) on 2026-12-
 | **ApplyGuy 2027** | Raw GitHub JSON (`ApplyGuy/2027-Internships`, `data/internships.json`) | Updated daily; direct `listingUrl`. |
 | **vanshb03 Summer 2027** | Raw GitHub JSON (`vanshb03/Summer2027-Internships`, `dev` `listings.json`) | Community-curated additions in Simplify schema. |
 | **speedyapply 2027 SWE** | Raw GitHub Markdown (`speedyapply/2027-SWE-College-Jobs`, `README.md`) | Daily-updated SWE intern table. |
-| **Jobright 2026 SWE** | Raw GitHub Markdown (`jobright-ai/2026-Software-Engineer-Internship`, `master` branch `README.md`) | Rolling table of the newest 100 SWE intern roles with work model; links go to Jobright job pages. |
+| **Jobright 2026 SWE** | Raw GitHub Markdown (`jobright-ai/2026-Software-Engineer-Internship`, `master` branch `README.md`) | Rolling table of the newest 100 SWE intern roles with work model; links go to Jobright job pages; rolling-window rows are not auto-closed when they age off the table. |
 | **VC Boards — Getro** | Public HTML with embedded `__NEXT_DATA__` JSON on `/jobs?q=intern`: **Accel**, **General Catalyst**, **Khosla**, **Techstars** (extensible to any Getro VC board) | The HTML supplies the collection ID. The public job search provides the remaining pages. |
 | **VC Boards — Consider** | Standard 2-step HTTP session (GET `/jobs` for session cookie + `window.serverInitialData.csrfToken`, then POST `/api-boards/search-jobs`): **Sequoia**, **Bessemer** (extensible to any Consider VC board) | Verified `200 OK` on Sequoia (11,378 jobs); includes `companyDomain`, `companyStaffCount`, and direct ATS URLs. |
 | **VC Boards — SSR HTML** | Public job listings on **a16z** and **Greylock** | Follow numbered links on Greylock and the browser button on a16z. |
@@ -114,7 +114,7 @@ All endpoints below were verified live (`200 OK`, no login required) on 2026-12-
 | **HN `Launch HN`, `Show HN`, & `Who is Hiring`** | Official free Algolia JSON API (`hn.algolia.com/api/v1/search_by_date`) | `Launch HN` surfaces brand-new YC launches with rich founder writeups; monthly `Who is Hiring` comments are pre-filtered in Rust and extracted by a batched LLM pass. |
 
 ### C. Excluded in v1 (Manual Only)
-LinkedIn, Wellfound, Built In, Jobright, Intern List, App Expo (`empluzzed.fyi`). Candidate for future browser-use workflow.
+LinkedIn, Wellfound, Built In, the Jobright web app (its public GitHub README table is scanned), Intern List, App Expo (`empluzzed.fyi`). Candidate for future browser-use workflow.
 
 ---
 
@@ -161,7 +161,7 @@ Verified against Simplify's tracked-jobs CSV export format (`Simplify_Tracked_Jo
 ## 8. Local Browser UI
 
 A lightweight localhost web server built into the Rust binary (`job-hunt ui`) reading/writing the CSV and Markdown files on disk directly:
-- **Postings tab:** Filter/search, sorted by date → role → location, one-click apply link, flip status (`applied` / `skip`).
+- **Postings tab:** Filter/search, sorted by date → role → location, one-click apply link, session-only **Hide** (plus **Show N hidden** restore, strictly in browser memory without editing CSVs), and persistent status flips (`applied` / `skip`).
 - **Outreach tab:** Sorted by signal → location, flip status (`go` / `skip` / `sent` / `replied`), trigger contact lookup & brief generation, view/edit `outreach/<company-slug>.md`.
 - **Applications tab:** View `applications.csv` + one-click Simplify CSV import (a button that reads the newest `Simplify_Tracked_Jobs_*.csv` from `~/Downloads` — or lets you pick/drop a file — and merges new rows into `applications.csv`).
 - **Run Health / Logs banner:** Surfaces any source failures, HTTP errors, parse errors, or sudden 0-result warnings from the most recent run so broken sources never go unnoticed.
@@ -182,7 +182,7 @@ Because external sites and unofficial JSON endpoints can change without notice, 
 
 The verification plan covers these areas.
 
-1. **Posting filters & 3-level sort:** Unit tests over curated edge cases (SWE vs ML vs AI Eng vs FDE vs PhD-only vs Spring 2027 vs seasonless `N/A` vs non-US locations) confirm zero location drops, correct role/degree/season filtering, and exact `date → role_tier → location_tier` ordering.
+1. **Posting filters & 3-level sort:** Unit tests over curated edge cases (SWE vs ML vs AI Eng vs FDE vs PhD-only vs Spring 2027 vs seasonless `N/A` vs US/non-US locations) confirm default US-only filtering, the `us_only = false` toggle, correct role/degree/season filtering, and exact `date → role_tier → location_tier` ordering.
 2. **Role-level deduplication:** Check representative application records and synthetic pairs (exact ATS URL match, alias normalization `SWE` ↔ `Software Engineer`, same-company different-role kept, fuzzy same-role caught by LLM tie-breaker).
 3. **Funding RSS + SEC Form D precision/recall:** Evaluated against a saved sample of real RSS feeds and Form D filings to measure **false negatives** (missed Seed/Series A tech startups) and **false positives** (non-tech funds, real estate, late-stage mega-rounds) so keyword filters and LLM prompts can be tuned objectively.
 4. **Source parser resilience:** Fixture-based tests for Simplify, ApplyGuy, vanshb03, speedyapply, Jobright, Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Rippling, Gem, Getro (`__NEXT_DATA__`), Consider (2-step CSRF), YC/WaaS (`data-page`), SEC Form D XML, RSS XML, and HN Algolia JSON — plus graceful partial-failure handling (one broken source never crashes a run).

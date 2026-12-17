@@ -793,6 +793,9 @@ pub fn compute_lead_id(company: &str, website: &str) -> String {
 
 static REMOTE_RE: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)\b(remote|work[- ]from[- ]home|wfh|anywhere)\b"));
+static NEGATED_REMOTE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(not(\s+a)?|no|non)[- ]?(remote|work[- ]from[- ]home|wfh)\b")
+});
 static DISTRIBUTED_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bdistributed\b(\W+(\w+))?"));
 static REMOTE_SENSING_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bremote sensing\b"));
 
@@ -825,18 +828,21 @@ fn title_says_distributed_team(title: &str) -> bool {
 }
 
 /// Remote if explicitly flagged, or any location / the title mentions `remote`,
-/// `work from home`, `wfh`, `distributed`, or `anywhere`.
+/// `work from home`, `wfh`, `distributed`, or `anywhere` (ignoring negated phrases such as
+/// `"not remote"`, `"non-remote"`, `"no remote"`, `"no wfh"`).
 pub fn detect_remote(locations: &[String], title: &str, explicit_remote: Option<bool>) -> bool {
     if explicit_remote == Some(true) {
         return true;
     }
-    let location_hit = locations
-        .iter()
-        .any(|l| REMOTE_RE.is_match(l) || DISTRIBUTED_RE.is_match(l));
+    let location_hit = locations.iter().any(|l| {
+        let cleaned = NEGATED_REMOTE_RE.replace_all(l, " ");
+        REMOTE_RE.is_match(&cleaned) || DISTRIBUTED_RE.is_match(&cleaned)
+    });
     if location_hit {
         return true;
     }
-    let title_clean = REMOTE_SENSING_RE.replace_all(title, " ");
+    let title_no_sensing = REMOTE_SENSING_RE.replace_all(title, " ");
+    let title_clean = NEGATED_REMOTE_RE.replace_all(&title_no_sensing, " ");
     REMOTE_RE.is_match(&title_clean) || title_says_distributed_team(&title_clean)
 }
 
@@ -1286,6 +1292,41 @@ mod tests {
             None
         ));
         assert!(!detect_remote(&[], "Remote Sensing Software Intern", None));
+        assert!(!detect_remote(
+            &locs(&["San Francisco, CA"]),
+            "Software Engineer Intern (on-site - not remote)",
+            None
+        ));
+        assert!(!detect_remote(
+            &locs(&["San Francisco, CA"]),
+            "Software Engineer Intern (Non-Remote)",
+            None
+        ));
+        assert!(!detect_remote(
+            &locs(&["San Francisco, CA"]),
+            "Software Engineer Intern - On-site, No Remote",
+            None
+        ));
+        assert!(!detect_remote(
+            &locs(&["San Francisco, CA"]),
+            "Software Engineer Intern (Not a Remote Role)",
+            None
+        ));
+        assert!(!detect_remote(
+            &locs(&["San Francisco, CA (Not Remote)"]),
+            "SWE Intern",
+            None
+        ));
+        assert!(!detect_remote(
+            &locs(&["Chicago, IL - No WFH"]),
+            "SWE Intern",
+            None
+        ));
+        assert!(detect_remote(
+            &locs(&["San Francisco, CA"]),
+            "Software Engineer Intern (Remote, not on-site)",
+            None
+        ));
     }
 
     #[test]

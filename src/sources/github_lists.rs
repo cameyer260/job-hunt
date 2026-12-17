@@ -334,14 +334,18 @@ pub fn parse_speedyapply_markdown(body: &str, today: NaiveDate) -> Result<(Vec<R
     Ok((postings, warnings))
 }
 
+fn unescape_md_punct(text: &str) -> String {
+    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\([[:punct:]])").unwrap());
+    ESCAPE.replace_all(text, "$1").into_owned()
+}
+
 /// Visible text of a Jobright cell. The whole cell is usually one bold link whose text may hold
 /// its own brackets (`**[Intern [Summer 2027]](https://...)**`) and escapes (`Developer \- Intern`).
 fn jobright_text(cell: &str) -> String {
     static CELL_LINK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\**\[(.*)\]\(\S*\)\**$").unwrap());
-    static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\([[:punct:]])").unwrap());
     let text = clean_cell(&CELL_LINK.replace(cell, "$1"));
-    ESCAPE.replace_all(&text, "$1").into_owned()
+    unescape_md_punct(&text)
 }
 
 /// `None` when the work model is blank or unknown.
@@ -397,8 +401,11 @@ pub fn parse_jobright_markdown(body: &str, today: NaiveDate) -> Result<(Vec<RawP
             source_id: JOB_ID.captures(&url).map(|c| c[1].to_string()),
             company,
             title,
-            locations: cell_locations(&cells[2]),
-            remote: work_model_remote(&clean_cell(&cells[3])),
+            locations: cell_locations(&cells[2])
+                .into_iter()
+                .map(|loc| unescape_md_punct(&loc))
+                .collect(),
+            remote: work_model_remote(&unescape_md_punct(&clean_cell(&cells[3]))),
             // The table has no season column. Titles name one when it is known.
             seasons: Vec::new(),
             posted: parse_month_day(&clean_cell(&cells[4]), today),
@@ -686,6 +693,7 @@ mod tests {
         for (text, remote) in [
             ("Remote", Some(true)),
             ("On Site", Some(false)),
+            (r"On\-Site", Some(false)),
             ("Hybrid", Some(false)),
             ("", None),
             ("Flexible", None),
@@ -693,6 +701,12 @@ mod tests {
             let row = format!("| Acme | [Intern](https://jobright.ai/jobs/info/c1) | United States | {text} | Dec 16 |");
             assert_eq!(jobright(&row, day(2026, 12, 17))[0].remote, remote, "{text}");
         }
+        let escaped_loc = jobright(
+            r"| Acme | [Intern](https://jobright.ai/jobs/info/c2) | Winston\-Salem, NC | On\-Site | Dec 16 |",
+            day(2026, 12, 17),
+        );
+        assert_eq!(escaped_loc[0].locations, vec!["Winston-Salem, NC"]);
+        assert_eq!(escaped_loc[0].remote, Some(false));
     }
 
     #[test]

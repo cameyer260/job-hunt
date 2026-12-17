@@ -4,7 +4,7 @@ Find **Summer and Fall 2027 software engineering internships**, track applicatio
 
 | Dashboard tab | What you’ll find | What you can do |
 | --- | --- | --- |
-| **Postings** | Advertised roles from GitHub internship trackers and investor job boards | Filter, open the employer’s application form, skip a role or record a submission |
+| **Postings** | Advertised roles from GitHub internship trackers and investor job boards | Filter, open the employer’s application form, hide rows for the session, skip a role or record a submission |
 | **Outreach** | Startups found through Y Combinator, SEC filings, funding news and Hacker News | Mark promising companies `go`, find contacts, review and edit draft emails |
 | **Applications** | Applications you recorded or imported from Simplify | Update statuses, next steps and notes |
 
@@ -70,7 +70,7 @@ Leave the terminal running while reviewing. Press **Ctrl+C** to stop the server 
 For full coverage, [configure an AI CLI](#ai-settings) and set `[http].sec_user_agent` in your config to your name and contact email before using SEC discovery. Job Hunt sends that value to SEC EDGAR. For the a16z board, see [optional browser setup](#optional-browser-setup).
 
 1. **Collect** with `job-hunt populate`. It imports the latest Simplify export if present, scans all configured job boards, discovers startups, then opens the dashboard. Use `--skip-import` to leave Downloads alone. `--no-ui` exits after the refresh.
-2. **Review** advertised roles in Postings. **Apply** opens the form. Click **Applied** after submitting. In Outreach, select `go` for companies you want researched. This saves your choice and queues the lead.
+2. **Review** advertised roles in Postings. **Apply** opens the form. Click **Applied** after submitting, **Skip** to dismiss permanently, or **Hide** to dismiss for the current browser session without editing CSVs (use **Show N hidden** or refresh to restore). In Outreach, select `go` for companies you want researched. This saves your choice and queues the lead.
 3. **Prepare** from the dashboard with **Prepare all go**, or stop the server and run `job-hunt prepare`. Add [your profile](#your-profile) first. Preparation finds missing contacts, then writes missing briefs and draft emails. A newly drafted lead changes to `drafted`. The button includes approved leads across all filters. Keep the tab open until it finishes.
 4. **Follow up** after you send an email yourself. Mark it `sent` to record the date and normally schedule a five-day follow-up.
 
@@ -195,9 +195,9 @@ Use `job-hunt <command> --help` for options. Both `populate` and `run` support `
 | Missing drafts | Check `go` status, a nonempty `profile.md` and `job-hunt ai --stage brief --check`. |
 | Skill missing | Run the installer with the harness name, check the printed link and restart the agent session. |
 
-`new` means awaiting review. The ranking uses the latest posting or update date, role fit, then location preference. Location affects order only. The hiring season and location preference order are currently defined in [filter.rs](src/pipeline/filter.rs) and [rank.rs](src/pipeline/rank.rs). Changing `seasonless_min_posted` affects only listings with no season specified.
+`new` means awaiting review. By default `[filters].us_only = true` filters out clearly non-US postings, discovered startups, and unreviewed (`new`) rows in the dashboard API (set `us_only = false` in `config.toml` to include international locations). Within kept results, ranking uses the latest posting or update date, role fit, then location preference. The hiring season and location preference order are currently defined in [filter.rs](src/pipeline/filter.rs) and [rank.rs](src/pipeline/rank.rs). Changing `seasonless_min_posted` affects only listings with no season specified.
 
-Failed, partial or skipped feeds cannot by themselves close a missing listing. Historical `ats:`-only rows labeled **Saved only** have no active feed. Verify availability on the employer site. Review estimated funding and contact confidence before sending a message. Matched postings can differ in count from submitted applications.
+Failed, partial, skipped or rolling-window feeds (such as Jobright’s 100-row rolling table) cannot by themselves close a missing listing. Historical `ats:`-only rows labeled **Saved only** have no active feed. Verify availability on the employer site. Review estimated funding and contact confidence before sending a message. Matched postings can differ in count from submitted applications.
 
 ## Updates and development
 

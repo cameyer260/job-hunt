@@ -161,7 +161,7 @@
         <option value="5">5 · NYC</option>
         <option value="6">6 · Elsewhere</option>
       </select>
-      <button id="p-unhide" hidden title="Restore postings hidden during this browser session"></button>
+      <button type="button" id="p-unhide" hidden title="Restore postings hidden during this browser session"></button>
       <span class="shown" id="p-shown"></span>
     </div>
     <div id="p-table"></div>
@@ -355,17 +355,28 @@ const postingDate = (p) => (p.updated > p.posted ? p.updated : p.posted);
 const render = {
   postings() {
     const q = $("p-search").value, status = $("p-status").value, tier = $("p-tier").value, loc = $("p-loc").value;
+    const existingIds = new Set(state.postings.map((p) => p.id));
+    for (const id of state.hiddenPostings) {
+      if (!existingIds.has(id)) state.hiddenPostings.delete(id);
+    }
     const unhideBtn = $("p-unhide");
     unhideBtn.hidden = state.hiddenPostings.size === 0;
     unhideBtn.textContent = `Show ${state.hiddenPostings.size} hidden`;
-    const rows = state.postings
-      .filter((p) => !state.hiddenPostings.has(p.id)
-        && (status === "all" || p.status === status)
+    const matched = state.postings
+      .filter((p) => (status === "all" || p.status === status)
         && (!tier || String(p.role_tier) === tier)
         && (!loc || String(p.location_rank) === loc)
-        && matches(q, p.company, p.title, p.locations))
+        && matches(q, p.company, p.title, p.locations));
+    const rows = matched
+      .filter((p) => !state.hiddenPostings.has(p.id))
       .sort((a, b) => postingDate(b).localeCompare(postingDate(a))
         || a.role_tier - b.role_tier || a.location_rank - b.location_rank);
+    const hiddenMatched = matched.length - rows.length;
+    const emptyText = !state.postings.length
+      ? "No postings yet. Run `job-hunt scan`."
+      : hiddenMatched > 0
+        ? `All ${hiddenMatched} matching posting(s) are hidden for this session.`
+        : "No postings match these filters.";
     table("postings",
       ["Posted / Updated", "Company", "Title", "Tier", "Locations", "Seasons", "Sources", "Status", "Notes", "Actions"],
       rows, (p) => `<tr data-id="${esc(p.id)}">
@@ -380,12 +391,12 @@ const render = {
         <td><input class="cell" data-field="notes" value="${esc(p.notes)}" placeholder="Add note…" aria-label="Notes"></td>
         <td><div class="actions">
           ${safeUrl(p.url) ? `<a class="btn primary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">Apply ↗</a>` : ""}
-          <button data-hide title="Hide for this session only (does not edit CSVs)">Hide</button>
+          <button type="button" data-hide title="Hide for this session only (does not edit CSVs)" aria-label="Hide ${esc(p.company)} ${esc(p.title)} for this session">Hide</button>
           ${p.status !== "applied" ? `<button data-set="applied">Applied</button>` : ""}
           ${p.status !== "skipped" ? `<button data-set="skipped">Skip</button>` : ""}
           ${p.status !== "new" ? `<button data-set="new">Reset</button>` : ""}
         </div></td></tr>`,
-      state.postings.length ? "No postings match these filters." : "No postings yet. Run `job-hunt scan`.");
+      emptyText);
   },
 
   outreach() {
@@ -714,8 +725,11 @@ $("p-unhide").addEventListener("click", () => {
 $("p-table").addEventListener("click", (e) => {
   const hide = e.target.closest("[data-hide]");
   if (hide) {
-    state.hiddenPostings.add(hide.closest("tr").dataset.id);
-    render.postings();
+    const id = hide.closest("tr")?.dataset.id;
+    if (id) {
+      state.hiddenPostings.add(id);
+      render.postings();
+    }
     return;
   }
   const b = e.target.closest("[data-set]");

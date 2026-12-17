@@ -145,6 +145,8 @@ async fn root_serves_the_html_ui() {
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("<!DOCTYPE html>"));
     assert!(html.contains("/api/postings"));
+    assert!(html.contains("data-hide"));
+    assert!(html.contains("p-unhide"));
 }
 
 #[tokio::test]

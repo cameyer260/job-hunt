@@ -76,7 +76,7 @@ pub fn raw_to_posting(raw: &RawPosting, meta: filter::FilteredPostingMeta, today
 /// Convert a `RawStartupLead` into an `OutreachLead` with deterministic id, location rank, and signal score.
 pub fn raw_to_outreach(raw: &RawStartupLead, today: NaiveDate) -> OutreachLead {
     let id = normalize::compute_lead_id(&raw.company, &raw.website);
-    let is_remote = raw.city.to_ascii_lowercase().contains("remote");
+    let is_remote = normalize::detect_remote(std::slice::from_ref(&raw.city), "", None);
     let location_rank = rank::location_rank(&raw.city, is_remote);
     let signal_score = rank::compute_signal_score(raw, today);
     let signal_date = raw
@@ -467,6 +467,9 @@ pub async fn cmd_discover(
                 }
                 if lead.stage_or_batch.trim().is_empty() && !yc_co.batch.is_empty() {
                     lead.stage_or_batch = format!("YC {}", yc_co.batch);
+                }
+                if cfg.filters.us_only && !filter::passes_us_location(&lead.city) {
+                    continue;
                 }
                 if live_yc_fetches < 20 && enriched_slugs.insert(yc_co.slug.clone()) {
                     live_yc_fetches += 1;

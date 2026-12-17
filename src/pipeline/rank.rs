@@ -16,6 +16,9 @@ fn re(pattern: &str) -> Regex {
 
 static REMOTE_LOC: LazyLock<Regex> =
     LazyLock::new(|| re(r"\b(remote|work from home|wfh|anywhere|distributed)\b"));
+static NEGATED_REMOTE_LOC: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(not(\s+a)?|no|non)[- ]?(remote|work[- ]from[- ]home|wfh)\b")
+});
 static BAY_AREA: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"\b(san francisco|sf|bay area|silicon valley|palo alto|mountain view|menlo park|sunnyvale|santa clara|san jose|san josé|cupertino|redwood city|san mateo|oakland|berkeley|fremont|burlingame|emeryville|milpitas|foster city|los gatos|san bruno)\b",
@@ -57,7 +60,8 @@ fn single_location_rank(lowered: &str) -> u8 {
     for lookalike in LOOKALIKES {
         s = s.replace(lookalike, " ");
     }
-    if REMOTE_LOC.is_match(&s) {
+    let s_for_remote = NEGATED_REMOTE_LOC.replace_all(&s, " ");
+    if REMOTE_LOC.is_match(&s_for_remote) {
         1
     } else if BAY_AREA.is_match(&s) {
         2
@@ -362,6 +366,9 @@ mod tests {
         assert_eq!(location_rank("St. Louis Park, MN", false), 6);
         assert_eq!(location_rank("Manhattan, KS", false), 6);
         assert_eq!(location_rank("Manhattan Beach, CA", false), 6);
+        // Negated remote is not Remote.
+        assert_eq!(location_rank("San Francisco, CA (Not Remote)", false), 2);
+        assert_eq!(location_rank("Austin, TX - Non-Remote", false), 6);
     }
 
     #[test]

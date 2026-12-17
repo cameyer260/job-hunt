@@ -162,10 +162,14 @@ fn validate_status(status: &str, allowed: &[&str]) -> Result<String, ApiError> {
 
 // ---------------------------------------------------------------- postings
 
+fn is_unreviewed_status(status: &str) -> bool {
+    matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
+}
+
 async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<Posting>> {
     let mut postings = storage::read_postings(&state.config.data_dir())?;
     if state.config.filters.us_only {
-        postings.retain(|p| p.status != "new" || filter::passes_us_location(&p.locations));
+        postings.retain(|p| !is_unreviewed_status(&p.status) || filter::passes_us_location(&p.locations));
     }
     Ok(Json(postings))
 }
@@ -259,7 +263,7 @@ fn same_application(app: &Application, posting: &Posting) -> bool {
 async fn list_outreach(State(state): AppStateRef) -> ApiResult<Vec<OutreachLead>> {
     let mut leads = storage::read_outreach(&state.config.data_dir())?;
     if state.config.filters.us_only {
-        leads.retain(|l| l.status != "new" || filter::passes_us_location(&l.city));
+        leads.retain(|l| !is_unreviewed_status(&l.status) || filter::passes_us_location(&l.city));
     }
     Ok(Json(leads))
 }
@@ -711,6 +715,10 @@ mod tests {
 
     /// App wired entirely to a temp directory; never touches the real data files.
     fn setup() -> (TempDir, Router) {
+        setup_with_us_only(true)
+    }
+
+    fn setup_with_us_only(us_only: bool) -> (TempDir, Router) {
         let dir = TempDir::new().unwrap();
         let mut config = Config::default();
         let sub = |name: &str| dir.path().join(name).display().to_string();
@@ -718,6 +726,7 @@ mod tests {
         config.paths.downloads_dir = sub("downloads");
         config.paths.state_dir = Some(sub("state"));
         config.paths.cache_dir = Some(sub("cache"));
+        config.filters.us_only = us_only;
         let http = HttpClient::new(HttpConfig::default(), dir.path().join("cache")).unwrap();
         let state = Arc::new(AppState {
             config,
@@ -1121,5 +1130,94 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn list_endpoints_respect_us_only_while_preserving_reviewed_history() {
+        let postings = vec![
+            Posting {
+                locations: "San Francisco, CA".into(),
+                status: "new".into(),
+                ..sample_posting("us_new", "US Co", "SWE Intern")
+            },
+            Posting {
+                locations: "Berlin, DE".into(),
+                status: "new".into(),
+                ..sample_posting("intl_new", "Berlin Co", "SWE Intern")
+            },
+            Posting {
+                locations: "Remote; Canada".into(),
+                status: "NEW".into(),
+                ..sample_posting("ca_remote_new", "Canada Co", "SWE Intern")
+            },
+            Posting {
+                locations: "London, UK".into(),
+                status: "applied".into(),
+                ..sample_posting("intl_applied", "UK Co", "SWE Intern")
+            },
+        ];
+        let leads = vec![
+            OutreachLead {
+                id: "us_lead".into(),
+                company: "US Startup".into(),
+                city: "New York, NY".into(),
+                status: "new".into(),
+                ..OutreachLead::default()
+            },
+            OutreachLead {
+                id: "intl_lead_new".into(),
+                company: "Berlin Startup".into(),
+                city: "Berlin, DE".into(),
+                status: "new".into(),
+                ..OutreachLead::default()
+            },
+            OutreachLead {
+                id: "intl_lead_go".into(),
+                company: "Toronto Startup".into(),
+                city: "Toronto, ON".into(),
+                status: "go".into(),
+                ..OutreachLead::default()
+            },
+        ];
+
+        // Default us_only=true hides unreviewed non-US rows, keeps US rows and reviewed history.
+        let (dir_us, app_us) = setup_with_us_only(true);
+        let data_us = dir_us.path().join("data");
+        storage::write_postings(&data_us, &postings).unwrap();
+        storage::write_outreach(&data_us, &leads).unwrap();
+
+        let (status, body) = call(&app_us, "GET", "/api/postings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let ids: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["us_new", "intl_applied"]);
+
+        let (status, body) = call(&app_us, "GET", "/api/outreach", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let lead_ids: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(lead_ids, vec!["us_lead", "intl_lead_go"]);
+
+        // us_only=false returns every row regardless of location.
+        let (dir_all, app_all) = setup_with_us_only(false);
+        let data_all = dir_all.path().join("data");
+        storage::write_postings(&data_all, &postings).unwrap();
+        storage::write_outreach(&data_all, &leads).unwrap();
+
+        let (status, body) = call(&app_all, "GET", "/api/postings", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_array().unwrap().len(), 4);
+
+        let (status, body) = call(&app_all, "GET", "/api/outreach", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_array().unwrap().len(), 3);
     }
 }

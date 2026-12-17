@@ -545,8 +545,35 @@ const US_STATE_CODES: &[&str] = &[
     "VA", "WA", "WV", "WI", "WY", "DC", "PR",
 ];
 
-static US_COUNTRY_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)(\b(united states|u\.s\.a\.?|usa)\b|^us[-/ ])"));
+/// Segment delimiters inside a single location string (`;`, `|`, `\n`, `•`, or ` / `).
+static LOC_SPLIT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"[;|\n•]|\s+/\s+"));
+
+/// Negated US phrases that must not be treated as US locations.
+static NEGATED_US_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)(?:^|[^a-z0-9])(?:non[- ]?us|outside(?: the)? (?:us|u\.s\.a?\.?|usa|united states))(?:$|[^a-z0-9])")
+});
+
+/// Explicit US country indicators (`United States`, `USA`, `U.S.`, `U.S.A.`, uppercase `US`,
+/// or lowercase `us` in country-code position such as `Albion, IN, us` or `remote - us`).
+static US_COUNTRY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i:\b(?:united states(?: of america)?|usa)\b)",
+        r"|(?i:(?:^|[^a-z0-9])u\.s\.(?:a\.?)?(?:$|[^a-z0-9]))",
+        r"|\bUS\b",
+        r"|(?i:^us(?:$|[\s,/\-)])|(?:[,\-/(]\s*|\b(?:in|remote)\s+)us(?:$|[\s,/\-)]))"
+    ))
+});
+
+/// Non-geographic work-model-only segments (`Remote`, `Hybrid`, `On-site`). Passing on their
+/// own, but they do not rescue a posting whose only geographic locations are non-US (e.g.
+/// `"Remote; Canada"`).
+static BARE_WORK_MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)^(?:remote|work[- ]from[- ]home|wfh|hybrid|on[- ]?site|in[- ]?office|in[- ]?person|distributed|flexible)(?:\s*(?:or|/|&|-|,)\s*(?:remote|work[- ]from[- ]home|wfh|hybrid|on[- ]?site|in[- ]?office|in[- ]?person|distributed|flexible))*$")
+});
+
+/// US compound names that contain non-US country substrings (`New Mexico`, `New England`).
+static US_COMPOUND_NAME_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)\b(new mexico|new england)\b"));
 
 static US_STATE_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -554,73 +581,207 @@ static US_STATE_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-static US_STATE_CODE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:,\s*|-)([A-Z]{2})\b"));
+static US_STATE_CODE_AFTER_COMMA_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r",\s*([A-Z]{2})\b"));
+static US_STATE_CODE_END_UPPER_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:[-/\s])([A-Z]{2})(?:\s*\([^)]*\))?$"));
+static US_STATE_CODE_COMMA_END_CI_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i),\s*([a-z]{2})(?:\s*\([^)]*\))?(?:\s*\)|$)"));
 
-static NON_US_COUNTRY_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"(?i)\b(canada|ontario|quebec|québec|british columbia|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|united kingdom|uk|u\.k\.|england|scotland|wales|northern ireland|ireland|germany|deutschland|france|spain|italy|portugal|netherlands|belgium|switzerland|sweden|norway|denmark|finland|poland|austria|czech(ia| republic)?|hungary|romania|greece|turkey|serbia|armenia|luxembourg|iceland|panama|israel|india|china|japan|south korea|korea|taiwan|hong kong|singapore|australia|new zealand|brazil|mexico|colombia|argentina|chile|peru|costa rica|uae|united arab emirates|dubai|saudi arabia|south africa|nigeria|kenya|egypt|philippines|vietnam|thailand|indonesia|malaysia|pakistan|ukraine|russia|europe|emea|apac|latam)\b",
-    )
+/// Non-US ISO-3166 alpha-2 country codes that do not collide with any US state code.
+static NON_US_ISO_TRAILING_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i),\s*(uk|gb|fr|au|nz|jp|kr|sg|ie|nl|ch|es|it|pt|pl|se|no|dk|fi|be|at|cz|hu|ro|bg|gr|tr|ua|ru|cn|tw|hk|br|mx|cl|cr|ae|sa|za|ng|ke|eg|ph|vn|th|my|pk|ee|lv|lt|sk|hr|si|rs|am|lu|is|cy|ge|pe|eu)(?:\s*\([^)]*\))?(?:\s*\)|$)")
+});
+static NON_US_ISO_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:UK|GB|FR|AU|NZ|JP|KR|SG|IE|NL|CH|ES|IT|PT|PL|SE|DK|FI|CZ|HU|RO|BG|GR|TR|UA|RU|CN|TW|HK|BR|MX|CL|CR|AE|ZA|NG|KE|EG|PH|VN|TH|PK|EE|LV|LT|HR|SI|RS|LU|CY|EU|CAN)[-/]")
 });
 
-static CA_PROVINCE_CODE_RE: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?:,\s*|\bCAN\s+)(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE)\b|^CAN\b"));
+static CA_PROVINCE_UPPER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?:,\s*|[-/]\s*|\bCAN[-/\s]+)(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE|YT|NT|NU)\b")
+});
+static CA_PROVINCE_COMMA_END_CI_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i),\s*(on|bc|qc|ab|mb|sk|ns|nb|nl|pe|yt|nt|nu)(?:\s*\([^)]*\))?(?:\s*\)|$)")
+});
+static CAN_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^CAN(?:\b|[-/])"));
+
+/// Non-US countries, regions, and provinces that do not double as common US city names.
+static NON_US_STRICT_COUNTRY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"(?i)(?:^|[^a-z0-9])u\.k\.?(?:$|[^a-z0-9])",
+        r"|(?i)\b(canada|quebec|québec|british columbia|alberta|manitoba|saskatchewan|nova scotia|newfoundland|yukon|nunavut|northwest territories|prince edward island|united kingdom|uk|great britain|britain|northern ireland|ireland|germany|deutschland|france|spain|españa|italy|italia|portugal|netherlands|belgium|belgië|belgique|switzerland|schweiz|suisse|finland|suomi|austria|österreich|czech(ia| republic)?|slovakia|slovenia|croatia|hungary|romania|bulgaria|estonia|latvia|lithuania|greece|cyprus|malta|turkey|türkiye|serbia|armenia|belarus|albania|bosnia|montenegro|macedonia|kosovo|luxembourg|iceland|israel|india|china|japan|south korea|korea|taiwan|hong kong|macau|singapore|australia|new south wales|queensland|western australia|south australia|tasmania|new zealand|brazil|brasil|colombia|argentina|chile|costa rica|uruguay|paraguay|ecuador|bolivia|venezuela|guatemala|dominican republic|jamaica|bermuda|cayman islands|british virgin islands|uae|united arab emirates|dubai|saudi arabia|qatar|bahrain|kuwait|oman|south africa|nigeria|kenya|egypt|morocco|tunisia|ghana|philippines|vietnam|thailand|indonesia|malaysia|pakistan|bangladesh|sri lanka|nepal|ukraine|russia|kazakhstan|azerbaijan|europe|european union|eu|eea|emea|apac|latam|dach|anz|nordics|benelux)\b"
+    ))
+});
+
+/// Non-US countries/provinces that also exist as US cities (e.g. `New Brunswick, NJ`,
+/// `Ontario, CA`, `Panama City, FL`, `Mexico, MO`) and should yield to an explicit US state.
+static NON_US_AMBIGUOUS_PLACE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(ontario|new brunswick|england|scotland|wales|poland|sweden|norway|denmark|panama|panamá|mexico|méxico|peru|perú)\b")
+});
+
+/// Foreign cities paired with a 2-letter ISO country code that collides with a US state code.
+static DE_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(berlin|munich|münchen|frankfurt|hamburg|cologne|köln|stuttgart|düsseldorf|dusseldorf|leipzig|dresden|ehningen|karlsruhe|bonn|heidelberg|nuremberg|nürnberg|hannover|bremen|essen|dortmund|mannheim|aachen|freiburg|potsdam|regensburg|ingolstadt|walldorf)\b")
+});
+static IN_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(bengaluru|bangalore|hyderabad|mumbai|pune|gurugram|gurgaon|noida|new delhi|delhi|chennai|kolkata|ahmedabad|jaipur|kochi|chandigarh|trivandrum|thiruvananthapuram|indore|coimbatore|nagpur|vadodara|mysuru|mysore|navi mumbai|thane)\b")
+});
+static CA_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(toronto|vancouver|montreal|montréal|ottawa|waterloo|mississauga|markham|kanata|calgary|edmonton|halifax|winnipeg|quebec city|burnaby|kitchener|richmond hill|oakville|saskatoon|regina|saint-laurent|laval|gatineau|kelowna|guelph|brampton|vaughan|surrey|scarborough|north york|etobicoke)\b")
+});
+static IL_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(tel aviv|tel aviv-yafo|jerusalem|haifa|herzliya|ramat gan|petah tikva|ra'?anana|beer sheva|beersheba|netanya|rehovot|kfar saba|yokneam|caesarea)\b")
+});
+static CO_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(bogot[aá]|medell[ií]n|cali|barranquilla|cartagena|bucaramanga)\b")
+});
+static AR_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(buenos aires|c[oó]rdoba|rosario|mendoza|la plata)\b")
+});
+static ID_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\b(jakarta|bandung|surabaya|yogyakarta|bali|denpasar|tangerang|bekasi)\b")
+});
 
 static NON_US_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?i)\b(london|toronto|vancouver|montreal|montréal|ottawa|waterloo|mississauga|markham|kanata|calgary|edmonton|halifax|edinburgh|manchester|belfast|bristol|northampton|basildon|knutsford|canary wharf|paris|berlin|munich|münchen|frankfurt|hamburg|ehningen|amsterdam|zurich|zürich|belgrade|reykjav[ií]k|moscow|novomoskovsk|bengaluru|bangalore|hyderabad|mumbai|pune|gurugram|gurgaon|noida|new delhi|chennai|tokyo|seoul|sydney|melbourne|tel aviv|madrid|barcelona|lisbon|porto|brussels|aarhus|copenhagen|stockholm|warsaw|krakow|kraków|buenos aires|medell[ií]n|bogot[aá]|s[aã]o paulo|mexico city|santiago|cuautitl[aá]n|tepeji|irapuato|mariscala|jijona|mequinenza|bolzano|vicenza|saint-laurent|heredia)\b",
+        r"(?i)\b(london|dublin|toronto|vancouver|montreal|montréal|ottawa|waterloo|mississauga|markham|kanata|calgary|edmonton|halifax|winnipeg|quebec city|burnaby|kitchener|richmond hill|oakville|saskatoon|regina|saint-laurent|laval|gatineau|kelowna|guelph|brampton|vaughan|surrey|scarborough|north york|etobicoke|edinburgh|manchester|belfast|bristol|glasgow|leeds|sheffield|cardiff|liverpool|nottingham|brighton|guildford|milton keynes|northampton|basildon|knutsford|canary wharf|paris|lyon|marseille|toulouse|berlin|munich|münchen|frankfurt|hamburg|cologne|köln|stuttgart|düsseldorf|dusseldorf|leipzig|dresden|ehningen|karlsruhe|bonn|heidelberg|nuremberg|nürnberg|hannover|bremen|essen|dortmund|mannheim|aachen|freiburg|potsdam|regensburg|ingolstadt|walldorf|amsterdam|rotterdam|utrecht|eindhoven|the hague|zurich|zürich|geneva|genève|basel|lausanne|bern|zug|belgrade|beograd|reykjav[ií]k|moscow|novomoskovsk|saint petersburg|kyiv|kiev|lviv|yerevan|tbilisi|bengaluru|bangalore|hyderabad|mumbai|pune|gurugram|gurgaon|noida|new delhi|delhi|chennai|kolkata|ahmedabad|jaipur|kochi|chandigarh|trivandrum|thiruvananthapuram|indore|coimbatore|nagpur|vadodara|mysuru|mysore|navi mumbai|thane|tokyo|osaka|kyoto|yokohama|fukuoka|seoul|busan|pangyo|suwon|beijing|shanghai|shenzhen|hangzhou|guangzhou|chengdu|nanjing|suzhou|wuhan|taipei|hsinchu|sydney|melbourne|brisbane|perth|adelaide|canberra|auckland|wellington|christchurch|manila|makati|cebu|ho chi minh|hanoi|bangkok|jakarta|bandung|surabaya|yogyakarta|bali|denpasar|tangerang|bekasi|kuala lumpur|penang|karachi|lahore|islamabad|tel aviv|tel aviv-yafo|jerusalem|haifa|herzliya|ramat gan|petah tikva|ra'?anana|beer sheva|beersheba|netanya|rehovot|kfar saba|yokneam|caesarea|abu dhabi|riyadh|doha|cairo|lagos|nairobi|cape town|johannesburg|pretoria|madrid|barcelona|m[aá]laga|seville|sevilla|bilbao|milan|milano|rome|roma|turin|torino|bologna|florence|bolzano|vicenza|lisbon|lisboa|porto|brussels|bruxelles|antwerp|ghent|vienna|wien|graz|prague|praha|brno|budapest|aarhus|copenhagen|københavn|stockholm|gothenburg|göteborg|malm[oö]|oslo|bergen|trondheim|helsinki|espoo|tampere|tallinn|riga|vilnius|bucharest|cluj-napoca|cluj|sofia|athens|thessaloniki|zagreb|ljubljana|bratislava|istanbul|ankara|izmir|warsaw|warszawa|krakow|kraków|wroclaw|wrocław|gdansk|gdańsk|poznan|poznań|buenos aires|c[oó]rdoba|rosario|mendoza|la plata|medell[ií]n|bogot[aá]|cali|barranquilla|cartagena|bucaramanga|s[aã]o paulo|rio de janeiro|belo horizonte|curitiba|porto alegre|florian[oó]polis|mexico city|ciudad de m[eé]xico|cdmx|guadalajara|monterrey|santiago|lima|montevideo|cuautitl[aá]n|tepeji|irapuato|mariscala|jijona|mequinenza|heredia)\b",
     )
 });
 
-fn has_us_state_code(s: &str) -> bool {
-    US_STATE_CODE_RE
-        .captures_iter(s)
-        .any(|c| US_STATE_CODES.contains(&&c[1]))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SegmentLocation {
+    Us,
+    NonUs,
+    BareRemote,
+    Neutral,
 }
 
-fn location_segment_is_us(seg: &str) -> bool {
+fn is_colliding_foreign_city_code(s: &str, code: &str) -> bool {
+    match code {
+        "DE" => DE_CITY_RE.is_match(s),
+        "IN" => IN_CITY_RE.is_match(s),
+        "CA" => CA_CITY_RE.is_match(s),
+        "IL" => IL_CITY_RE.is_match(s),
+        "CO" => CO_CITY_RE.is_match(s),
+        "AR" => AR_CITY_RE.is_match(s),
+        "ID" => ID_CITY_RE.is_match(s),
+        _ => false,
+    }
+}
+
+fn has_us_state_code(s: &str) -> bool {
+    let valid_code = |raw: &str| {
+        let upper = raw.to_ascii_uppercase();
+        US_STATE_CODES.contains(&upper.as_str()) && !is_colliding_foreign_city_code(s, &upper)
+    };
+    US_STATE_CODE_AFTER_COMMA_RE
+        .captures_iter(s)
+        .any(|c| valid_code(&c[1]))
+        || US_STATE_CODE_END_UPPER_RE
+            .captures_iter(s)
+            .any(|c| valid_code(&c[1]))
+        || US_STATE_CODE_COMMA_END_CI_RE
+            .captures_iter(s)
+            .any(|c| valid_code(&c[1]))
+}
+
+/// 3+ comma-part locations ending with a lowercase 2-letter non-US ISO code
+/// (e.g. SmartRecruiters `"Clayton, VIC, au"`, `"Munich, BY, de"`).
+fn has_trailing_lowercase_foreign_iso(s: &str) -> bool {
+    let parts: Vec<&str> = s.split(',').map(str::trim).collect();
+    if parts.len() < 3 {
+        return false;
+    }
+    let last = parts.last().copied().unwrap_or_default();
+    last.len() == 2 && last.bytes().all(|b| b.is_ascii_lowercase()) && last != "us"
+}
+
+fn has_ca_province_code(s: &str) -> bool {
+    if CAN_PREFIX_RE.is_match(s) || CA_PROVINCE_COMMA_END_CI_RE.is_match(s) {
+        return true;
+    }
+    CA_PROVINCE_UPPER_RE.captures_iter(s).any(|c| {
+        let code = &c[1];
+        if code == "ON" {
+            let after = s[c.get(1).unwrap().end()..].to_ascii_lowercase();
+            if after.starts_with("-site") || after.starts_with(" site") {
+                return false;
+            }
+        }
+        true
+    })
+}
+
+fn classify_location_segment(seg: &str) -> SegmentLocation {
     let s = seg.trim();
     if s.is_empty() {
-        return true;
+        return SegmentLocation::Neutral;
     }
-    let has_us_country = US_COUNTRY_RE.is_match(s);
-    let has_non_us_country = NON_US_COUNTRY_RE.is_match(s) || CA_PROVINCE_CODE_RE.is_match(s);
-    if has_non_us_country && !has_us_country {
-        return false;
+    if NEGATED_US_RE.is_match(s) {
+        return SegmentLocation::NonUs;
     }
-    if has_us_country {
-        return true;
+    if US_COUNTRY_RE.is_match(s) {
+        return SegmentLocation::Us;
     }
-    if NON_US_CITY_RE.is_match(s) && !has_us_state_code(s) && !US_STATE_NAME_RE.is_match(s) {
-        return false;
+    if BARE_WORK_MODEL_RE.is_match(s) {
+        return SegmentLocation::BareRemote;
     }
-    true
+    if has_trailing_lowercase_foreign_iso(s)
+        || NON_US_ISO_TRAILING_RE.is_match(s)
+        || NON_US_ISO_PREFIX_RE.is_match(s)
+        || has_ca_province_code(s)
+    {
+        return SegmentLocation::NonUs;
+    }
+    let has_us_compound = US_COMPOUND_NAME_RE.is_match(s);
+    let masked = US_COMPOUND_NAME_RE.replace_all(s, " ");
+    if NON_US_STRICT_COUNTRY_RE.is_match(&masked) {
+        return SegmentLocation::NonUs;
+    }
+    let has_us_state = has_us_compound || US_STATE_NAME_RE.is_match(s) || has_us_state_code(s);
+    if (NON_US_AMBIGUOUS_PLACE_RE.is_match(&masked) || NON_US_CITY_RE.is_match(&masked))
+        && !has_us_state
+    {
+        return SegmentLocation::NonUs;
+    }
+    if has_us_state {
+        return SegmentLocation::Us;
+    }
+    SegmentLocation::Neutral
 }
 
-/// Returns true when a `;`/`|`/`\n`-delimited location string has no location (blank) or at
-/// least one US-compatible location segment.
-pub fn passes_us_location(locations: &str) -> bool {
-    let segs: Vec<&str> = locations
-        .split([';', '|', '\n'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if segs.is_empty() {
-        return true;
+fn passes_us_segments<'a>(segs: impl Iterator<Item = &'a str>) -> bool {
+    let mut has_us_or_neutral = false;
+    let mut has_non_us = false;
+    for seg in segs {
+        match classify_location_segment(seg) {
+            SegmentLocation::Us | SegmentLocation::Neutral => has_us_or_neutral = true,
+            SegmentLocation::NonUs => has_non_us = true,
+            SegmentLocation::BareRemote => {}
+        }
     }
-    segs.into_iter().any(location_segment_is_us)
+    has_us_or_neutral || !has_non_us
+}
+
+/// Returns true when a delimited location string has no location (blank) or at least one
+/// US-compatible location segment (bare work-model tags like `"Remote"` pass alone, but do
+/// not rescue a posting whose only geographic locations are non-US, e.g. `"Remote; Canada"`).
+pub fn passes_us_location(locations: &str) -> bool {
+    passes_us_segments(
+        LOC_SPLIT_RE
+            .split(locations)
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    )
 }
 
 pub fn passes_us_locations(locations: &[String]) -> bool {
-    let segs: Vec<&str> = locations
-        .iter()
-        .flat_map(|s| s.split([';', '|', '\n']))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    if segs.is_empty() {
-        return true;
-    }
-    segs.into_iter().any(location_segment_is_us)
+    passes_us_segments(
+        locations
+            .iter()
+            .flat_map(|s| LOC_SPLIT_RE.split(s))
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    )
 }
 
 #[cfg(test)]
@@ -1240,22 +1401,57 @@ mod tests {
 
     #[test]
     fn filter_posting_us_only_and_international_toggle() {
-        let mut all_locs = FiltersConfig::default();
-        all_locs.us_only = false;
+        let all_locs = FiltersConfig {
+            us_only: false,
+            ..FiltersConfig::default()
+        };
         let us_only = FiltersConfig::default();
         assert!(us_only.us_only);
 
         for loc in [
             "London, UK",
+            "London, U.K.",
+            "Remote in U.K.",
             "Toronto, ON, Canada",
+            "Toronto, CA",
+            "Vancouver, CA",
+            "Vancouver, bc",
+            "Toronto - ON",
+            "CAN-ON-Toronto",
             "Mississauga, ON",
             "CAN Kanata, ON",
+            "Ontario, Canada",
+            "Toronto, Ontario",
+            "New Brunswick, Canada",
             "Bangalore, India",
+            "Bengaluru, IN",
+            "Hyderabad, IN",
+            "Bengaluru, KA, in",
             "Berlin, Germany",
+            "Berlin, DE",
+            "Munich, DE",
+            "Munich, BY, de",
+            "Tel Aviv, IL",
+            "Bogotá, CO",
+            "Buenos Aires, AR",
+            "Jakarta, ID",
+            "Clayton, VIC, au",
+            "Bayan Lepas, Pulau Pinang, my",
+            "Dublin, IE",
+            "Dublin",
+            "Paris, FR",
+            "San Jose, CR",
             "São Paulo, Brazil",
             "Tokyo, Japan",
             "Sydney, Australia",
             "Remote in Canada",
+            "Remote; Canada",
+            "Remote; Toronto, ON, Canada",
+            "London, UK; Remote",
+            "Hybrid; Berlin, Germany",
+            "Remote - EU",
+            "Remote - Non-US",
+            "Outside the US",
             "Paris",
         ] {
             let mut p = raw("Software Engineer Intern");
@@ -1273,12 +1469,45 @@ mod tests {
         for loc in [
             "San Francisco, CA",
             "New York, NY",
+            "Albuquerque, New Mexico",
+            "Remote - New England",
+            "New Brunswick, NJ",
+            "New Brunswick, New Jersey",
+            "Ontario, CA",
+            "Ontario, California",
+            "Ontario, OR",
+            "Panama City, FL",
             "Dublin, OH",
+            "Dublin, CA",
             "Waterloo, IA",
+            "waterloo, ia",
+            "Waterloo IA",
+            "Berlin, NH",
+            "Warsaw, IN",
+            "Moscow, ID",
+            "Vancouver, WA",
+            "Paris, TX",
+            "London, OH",
+            "Melbourne, FL",
+            "Cambridge, MA",
+            "Albion, IN, us",
+            "US, CA, Santa Clara",
+            "US-NY-New York",
+            "SAN FRANCISCO, CA - ON-SITE",
             "Remote",
             "Remote - US",
+            "Remote - U.S.",
+            "Remote - U.S.A.",
+            "Remote - US / Canada",
+            "Remote in U.S. / Canada",
+            "San Francisco, CA / Toronto, Canada",
+            "New York, NY / London, UK",
             "Toronto, Canada; San Francisco, CA",
+            "Remote; Toronto, ON; New York, NY",
+            "Remote; San Francisco, CA",
+            "Remote - North America",
             "United States",
+            "Austin",
             "",
         ] {
             let mut p = raw("Software Engineer Intern");
@@ -1292,6 +1521,16 @@ mod tests {
                 "us_only=true must keep {loc:?}"
             );
         }
+
+        // Multi-element locations slice mirrors single-string delimited behavior.
+        assert!(!passes_us_locations(&strings(&["Remote", "Canada"])));
+        assert!(!passes_us_locations(&strings(&["London, UK", "Remote"])));
+        assert!(passes_us_locations(&strings(&[
+            "Remote",
+            "Toronto, ON",
+            "San Francisco, CA"
+        ])));
+        assert!(passes_us_locations(&strings(&["Remote"])));
     }
 
     #[test]

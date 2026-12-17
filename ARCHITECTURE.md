@@ -79,7 +79,7 @@ The state directory contains `logs/runs.jsonl` and `baselines.json`. The cache c
 | `cache` | Cache expiration in days and the maximum number of retained run reports |
 | `http` | Request delay, concurrency, timeout and user agents including the operator’s SEC contact |
 | `ai.extract` and `ai.brief` | Independent models, reasoning effort and CLI selection |
-| `filters` and `vc_boards` | Seasonless cutoff, funding and team-size criteria, investor board addresses |
+| `filters` and `vc_boards` | Seasonless cutoff, US-only location toggle (`us_only`), funding and team-size criteria, investor board addresses |
 | `contacts` | Names of environment variables for optional credentials |
 | `ui` | Loopback host, port and browser launch preference |
 
@@ -145,7 +145,7 @@ job-hunt/
 │   ├── pipeline/
 │   │   ├── mod.rs
 │   │   ├── normalize.rs        # Company/title/location/URL canonicalization
-│   │   ├── filter.rs           # Role/track, degree/level, season filtering
+│   │   ├── filter.rs           # Role/track, degree/level, season, and US-only location filtering
 │   │   ├── rank.rs             # Exact 3-level postings sort + outreach signal ranking
 │   │   ├── dedupe.rs           # Cross-source + applications.csv dedupe + batched LLM tie-breaker
 │   │   └── simplify_import.rs  # Simplify CSV -> applications.csv merger
@@ -163,7 +163,7 @@ job-hunt/
 │   ├── brief.rs                # Fetches company homepage/context, invokes AI, writes outreach/<slug>.md
 │   ├── storage/
 │   │   ├── mod.rs              # Atomic CSV read/write (write temp + rename), Markdown brief I/O
-│   │   └── merge.rs            # Status preservation (applied/skipped stick; vanished -> closed)
+│   │   └── merge.rs            # Status preservation (applied/skipped stick; vanished -> closed; rolling-window guard)
 │   └── web/
 │       ├── mod.rs              # axum router + graceful shutdown
 │       ├── api.rs              # JSON REST endpoints for postings, outreach, apps, briefs, health, actions
@@ -195,7 +195,8 @@ id,company,title,role_tier,locations,location_rank,remote,seasons,posted,updated
 - **`status` state machine:**
   - New posting discovered → `new`
   - A scan preserves `applied` and `skipped`.
-  - A missing `new` posting can close when every active source that previously reported it completed successfully. Failed, partial or skipped feeds prevent closure.
+  - A missing `new` posting can close when every active non-rolling source that previously reported it completed successfully. Failed, partial or skipped feeds prevent closure.
+  - Rolling-window sources (`jobright`, which only exposes the newest ~100 rows) never auto-close a posting on their own when rows age off the window; mixed rows (`jobright; simplify`) follow their other live full-list feeds.
   - Old direct-board `ats:` rows retain provenance. A row without an active feed stays saved until reviewed or rediscovered.
 
 ### B. `outreach.csv`
@@ -221,7 +222,7 @@ Company,Role,Location,Date Applied,Current Status,Last Update Date,Next Step / D
    - Must match intern/co-op signal (`intern`, `co-op`, or tagged internship by source) and pass undergrad/degree check (reject `PhD`, `Doctorate`, `Master's only`, `Research Scientist` unless undergrad SWE).
    - Must match included role keywords and NOT hit exclusion list (ML/Research, QA-only, IT support, hardware/ME/EE, non-engineering).
    - Must match `Summer 2027` / `Fall 2027`, or have no explicit season with `posted >= seasonless_min_posted`.
-   - **Location is NEVER filtered.**
+   - **US-only location filter (`[filters].us_only = true` by default):** drops postings whose locations are all clearly non-US (as well as non-US discovered startups and unreviewed `new` rows in the UI API, while preserving non-`new` history). Set `us_only = false` to keep international locations. Kept postings are ranked by location tier.
 3. **Dedupe against `applications.csv`:**
    - Exact/normalized `(company, role)` match → auto-mark posting `applied` (excluded from `new` queue).
    - Same normalized `company`, different normalized `role`, token Jaccard similarity in ambiguous zone (`0.35..0.85`) → collect into a single batch and ask the headless AI runner (`ai.extract`) to return `[{pair_id, decision: "same_role" | "different_role", reason}]`.
@@ -268,13 +269,14 @@ The dashboard and CLI report source outcomes separately.
 
 Embedded single-file HTML/CSS/JS served by `axum` on `http://127.0.0.1:7474` (binds localhost only):
 - **REST API:**
-  - `GET /api/postings`, `PATCH /api/postings/:id` (update status/notes → writes `postings.csv`; flipping status to `applied` also appends the role to `applications.csv`)
-  - `GET /api/outreach`, `PATCH /api/outreach/:id` (update status/notes → writes `outreach.csv`)
+  - `GET /api/postings`, `PATCH /api/postings/:id` (update status/notes → writes `postings.csv`; flipping status to `applied` also appends the role to `applications.csv`; when `[filters].us_only = true`, `GET /api/postings` omits unreviewed `new` non-US rows while preserving reviewed history)
+  - `GET /api/outreach`, `PATCH /api/outreach/:id` (update status/notes → writes `outreach.csv`; respects `[filters].us_only` for `new` rows)
   - `POST /api/outreach/:id/enrich`, `POST /api/outreach/:id/brief` (individual actions or `approved_only` to recheck eligibility for each bulk action)
   - `GET /api/briefs/:slug`, `PUT /api/briefs/:slug` (read/edit `outreach/<slug>.md`)
   - `GET /api/applications`, `PATCH /api/applications/:id` (update status/notes), `POST /api/import-simplify` (one-click import newest Simplify CSV or uploaded file into `applications.csv`)
   - `GET /api/health` (reads recent `runs.jsonl` for the Health/Errors banner)
-- **Zero lock-in:** Every action writes directly back to the CSV/Markdown files on disk.
+- **Session-only Postings hide:** The Postings tab includes a **Hide** action per row (plus a toolbar **Show N hidden** restore button) backed strictly by an in-memory browser `Set` — it never writes to `postings.csv` and resets on page reload.
+- **Zero lock-in:** Every persistent action writes directly back to the CSV/Markdown files on disk.
 
 ---
 
@@ -283,10 +285,10 @@ Embedded single-file HTML/CSS/JS served by `axum` on `http://127.0.0.1:7474` (bi
 See the [developer commands](README.md#updates-and-development) for offline tests and optional live checks. The Python tests cover installation, link conflicts and reporting from a partially populated tracker.
 
 1. **Unit Tests (`cargo test --lib`):**
-   - Role/degree/season filters (SWE, Full Stack, FDE, AI Eng, Data Eng, ML exclusion, PhD exclusion, Spring 2027 exclusion, seasonless `N/A` cutoff, zero location drops).
+   - Role/degree/season/location filters (SWE, Full Stack, FDE, AI Eng, Data Eng, ML exclusion, PhD exclusion, Spring 2027 exclusion, seasonless `N/A` cutoff, `us_only` location filtering and international toggle).
    - Exact 3-level sort (`date DESC → role_tier ASC → location_rank ASC`).
    - Company/title/URL normalization and alias expansion (`SWE` ↔ `Software Engineer`).
-   - Status preservation (`applied`/`skipped` sticky; vanished → `closed`; errored source never closes rows).
+   - Status preservation (`applied`/`skipped` sticky; vanished → `closed`; errored or rolling-window sources like `jobright` never auto-close rows on their own).
    - Drift detector (triggers warning on sudden 0-count or >80% drop).
 2. **Recorded Fixture Parser Tests (`tests/fixtures/`):**
    - Real saved snapshots of Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply MD, Jobright MD, Greenhouse/Lever/Ashby/Workday/SmartRecruiters/Rippling/Gem JSON, Getro `__NEXT_DATA__`, Consider response JSON, YC/WaaS `data-page`, SEC Form D XML, RSS XML, HN Algolia JSON, and Simplify tracked-jobs CSV.
@@ -317,7 +319,7 @@ The active sources use these endpoints. Check `job-hunt health` for current resp
 - **ApplyGuy 2027:** `GET https://raw.githubusercontent.com/ApplyGuy/2027-Internships/main/data/internships.json` (~208 KB). Root: `{ updatedAt, jobs[] }`; each job: `id`, `company`, `title`, `category`, `location`, `season`, `posted`, `listingUrl` (direct ATS URL).
 - **vanshb03 Summer 2027:** `GET https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json` (~2.5 MB; same schema as Simplify).
 - **speedyapply 2027 SWE:** `GET https://raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/README.md` (Markdown table).
-- **Jobright 2026 SWE:** `GET https://raw.githubusercontent.com/jobright-ai/2026-Software-Engineer-Internship/master/README.md` (Markdown table; branch is `master`). Columns: company, linked job title, location, work model, and a year-less date (`Dec 17`). `↳` repeats the company above. The page promises 7 days but held only the newest 100 rows (1 to 3 days) in December 2026. Links are `jobright.ai/jobs/info/{id}` pages, so an employer URL from another source wins when rows merge.
+- **Jobright 2026 SWE:** `GET https://raw.githubusercontent.com/jobright-ai/2026-Software-Engineer-Internship/master/README.md` (Markdown table; branch is `master`). Columns: company, linked job title, location, work model, and a year-less date (`Dec 17`). `↳` repeats the company above. The page promises 7 days but held only the newest 100 rows (1 to 3 days) in December 2026, so `merge.rs` treats `jobright` as a rolling-window source and never auto-closes rows solely for aging off the table. Links are `jobright.ai/jobs/info/{id}` pages, so an employer URL from another source wins when rows merge.
 - **Getro** reads `props.pageProps.network.id` from the board HTML. It posts the configured search query to `https://api.getro.com/api/v2/collections/{id}/search/jobs` in zero-based pages of 50. For duplicate IDs at page boundaries, it requests an overlapping page of a different size and adds only unseen IDs. An unresolved count discrepancy produces a partial result. A search failure falls back to partial HTML results when available.
 - **Consider** uses a board-specific session from `GET {host}/jobs`, then `POST {host}/api-boards/search-jobs`. It sets `query.titlePrefix` to `intern`, requests ungrouped jobs and follows `meta.sequence` while the total exceeds the count received.
 - **Greylock** follows numbered pages and reads the last rendered job list to avoid the repeated first-page placeholder. **a16z** loads additional cards with an embedded Python helper using local Chromium and cached Playwright through `uv`. The browser uses a temporary profile. The Rust parser checks the number of distinct listings against the displayed total.
