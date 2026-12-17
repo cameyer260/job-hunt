@@ -14,11 +14,18 @@ pub fn is_sticky_outreach_status(status: &str) -> bool {
     !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
+/// Rolling-window sources that only keep the newest slice of rows (e.g., Jobright's 100-row
+/// README table). Aging off such a feed is not evidence that the job has closed.
+fn is_rolling_window_source(source: &str) -> bool {
+    source.eq_ignore_ascii_case("jobright")
+}
+
 /// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
 /// - New posting -> `status = new` (or `applied` if dedupe already marked it `applied`).
 /// - Existing `applied` / `skipped` -> sticky forever; user `notes` and `first_seen` preserved.
-/// - Existing `new` posting absent from fresh scan -> marked `closed` ONLY IF **all** active sources
-///   listed on that posting succeeded during this scan (and at least one source ran cleanly).
+/// - Existing `new` posting absent from fresh scan -> marked `closed` ONLY IF **all** non-rolling
+///   active sources listed on that posting succeeded during this scan (and at least one such
+///   source exists).
 /// - Safety guard: if any active source that previously reported a posting errored or was skipped in
 ///   this scan, that posting is NEVER falsely marked `closed`.
 pub fn merge_postings(
@@ -66,14 +73,16 @@ pub fn merge_postings(
         if is_sticky_posting_status(&posting.status) || posting.status == "closed" {
             continue;
         }
-        // Retired direct boards remain in provenance. A listing seen only there
-        // has no current evidence of closure. Mixed rows follow their live feeds.
+        // Retired direct boards and rolling-window feeds (e.g., jobright) remain in provenance,
+        // but missing from them alone is not evidence of closure. Mixed rows follow their other
+        // live full-list feeds.
         let posting_sources: Vec<String> = posting
             .sources
             .split(';')
             .map(|s| s.trim().to_string())
             .filter(|s| {
                 !s.is_empty()
+                    && !is_rolling_window_source(s)
                     && (!s.starts_with("ats:")
                         || succeeded_sources.contains(s)
                         || failed_sources.contains(s))
@@ -288,6 +297,25 @@ mod tests {
         assert_eq!(status("solo"), "new");
         assert_eq!(status("mixed"), "closed");
         assert_eq!(status("partial"), "new");
+    }
+
+    #[test]
+    fn jobright_rolling_window_never_auto_closes_solo_postings() {
+        let rows = vec![
+            mk_posting("solo", "jobright", "new"),
+            mk_posting("mixed_closed", "jobright; simplify", "new"),
+            mk_posting("mixed_partial", "jobright; applyguy", "new"),
+        ];
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &HashSet::from(["jobright".into(), "simplify".into()]),
+            &HashSet::from(["applyguy".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        assert_eq!(status("solo"), "new");
+        assert_eq!(status("mixed_closed"), "closed");
+        assert_eq!(status("mixed_partial"), "new");
     }
 
     #[test]
