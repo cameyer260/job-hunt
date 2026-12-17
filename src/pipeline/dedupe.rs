@@ -65,8 +65,10 @@ fn company_title_location_key(p: &Posting) -> Option<String> {
 /// 3 = empty / `N/A` / careers root.
 fn url_quality(url: &str) -> u8 {
     let (canon, ats) = canonicalize_url(url);
-    if canon.starts_with("https://go.vansh.nyc/") {
-        2 // Unique short code, but prefer a direct employer URL for display.
+    if canon.starts_with("https://go.vansh.nyc/")
+        || canon.starts_with("https://jobright.ai/jobs/info/")
+    {
+        2 // Unique per job, but prefer a direct employer URL for display.
     } else if is_specific_job_url(&canon) {
         if ats.is_some() {
             0
@@ -595,6 +597,36 @@ mod tests {
         assert_eq!(merged.notes, "via applyguy");
         assert!(merged.locations.contains("Austin, TX"));
         assert_eq!(out[1].id, unrelated.id);
+    }
+
+    #[test]
+    fn jobright_links_are_unique_but_yield_to_the_employer_url() {
+        let jobright = |id: &str| {
+            posting(
+                "Acme",
+                "Software Engineer Intern (Summer 2027)",
+                "Austin, TX, United States",
+                &format!("https://jobright.ai/jobs/info/{id}?utm_campaign=1079&utm_source=git"),
+                "jobright",
+            )
+        };
+        // Enough IDs that an ID tie-break could not pick the employer row every time.
+        for n in 0..16 {
+            let employer = posting(
+                "Acme",
+                "Software Engineer Intern",
+                "Austin, TX",
+                &format!("https://careers.acme.com/roles/{n}"),
+                "simplify",
+            );
+            let out = dedupe_cross_source(vec![jobright("a1"), employer.clone()]);
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].id, employer.id);
+            assert_eq!(out[0].url, employer.url);
+            assert_eq!(out[0].sources, "jobright; simplify");
+        }
+        // Two Jobright listings with the same title and city stay separate.
+        assert_eq!(dedupe_cross_source(vec![jobright("a1"), jobright("a2")]).len(), 2);
     }
 
     #[test]

@@ -52,7 +52,7 @@ job-hunt ai
 
 ## First search
 
-Try the four public GitHub trackers and Y Combinator directory. This short run skips AI, contact lookup, application imports and the larger investor boards.
+Try the five public GitHub trackers (Simplify, ApplyGuy, vanshb03, speedyapply and Jobright) and the Y Combinator directory. This short run skips AI, contact lookup, application imports and the larger investor boards.
 
 ```bash
 job-hunt scan --sources github --no-llm-dedupe
@@ -61,7 +61,7 @@ job-hunt health --last 2
 job-hunt ui
 ```
 
-Look for four tracker rows and one YC row marked `OK`. Counts vary. Open [the dashboard](http://127.0.0.1:7474) if your browser doesn’t open automatically. **Postings** and **Outreach** now have their own results. **Applications** starts empty.
+Look for five tracker rows and one YC row marked `OK`. Counts vary. Open [the dashboard](http://127.0.0.1:7474) if your browser doesn’t open automatically. **Postings** and **Outreach** now have their own results. **Applications** starts empty.
 
 Leave the terminal running while reviewing. Press **Ctrl+C** to stop the server before using another command that edits the tracker. `job-hunt ui` reopens saved results without searching again.
 
@@ -174,7 +174,7 @@ On Linux, config, cache and state use `~/.config/job-hunt`, `~/.cache/job-hunt` 
 | `prepare` | Enrich approved leads, then generate missing briefs |
 | `run` | Refresh, prepare existing approvals and open the dashboard |
 | `import [path]` | Merge a Simplify tracked-jobs export, defaulting to the newest `Simplify_Tracked_Jobs_*.csv` in `downloads_dir` |
-| `scan [--sources github,vc]` | Refresh job listings. Narrow to feeds such as `simplify,getro` |
+| `scan [--sources github,vc]` | Refresh job listings. Narrow to feeds such as `simplify,jobright,getro` |
 | `discover [--sources sec,rss,yc,hn]` | Refresh leads and route explicitly advertised internships to postings |
 | `enrich [company]` | Find missing contacts for approved startups or select one company |
 | `brief [company] [--force]` | Draft missing briefs. `--force` replaces existing drafts, including hand edits |

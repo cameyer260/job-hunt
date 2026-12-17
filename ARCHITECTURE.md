@@ -134,7 +134,7 @@ job-hunt/
 │   ├── health.rs               # Per-source metrics, 0-result/schema drift detector, runs.jsonl writer
 │   ├── sources/
 │   │   ├── mod.rs              # Source traits + parallel runner with fault isolation
-│   │   ├── github_lists.rs     # Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply Markdown
+│   │   ├── github_lists.rs     # Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply + Jobright Markdown
 │   │   ├── ats.rs              # Board parsers and low-level fetch helper, outside the scan workflow
 │   │   ├── a16z.py             # Embedded Playwright browser helper
 │   │   ├── vc_boards.rs        # Getro (__NEXT_DATA__), Consider (2-step CSRF), SSR (a16z/Greylock)
@@ -289,7 +289,7 @@ See the [developer commands](README.md#updates-and-development) for offline test
    - Status preservation (`applied`/`skipped` sticky; vanished → `closed`; errored source never closes rows).
    - Drift detector (triggers warning on sudden 0-count or >80% drop).
 2. **Recorded Fixture Parser Tests (`tests/fixtures/`):**
-   - Real saved snapshots of Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply MD, Greenhouse/Lever/Ashby/Workday/SmartRecruiters/Rippling/Gem JSON, Getro `__NEXT_DATA__`, Consider response JSON, YC/WaaS `data-page`, SEC Form D XML, RSS XML, HN Algolia JSON, and Simplify tracked-jobs CSV.
+   - Real saved snapshots of Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply MD, Jobright MD, Greenhouse/Lever/Ashby/Workday/SmartRecruiters/Rippling/Gem JSON, Getro `__NEXT_DATA__`, Consider response JSON, YC/WaaS `data-page`, SEC Form D XML, RSS XML, HN Algolia JSON, and Simplify tracked-jobs CSV.
    - Verify Simplify CSV import idempotency (running twice adds 0 duplicates).
 3. **Startup Discovery Precision/Recall Evaluation (`tests/eval/`):**
    - Curated labeled sample of 52 real RSS items and 37 SEC Form D filings (tagged `true_target` vs `noise` like VC funds/real estate/biotech/Series E).
@@ -317,6 +317,7 @@ The active sources use these endpoints. Check `job-hunt health` for current resp
 - **ApplyGuy 2027:** `GET https://raw.githubusercontent.com/ApplyGuy/2027-Internships/main/data/internships.json` (~208 KB). Root: `{ updatedAt, jobs[] }`; each job: `id`, `company`, `title`, `category`, `location`, `season`, `posted`, `listingUrl` (direct ATS URL).
 - **vanshb03 Summer 2027:** `GET https://raw.githubusercontent.com/vanshb03/Summer2027-Internships/dev/.github/scripts/listings.json` (~2.5 MB; same schema as Simplify).
 - **speedyapply 2027 SWE:** `GET https://raw.githubusercontent.com/speedyapply/2027-SWE-College-Jobs/main/README.md` (Markdown table).
+- **Jobright 2026 SWE:** `GET https://raw.githubusercontent.com/jobright-ai/2026-Software-Engineer-Internship/master/README.md` (Markdown table; branch is `master`). Columns: company, linked job title, location, work model, and a year-less date (`Dec 17`). `↳` repeats the company above. The page promises 7 days but held only the newest 100 rows (1 to 3 days) in December 2026. Links are `jobright.ai/jobs/info/{id}` pages, so an employer URL from another source wins when rows merge.
 - **Getro** reads `props.pageProps.network.id` from the board HTML. It posts the configured search query to `https://api.getro.com/api/v2/collections/{id}/search/jobs` in zero-based pages of 50. For duplicate IDs at page boundaries, it requests an overlapping page of a different size and adds only unseen IDs. An unresolved count discrepancy produces a partial result. A search failure falls back to partial HTML results when available.
 - **Consider** uses a board-specific session from `GET {host}/jobs`, then `POST {host}/api-boards/search-jobs`. It sets `query.titlePrefix` to `intern`, requests ungrouped jobs and follows `meta.sequence` while the total exceeds the count received.
 - **Greylock** follows numbered pages and reads the last rendered job list to avoid the repeated first-page placeholder. **a16z** loads additional cards with an embedded Python helper using local Chromium and cached Playwright through `uv`. The browser uses a temporary profile. The Rust parser checks the number of distinct listings against the displayed total.
