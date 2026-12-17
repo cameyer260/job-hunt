@@ -16,6 +16,7 @@ const SIMPLIFY: &str = include_str!("fixtures/simplify.json");
 const APPLYGUY: &str = include_str!("fixtures/applyguy.json");
 const VANSHB03: &str = include_str!("fixtures/vanshb03.json");
 const SPEEDYAPPLY: &str = include_str!("fixtures/speedyapply.md");
+const JOBRIGHT: &str = include_str!("fixtures/jobright.md");
 const GREENHOUSE: &str = include_str!("fixtures/greenhouse.json");
 const LEVER: &str = include_str!("fixtures/lever.json");
 const ASHBY: &str = include_str!("fixtures/ashby.json");
@@ -93,6 +94,13 @@ fn vanshb03() -> Vec<RawPosting> {
 
 fn speedyapply() -> Vec<RawPosting> {
     let (p, w) = github_lists::parse_speedyapply_markdown(SPEEDYAPPLY, snapshot_day()).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    p
+}
+
+fn jobright() -> Vec<RawPosting> {
+    // Taken a week after the other snapshots. Its dates have no year.
+    let (p, w) = github_lists::parse_jobright_markdown(JOBRIGHT, day(2026, 12, 17)).unwrap();
     assert!(w.is_empty(), "{w:?}");
     p
 }
@@ -184,6 +192,50 @@ fn speedyapply_snapshot() {
     assert_eq!(p[1].company, "Amazon");
     assert_eq!(p[1].locations, ["San Francisco, CA"]);
     assert!(p.iter().all(|p| p.seasons.is_empty()));
+}
+
+#[test]
+fn jobright_snapshot() {
+    let p = jobright();
+    assert_well_formed(&p);
+    assert_eq!(p.len(), 10);
+    assert!(p.iter().all(|p| p.source == "jobright"
+        && p.source_is_internship
+        && p.seasons.is_empty()
+        && p.source_id.as_deref().is_some_and(|id| id.len() == 24 && p.url.contains(id))));
+
+    assert_eq!(p[0].company, "Formlabs");
+    assert_eq!(p[0].title, "Print Pipeline Software Intern (Summer 2027)");
+    assert_eq!(p[0].locations, ["Somerville, MA, United States"]);
+    assert_eq!(p[0].posted, Some(day(2026, 12, 17)));
+    assert_eq!(p[0].remote, Some(false));
+
+    // `↳` rows, one of them below a title with its own brackets.
+    let quantum = find(&p, "Quantum Cloud Services Software Development Intern - 2027");
+    assert_eq!(quantum.company, "IBM");
+    let figure = find(&p, "Embedded Software Engineering Intern [Summer 2027]");
+    assert_eq!(figure.company, "Figure");
+    assert_eq!(figure.posted, Some(day(2026, 12, 16)));
+
+    let remote = find(&p, "Software Architecture Engineer Intern");
+    assert_eq!(remote.remote, Some(true));
+    assert_eq!(remote.locations, ["United States"]);
+    assert_eq!(p.iter().filter(|p| p.remote == Some(true)).count(), 2);
+    assert_eq!(find(&p, "Front End Developer - Internship").company, "NirApad9");
+
+    // Dropped: QA, Ph.D., and a title with no software role word ("Middleware Intern").
+    assert_eq!(
+        kept_titles(&p),
+        [
+            "Print Pipeline Software Intern (Summer 2027)",
+            "Quantum Cloud Services Software Development Intern - 2027",
+            "Embedded Software Engineering Intern [Summer 2027]",
+            "Software Engineering Internship - Create, Onboarding & Learning Team",
+            "Software Engineering Intern - Vehicle Controls (May - December 2027)",
+            "Software Architecture Engineer Intern",
+            "Front End Developer - Internship",
+        ]
+    );
 }
 
 // ---------------------------------------------------------------- ATS APIs
@@ -527,6 +579,7 @@ fn all_raw_postings() -> Vec<RawPosting> {
     raw.extend(applyguy());
     raw.extend(vanshb03());
     raw.extend(speedyapply());
+    raw.extend(jobright());
     raw.extend(ats::parse_greenhouse_json("Figma", "figma", GREENHOUSE).unwrap());
     raw.extend(ats::parse_lever_json("Palantir", "palantir", LEVER).unwrap());
     raw.extend(ats::parse_ashby_json("Notion", "notion", ASHBY).unwrap());
@@ -623,6 +676,21 @@ fn end_to_end_cross_source_dedupe_merges_real_overlaps() {
 
     // Running it again changes nothing.
     assert_eq!(dedupe::dedupe_cross_source(after.clone()), after);
+}
+
+#[test]
+fn end_to_end_jobright_rows_have_clean_urls_and_remote_rank() {
+    let postings = scan();
+    let formlabs = by_url(&postings, "6b24247dd32cd76f641e643d");
+    assert_eq!(formlabs.url, "https://jobright.ai/jobs/info/6b24247dd32cd76f641e643d");
+    assert_eq!(formlabs.sources, "jobright");
+    assert_eq!(formlabs.seasons, "Summer 2027");
+    assert_eq!(formlabs.posted, "2026-12-17");
+    assert!(!formlabs.remote);
+
+    let ambarella = by_url(&postings, "6a9050fb0bd89e205d249947");
+    assert!(ambarella.remote);
+    assert_eq!(ambarella.location_rank, 1);
 }
 
 #[test]
