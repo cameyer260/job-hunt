@@ -44,7 +44,7 @@ Keep the foreground dashboard separate from agent-run writes. Before writing, ch
 
 | Narrower request | Command |
 | --- | --- |
-| Just openings | `scan` or `scan --sources github` for the four GitHub trackers. `--sources vc` selects investor boards. |
+| Just openings | `scan` or `scan --sources github` for the five GitHub trackers. `--sources vc` selects investor boards. |
 | Just startups | `discover`, optionally `--sources sec,rss,yc,hn`. Some advertised internships can also reach postings. |
 | No model calls | `scan --no-llm-dedupe` and/or `discover --no-llm`. Coverage is reduced. |
 | Reconcile submitted applications | `import [path]` reads a Simplify tracked-jobs CSV or finds the newest export if omitted. |

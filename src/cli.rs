@@ -106,7 +106,7 @@ pub struct ScanArgs {
     #[arg(long)]
     pub no_llm_dedupe: bool,
 
-    /// Comma-separated subset of sources to run (e.g. simplify,applyguy,vanshb03,speedyapply,vc)
+    /// Comma-separated subset of sources to run (e.g. simplify,applyguy,vanshb03,speedyapply,jobright,vc)
     #[arg(long, value_delimiter = ',', value_parser = parse_scan_source)]
     pub sources: Option<Vec<String>>,
 }
@@ -158,8 +158,8 @@ pub struct HealthArgs {
 
 fn parse_scan_source(s: &str) -> Result<String, String> {
     match s.trim().to_ascii_lowercase().as_str() {
-        "github" | "simplify" | "applyguy" | "vanshb03" | "speedyapply" | "vc" | "vc_boards"
-        | "getro" | "consider" | "ssr" => Ok(s.trim().to_lowercase()),
+        "github" | "simplify" | "applyguy" | "vanshb03" | "speedyapply" | "jobright" | "vc"
+        | "vc_boards" | "getro" | "consider" | "ssr" => Ok(s.trim().to_lowercase()),
         _ => Err(format!(
             "Invalid scan sources selected. Unknown source '{s}'"
         )),

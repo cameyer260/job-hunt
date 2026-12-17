@@ -167,6 +167,7 @@ pub async fn cmd_scan(
     let run_applyguy = source_enabled(&args.sources, &["applyguy", "github"]);
     let run_vanshb03 = source_enabled(&args.sources, &["vanshb03", "github"]);
     let run_speedyapply = source_enabled(&args.sources, &["speedyapply", "github"]);
+    let run_jobright = source_enabled(&args.sources, &["jobright", "github"]);
     let mut boards = cfg.vc_boards.clone();
     if !source_enabled(&args.sources, &["vc", "vc_boards", "getro"]) {
         boards.getro.clear();
@@ -178,8 +179,14 @@ pub async fn cmd_scan(
         boards.ssr.clear();
     }
     let run_vc = !boards.getro.is_empty() || !boards.consider.is_empty() || !boards.ssr.is_empty();
-    if !(run_simplify || run_applyguy || run_vanshb03 || run_speedyapply || run_vc) {
-        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, vc, getro, consider or ssr.");
+    if !(run_simplify
+        || run_applyguy
+        || run_vanshb03
+        || run_speedyapply
+        || run_jobright
+        || run_vc)
+    {
+        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, jobright, vc, getro, consider or ssr.");
     }
 
     let mut source_results = Vec::new();
@@ -212,6 +219,13 @@ pub async fn cmd_scan(
             None
         }
     };
+    let jobright_fut = async {
+        if run_jobright {
+            Some(github_lists::fetch_jobright(http).await)
+        } else {
+            None
+        }
+    };
     let vc_fut = async {
         if run_vc {
             Some(vc_boards::fetch_all_vc_boards(http, &boards).await)
@@ -220,17 +234,21 @@ pub async fn cmd_scan(
         }
     };
 
-    let (r_simp, r_ag, r_vansh, r_speedy, r_vc) = tokio::join!(
+    let (r_simp, r_ag, r_vansh, r_speedy, r_jobright, r_vc) = tokio::join!(
         simplify_fut,
         applyguy_fut,
         vanshb03_fut,
         speedyapply_fut,
+        jobright_fut,
         vc_fut
     );
 
     let mut raw_postings: Vec<RawPosting> = Vec::new();
 
-    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy].into_iter().flatten() {
+    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy, r_jobright]
+        .into_iter()
+        .flatten()
+    {
         raw_postings.extend(posts);
         source_results.push(res);
     }
