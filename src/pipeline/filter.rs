@@ -1,7 +1,4 @@
-//! Role/track, level/degree, and season filtering for postings.
-//!
-//! Location is NEVER a filter criterion here: international and non-US postings always pass
-//! (location only affects ranking in `rank.rs`).
+//! Role/track, level/degree, season, and optional US-only location filtering for postings.
 
 use crate::config::FiltersConfig;
 use crate::models::RawPosting;
@@ -22,12 +19,15 @@ fn re(pattern: &str) -> Regex {
 }
 
 /// Full posting filter: active + visible, intern level & undergrad-friendly degree, included
-/// role track, and Summer/Fall 2027 (or recent seasonless). Location is never checked.
+/// role track, Summer/Fall 2027 (or recent seasonless), and US-only location when enabled.
 pub fn filter_posting(raw: &RawPosting, filters: &FiltersConfig) -> Option<FilteredPostingMeta> {
     if !raw.active || !raw.is_visible {
         return None;
     }
     if raw.company.trim().is_empty() || raw.title.trim().is_empty() {
+        return None;
+    }
+    if filters.us_only && !passes_us_locations(&raw.locations) {
         return None;
     }
     if !passes_level_and_degree(&raw.title, &raw.degrees, raw.source_is_internship) {
@@ -532,6 +532,95 @@ pub fn passes_team_size(team_size: Option<u32>, min: u32, max: u32) -> bool {
         Some(n) => n >= min && n <= max,
         None => true,
     }
+}
+
+// ---------------------------------------------------------------------------
+// US-only location filter
+// ---------------------------------------------------------------------------
+
+const US_STATE_CODES: &[&str] = &[
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA",
+    "KS", "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ",
+    "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT",
+    "VA", "WA", "WV", "WI", "WY", "DC", "PR",
+];
+
+static US_COUNTRY_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)(\b(united states|u\.s\.a\.?|usa)\b|^us[-/ ])"));
+
+static US_STATE_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming|district of columbia|puerto rico)\b",
+    )
+});
+
+static US_STATE_CODE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:,\s*|-)([A-Z]{2})\b"));
+
+static NON_US_COUNTRY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(canada|ontario|quebec|québec|british columbia|alberta|manitoba|saskatchewan|nova scotia|new brunswick|newfoundland|united kingdom|uk|u\.k\.|england|scotland|wales|northern ireland|ireland|germany|deutschland|france|spain|italy|portugal|netherlands|belgium|switzerland|sweden|norway|denmark|finland|poland|austria|czech(ia| republic)?|hungary|romania|greece|turkey|serbia|armenia|luxembourg|iceland|panama|israel|india|china|japan|south korea|korea|taiwan|hong kong|singapore|australia|new zealand|brazil|mexico|colombia|argentina|chile|peru|costa rica|uae|united arab emirates|dubai|saudi arabia|south africa|nigeria|kenya|egypt|philippines|vietnam|thailand|indonesia|malaysia|pakistan|ukraine|russia|europe|emea|apac|latam)\b",
+    )
+});
+
+static CA_PROVINCE_CODE_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:,\s*|\bCAN\s+)(ON|BC|QC|AB|MB|SK|NS|NB|NL|PE)\b|^CAN\b"));
+
+static NON_US_CITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(london|toronto|vancouver|montreal|montréal|ottawa|waterloo|mississauga|markham|kanata|calgary|edmonton|halifax|edinburgh|manchester|belfast|bristol|northampton|basildon|knutsford|canary wharf|paris|berlin|munich|münchen|frankfurt|hamburg|ehningen|amsterdam|zurich|zürich|belgrade|reykjav[ií]k|moscow|novomoskovsk|bengaluru|bangalore|hyderabad|mumbai|pune|gurugram|gurgaon|noida|new delhi|chennai|tokyo|seoul|sydney|melbourne|tel aviv|madrid|barcelona|lisbon|porto|brussels|aarhus|copenhagen|stockholm|warsaw|krakow|kraków|buenos aires|medell[ií]n|bogot[aá]|s[aã]o paulo|mexico city|santiago|cuautitl[aá]n|tepeji|irapuato|mariscala|jijona|mequinenza|bolzano|vicenza|saint-laurent|heredia)\b",
+    )
+});
+
+fn has_us_state_code(s: &str) -> bool {
+    US_STATE_CODE_RE
+        .captures_iter(s)
+        .any(|c| US_STATE_CODES.contains(&&c[1]))
+}
+
+fn location_segment_is_us(seg: &str) -> bool {
+    let s = seg.trim();
+    if s.is_empty() {
+        return true;
+    }
+    let has_us_country = US_COUNTRY_RE.is_match(s);
+    let has_non_us_country = NON_US_COUNTRY_RE.is_match(s) || CA_PROVINCE_CODE_RE.is_match(s);
+    if has_non_us_country && !has_us_country {
+        return false;
+    }
+    if has_us_country {
+        return true;
+    }
+    if NON_US_CITY_RE.is_match(s) && !has_us_state_code(s) && !US_STATE_NAME_RE.is_match(s) {
+        return false;
+    }
+    true
+}
+
+/// Returns true when a `;`/`|`/`\n`-delimited location string has no location (blank) or at
+/// least one US-compatible location segment.
+pub fn passes_us_location(locations: &str) -> bool {
+    let segs: Vec<&str> = locations
+        .split([';', '|', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.is_empty() {
+        return true;
+    }
+    segs.into_iter().any(location_segment_is_us)
+}
+
+pub fn passes_us_locations(locations: &[String]) -> bool {
+    let segs: Vec<&str> = locations
+        .iter()
+        .flat_map(|s| s.split([';', '|', '\n']))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if segs.is_empty() {
+        return true;
+    }
+    segs.into_iter().any(location_segment_is_us)
 }
 
 #[cfg(test)]
@@ -1150,17 +1239,46 @@ mod tests {
     }
 
     #[test]
-    fn filter_posting_never_drops_on_location() {
-        let filters = FiltersConfig::default();
+    fn filter_posting_us_only_and_international_toggle() {
+        let mut all_locs = FiltersConfig::default();
+        all_locs.us_only = false;
+        let us_only = FiltersConfig::default();
+        assert!(us_only.us_only);
+
         for loc in [
             "London, UK",
             "Toronto, ON, Canada",
+            "Mississauga, ON",
+            "CAN Kanata, ON",
             "Bangalore, India",
             "Berlin, Germany",
             "São Paulo, Brazil",
             "Tokyo, Japan",
             "Sydney, Australia",
             "Remote in Canada",
+            "Paris",
+        ] {
+            let mut p = raw("Software Engineer Intern");
+            p.locations = strings(&[loc]);
+            assert!(
+                filter_posting(&p, &all_locs).is_some(),
+                "us_only=false must keep {loc:?}"
+            );
+            assert!(
+                filter_posting(&p, &us_only).is_none(),
+                "us_only=true must drop {loc:?}"
+            );
+        }
+
+        for loc in [
+            "San Francisco, CA",
+            "New York, NY",
+            "Dublin, OH",
+            "Waterloo, IA",
+            "Remote",
+            "Remote - US",
+            "Toronto, Canada; San Francisco, CA",
+            "United States",
             "",
         ] {
             let mut p = raw("Software Engineer Intern");
@@ -1169,8 +1287,10 @@ mod tests {
             } else {
                 strings(&[loc])
             };
-            let meta = filter_posting(&p, &filters);
-            assert!(meta.is_some(), "location {loc:?} must never be filtered");
+            assert!(
+                filter_posting(&p, &us_only).is_some(),
+                "us_only=true must keep {loc:?}"
+            );
         }
     }
 

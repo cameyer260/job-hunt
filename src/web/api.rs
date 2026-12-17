@@ -2,7 +2,7 @@
 //! directly, so there is no in-memory state to drift from disk.
 
 use crate::models::{Application, OutreachLead, Posting, RunReport, SourceStatus};
-use crate::pipeline::{normalize, simplify_import};
+use crate::pipeline::{filter, normalize, simplify_import};
 use crate::web::AppState;
 use crate::{brief, contacts, health, storage};
 use axum::{
@@ -163,7 +163,11 @@ fn validate_status(status: &str, allowed: &[&str]) -> Result<String, ApiError> {
 // ---------------------------------------------------------------- postings
 
 async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<Posting>> {
-    Ok(Json(storage::read_postings(&state.config.data_dir())?))
+    let mut postings = storage::read_postings(&state.config.data_dir())?;
+    if state.config.filters.us_only {
+        postings.retain(|p| p.status != "new" || filter::passes_us_location(&p.locations));
+    }
+    Ok(Json(postings))
 }
 
 #[derive(Debug, Deserialize)]
@@ -253,7 +257,11 @@ fn same_application(app: &Application, posting: &Posting) -> bool {
 // ---------------------------------------------------------------- outreach
 
 async fn list_outreach(State(state): AppStateRef) -> ApiResult<Vec<OutreachLead>> {
-    Ok(Json(storage::read_outreach(&state.config.data_dir())?))
+    let mut leads = storage::read_outreach(&state.config.data_dir())?;
+    if state.config.filters.us_only {
+        leads.retain(|l| l.status != "new" || filter::passes_us_location(&l.city));
+    }
+    Ok(Json(leads))
 }
 
 #[derive(Debug, Deserialize)]

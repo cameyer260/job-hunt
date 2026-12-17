@@ -64,8 +64,15 @@ fn assert_well_formed(postings: &[RawPosting]) {
     }
 }
 
+fn all_locations_filters() -> FiltersConfig {
+    FiltersConfig {
+        us_only: false,
+        ..FiltersConfig::default()
+    }
+}
+
 fn kept_titles(postings: &[RawPosting]) -> Vec<&str> {
-    let filters = FiltersConfig::default();
+    let filters = all_locations_filters();
     postings
         .iter()
         .filter(|p| filter::filter_posting(p, &filters).is_some())
@@ -224,7 +231,7 @@ fn lever_snapshot() {
     assert!(!find(&p, "Administrative Business Partner").source_is_internship);
 
     assert_eq!(kept_titles(&p), [fde.title.as_str()]);
-    let meta = filter::filter_posting(fde, &FiltersConfig::default()).unwrap();
+    let meta = filter::filter_posting(fde, &all_locations_filters()).unwrap();
     assert_eq!(meta.role_tier, 3);
 }
 
@@ -547,7 +554,7 @@ fn all_raw_postings() -> Vec<RawPosting> {
 }
 
 fn filtered(raw: &[RawPosting]) -> Vec<Posting> {
-    let filters = FiltersConfig::default();
+    let filters = all_locations_filters();
     raw.iter()
         .filter_map(|r| {
             filter::filter_posting(r, &filters).map(|m| raw_to_posting(r, m, "2026-12-10"))
@@ -594,7 +601,22 @@ fn end_to_end_filtering_drops_out_of_scope_roles_but_never_by_location() {
             postings
                 .iter()
                 .any(|p| p.locations.contains(abroad) || p.url.contains(abroad)),
-            "{abroad} posting was dropped"
+            "{abroad} posting was dropped with us_only=false"
+        );
+    }
+
+    let us_only = FiltersConfig::default();
+    let us_postings: Vec<Posting> = all_raw_postings()
+        .iter()
+        .filter_map(|r| {
+            filter::filter_posting(r, &us_only).map(|m| raw_to_posting(r, m, "2026-12-10"))
+        })
+        .collect();
+    assert!(!us_postings.is_empty());
+    for abroad in ["London", "Seoul", "Vancouver", "Armenia"] {
+        assert!(
+            !us_postings.iter().any(|p| p.locations.contains(abroad)),
+            "{abroad} posting should be dropped with us_only=true"
         );
     }
 }

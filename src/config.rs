@@ -242,6 +242,8 @@ pub struct FiltersConfig {
     pub max_team_size: u32,
     #[serde(default = "default_yc_min_batch_year")]
     pub yc_min_batch_year: u32,
+    #[serde(default = "default_us_only")]
+    pub us_only: bool,
 }
 
 impl Default for FiltersConfig {
@@ -254,6 +256,7 @@ impl Default for FiltersConfig {
             min_team_size: default_min_team_size(),
             max_team_size: default_max_team_size(),
             yc_min_batch_year: default_yc_min_batch_year(),
+            us_only: default_us_only(),
         }
     }
 }
@@ -285,6 +288,9 @@ fn default_max_team_size() -> u32 {
 }
 fn default_yc_min_batch_year() -> u32 {
     2024
+}
+fn default_us_only() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -499,6 +499,9 @@ pub async fn cmd_discover(
         ) {
             continue;
         }
+        if cfg.filters.us_only && !filter::passes_us_location(&raw.city) {
+            continue;
+        }
         let lead = raw_to_outreach(raw, today);
         if let Some(prev) = fresh_by_id.get(&lead.id).cloned() {
             let merged_pair = storage::merge::merge_outreach(vec![prev], vec![lead]);
