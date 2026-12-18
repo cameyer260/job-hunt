@@ -106,7 +106,7 @@ pub struct ScanArgs {
     #[arg(long)]
     pub no_llm_dedupe: bool,
 
-    /// Comma-separated subset of sources to run (e.g. simplify,applyguy,vanshb03,speedyapply,jobright,vc)
+    /// Comma-separated subset of sources to run (e.g. simplify,applyguy,vanshb03,speedyapply,jobright,cyberjobs,zapply,notify,vc)
     #[arg(long, value_delimiter = ',', value_parser = parse_scan_source)]
     pub sources: Option<Vec<String>>,
 }
@@ -158,8 +158,10 @@ pub struct HealthArgs {
 
 fn parse_scan_source(s: &str) -> Result<String, String> {
     match s.trim().to_ascii_lowercase().as_str() {
-        "github" | "simplify" | "applyguy" | "vanshb03" | "speedyapply" | "jobright" | "vc"
-        | "vc_boards" | "getro" | "consider" | "ssr" => Ok(s.trim().to_lowercase()),
+        "github" | "simplify" | "applyguy" | "vanshb03" | "speedyapply" | "jobright"
+        | "jobright_data" | "jobright_eng" | "jobright_ba" | "jobright_consultant"
+        | "jobright_sales" | "cyberjobs" | "zapply" | "notify" | "vc" | "vc_boards" | "getro"
+        | "consider" | "ssr" => Ok(s.trim().to_lowercase()),
         _ => Err(format!(
             "Invalid scan sources selected. Unknown source '{s}'"
         )),
@@ -179,4 +181,24 @@ pub struct AiArgs {
     /// Which AI settings to inspect, check or save
     #[arg(long, default_value = "both", value_parser = ["extract", "brief", "both"])]
     pub stage: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_scan_source;
+
+    #[test]
+    fn scan_sources_accept_every_feed_name() {
+        let jobright = crate::sources::github_lists::JOBRIGHT_FEEDS
+            .iter()
+            .map(|(name, _)| *name);
+        for name in ["github", "cyberjobs", "zapply", "notify", "vc"]
+            .into_iter()
+            .chain(jobright)
+        {
+            assert_eq!(parse_scan_source(name).as_deref(), Ok(name));
+        }
+        assert_eq!(parse_scan_source(" Zapply ").as_deref(), Ok("zapply"));
+        assert!(parse_scan_source("jobright_unknown").is_err());
+    }
 }
