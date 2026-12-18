@@ -1,5 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Raw posting emitted by any postings source before filtering, ranking, and deduplication.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -300,6 +301,65 @@ impl SourceResult {
     }
 }
 
+/// Exact changes one run made to `postings.csv`, found by comparing the rows before and after
+/// the merge. Persisted in `runs.jsonl` so that a run that suddenly closes hundreds of postings
+/// can be audited later.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunDeltas {
+    /// Rows that were not in `postings.csv` before this run, whatever status they were given.
+    pub added_new: usize,
+    /// Rows that existed before with a status other than `closed` and are `closed` now.
+    pub newly_closed: usize,
+    /// Rows that were `closed` before and are `new` again.
+    pub reopened: usize,
+    /// Rows that are `applied` now and were not before, including added rows that matched an
+    /// application.
+    pub newly_applied: usize,
+    /// Newly closed rows counted once per source listed on the row (rolling-window feeds such
+    /// as Jobright excepted, since they never close a row), so the counts can add up to more
+    /// than `newly_closed`.
+    pub closed_by_source: BTreeMap<String, usize>,
+    /// Added rows counted by `role_track`.
+    pub new_by_track: BTreeMap<String, usize>,
+    /// Up to [`RunDeltas::SAMPLE_CLOSED_LIMIT`] newly closed rows, as `Company — Title (sources)`.
+    pub sample_closed: Vec<String>,
+}
+
+impl RunDeltas {
+    pub const SAMPLE_CLOSED_LIMIT: usize = 10;
+
+    /// One-line summary, e.g. `+161 new, +329 closed, 1 reopened, +2 applied`.
+    /// The applied count is left out when it is zero.
+    pub fn summary_line(&self) -> String {
+        let mut line = format!(
+            "+{} new, +{} closed, {} reopened",
+            self.added_new, self.newly_closed, self.reopened
+        );
+        if self.newly_applied > 0 {
+            line.push_str(&format!(", +{} applied", self.newly_applied));
+        }
+        line
+    }
+
+    /// `closed_by_source` ordered by count (highest first), then by source name.
+    pub fn closed_sources_ranked(&self) -> Vec<(&str, usize)> {
+        rank_counts(&self.closed_by_source)
+    }
+
+    /// `new_by_track` ordered by count (highest first), then by track name.
+    pub fn new_tracks_ranked(&self) -> Vec<(&str, usize)> {
+        rank_counts(&self.new_by_track)
+    }
+}
+
+fn rank_counts(counts: &BTreeMap<String, usize>) -> Vec<(&str, usize)> {
+    let mut ranked: Vec<(&str, usize)> = counts.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+    // BTreeMap iteration is already sorted by name, and the sort is stable.
+    ranked.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    ranked
+}
+
 /// Structured report appended as a JSON line to `~/.local/state/job-hunt/logs/runs.jsonl`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunReport {
@@ -308,9 +368,45 @@ pub struct RunReport {
     pub started_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
     pub duration_ms: u64,
+    /// Per-source outcomes. A source's errors live in its `error` field and its warnings in its
+    /// `warnings` list.
     pub sources: Vec<SourceResult>,
+    /// Run-level warnings (drift, closure anomalies, dedupe problems), plus a copy of every
+    /// source warning.
     pub warnings: Vec<String>,
     pub summary: String,
+    /// Changes this run made to `postings.csv`. Absent in older log lines and in runs that did
+    /// not touch `postings.csv`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deltas: Option<RunDeltas>,
+}
+
+impl RunReport {
+    /// Every source error as `source: error`, in source order. A failed source with no
+    /// message is listed as `source: failed`.
+    pub fn error_lines(&self) -> Vec<String> {
+        self.sources
+            .iter()
+            .filter(|s| s.status == SourceStatus::Failed || s.error.is_some())
+            .map(|s| {
+                let error = s.error.as_deref().unwrap_or("failed");
+                format!("{}: {error}", s.source_name)
+            })
+            .collect()
+    }
+
+    /// Run-level warnings followed by any source warnings they do not already contain, without
+    /// duplicates.
+    pub fn all_warnings(&self) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        let source_warnings = self.sources.iter().flat_map(|s| s.warnings.iter());
+        for w in self.warnings.iter().chain(source_warnings) {
+            if !all.contains(w) {
+                all.push(w.clone());
+            }
+        }
+        all
+    }
 }
 
 /// Contact candidate extracted during enrichment waterfall.
