@@ -14,10 +14,12 @@ pub fn is_sticky_outreach_status(status: &str) -> bool {
     !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
-/// Rolling-window sources that only keep the newest slice of rows (e.g., Jobright's 100-row
-/// README table). Aging off such a feed is not evidence that the job has closed.
+/// Rolling-window sources that only keep the newest slice of rows: every Jobright list
+/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, and Zapply keeps 100 rows under two weeks
+/// old per section. Aging off such a feed is not evidence that the job has closed.
 fn is_rolling_window_source(source: &str) -> bool {
-    source.eq_ignore_ascii_case("jobright")
+    let source = source.trim().to_ascii_lowercase();
+    source.starts_with("jobright") || source == "zapply"
 }
 
 /// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
@@ -376,6 +378,49 @@ mod tests {
         assert_eq!(status("solo"), "new");
         assert_eq!(status("mixed_closed"), "closed");
         assert_eq!(status("mixed_partial"), "new");
+    }
+
+    #[test]
+    fn every_jobright_list_and_zapply_are_rolling_windows() {
+        for source in [
+            "jobright",
+            "jobright_data",
+            "jobright_eng",
+            "jobright_ba",
+            "jobright_consultant",
+            "JobRight_Sales",
+            " zapply ",
+        ] {
+            assert!(is_rolling_window_source(source), "{source}");
+        }
+        for source in ["simplify", "notify", "cyberjobs", "ats:jobright", "my-jobright"] {
+            assert!(!is_rolling_window_source(source), "{source}");
+        }
+
+        let rows = vec![
+            mk_posting("data_solo", "jobright_data", "new"),
+            mk_posting("lists_only", "jobright_eng; jobright_sales; zapply", "new"),
+            mk_posting("with_full_list", "jobright_ba; notify", "new"),
+            mk_posting("full_list_partial", "zapply; cyberjobs", "new"),
+        ];
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &HashSet::from([
+                "jobright_data".into(),
+                "jobright_eng".into(),
+                "jobright_sales".into(),
+                "jobright_ba".into(),
+                "zapply".into(),
+                "notify".into(),
+            ]),
+            &HashSet::from(["cyberjobs".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        assert_eq!(status("data_solo"), "new");
+        assert_eq!(status("lists_only"), "new");
+        assert_eq!(status("with_full_list"), "closed");
+        assert_eq!(status("full_list_partial"), "new");
     }
 
     #[test]

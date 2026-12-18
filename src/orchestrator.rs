@@ -168,7 +168,15 @@ pub async fn cmd_scan(
     let run_applyguy = source_enabled(&args.sources, &["applyguy", "github"]);
     let run_vanshb03 = source_enabled(&args.sources, &["vanshb03", "github"]);
     let run_speedyapply = source_enabled(&args.sources, &["speedyapply", "github"]);
-    let run_jobright = source_enabled(&args.sources, &["jobright", "github"]);
+    let run_cyberjobs = source_enabled(&args.sources, &["cyberjobs", "github"]);
+    let run_zapply = source_enabled(&args.sources, &["zapply", "github"]);
+    let run_notify = source_enabled(&args.sources, &["notify", "github"]);
+    // Each Jobright list runs by its own name, and all of them under `jobright` or `github`.
+    let jobright_feeds: Vec<(&str, &str)> = github_lists::JOBRIGHT_FEEDS
+        .iter()
+        .copied()
+        .filter(|&(name, _)| source_enabled(&args.sources, &[name, "jobright", "github"]))
+        .collect();
     let mut boards = cfg.vc_boards.clone();
     if !source_enabled(&args.sources, &["vc", "vc_boards", "getro"]) {
         boards.getro.clear();
@@ -184,10 +192,13 @@ pub async fn cmd_scan(
         || run_applyguy
         || run_vanshb03
         || run_speedyapply
-        || run_jobright
+        || run_cyberjobs
+        || run_zapply
+        || run_notify
+        || !jobright_feeds.is_empty()
         || run_vc)
     {
-        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, jobright, vc, getro, consider or ssr.");
+        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, cyberjobs, zapply, notify, jobright (or one list: jobright_data, jobright_eng, jobright_ba, jobright_consultant, jobright_sales), vc, getro, consider or ssr.");
     }
 
     let mut source_results = Vec::new();
@@ -220,9 +231,24 @@ pub async fn cmd_scan(
             None
         }
     };
-    let jobright_fut = async {
-        if run_jobright {
-            Some(github_lists::fetch_jobright(http).await)
+    let jobright_fut = github_lists::fetch_jobright_feeds(http, &jobright_feeds);
+    let cyberjobs_fut = async {
+        if run_cyberjobs {
+            Some(github_lists::fetch_cyberjobs(http).await)
+        } else {
+            None
+        }
+    };
+    let zapply_fut = async {
+        if run_zapply {
+            Some(github_lists::fetch_zapply(http).await)
+        } else {
+            None
+        }
+    };
+    let notify_fut = async {
+        if run_notify {
+            Some(github_lists::fetch_notify(http).await)
         } else {
             None
         }
@@ -235,20 +261,25 @@ pub async fn cmd_scan(
         }
     };
 
-    let (r_simp, r_ag, r_vansh, r_speedy, r_jobright, r_vc) = tokio::join!(
+    let (r_simp, r_ag, r_vansh, r_speedy, r_jobright, r_cyber, r_zapply, r_notify, r_vc) = tokio::join!(
         simplify_fut,
         applyguy_fut,
         vanshb03_fut,
         speedyapply_fut,
         jobright_fut,
+        cyberjobs_fut,
+        zapply_fut,
+        notify_fut,
         vc_fut
     );
 
     let mut raw_postings: Vec<RawPosting> = Vec::new();
 
-    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy, r_jobright]
+    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy]
         .into_iter()
         .flatten()
+        .chain(r_jobright)
+        .chain([r_cyber, r_zapply, r_notify].into_iter().flatten())
     {
         raw_postings.extend(posts);
         source_results.push(res);
