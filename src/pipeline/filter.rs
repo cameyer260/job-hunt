@@ -219,7 +219,7 @@ static CYBERSECURITY_TRACK: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"\b(cyber ?security|cyber|infosec|information security|appsec|application security|secops|devsecops",
         r"|cloud security|network security|product security|platform security|offensive security|defensive security|software security",
-        r"|security (engineer(ing)?|software|developer|analyst|architect|operations|specialist|consultant|intern|internship|co op|coop|compliance|governance|risk|assurance|audit|platforms?|workflow|identity)",
+        r"|security (engineer(ing)?|software|developer|analyst|architect|operations|specialist|consultant|intern|internship|co op|coop|compliance|governance|risk|assurance|audit|platforms?|workflow|identity|automation)",
         r"|soc analyst|security operations( center)?",
         r"|penetration test(er|ing)?|pentest(er|ing)?|red team|blue team|purple team",
         r"|threat (intel(ligence)?|detection|hunting|analyst|engineer)",
@@ -236,11 +236,16 @@ static CYBERSECURITY_TRACK: LazyLock<Regex> = LazyLock::new(|| {
 static SECURITY_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\bsecurity\b"));
 
 /// Cloud / DevOps / SRE / Infrastructure / Platform / SysAdmin / Network Infra.
+/// "cloud" and "infrastructure" only count when followed by a technical noun, so
+/// "Cloud Kitchen" and "Green Infrastructure Maintenance" stay out.
 static CLOUD_DEVOPS_TRACK: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"\b(devops|site reliability",
-        r"|cloud (engineer(ing)?|infrastructure|infra|platform|operations|ops|architect(ure)?|systems?|native|computing|developer|software|intern|internship|co op|coop)",
-        r"|infrastructure (engineer(ing)?|software|developer|platform|operations|ops|systems?|intern|internship|co op|coop)",
+        r"|cloud (engineer(ing)?|infrastructure|infra|platform|operations|ops|architect(ure)?|systems?|native|computing|developer|software|intern|internship|co op|coop",
+        r"|services?|media|storage|network(ing)?|automation|deployment|migration|technolog(y|ies)|applications?|apps?|admin(istrator|istration)?)",
+        r"|infrastructure (engineer(ing)?|software|developer|platform|operations|ops|systems?|intern|internship|co op|coop",
+        r"|deployment|automation|protection|security|architect(ure)?|development|reliability|monitoring|network(ing)?|tool(s|ing)|as code)",
+        r"|critical infrastructure",
         r"|infra (engineer(ing)?|software|developer|intern|internship|co op|coop)",
         r"|platform (engineer(ing)?|infrastructure|infra)",
         r"|kubernetes|k8s|terraform|ci cd|cicd",
@@ -271,6 +276,14 @@ static DATA_ENG_TIER: LazyLock<Regex> = LazyLock::new(|| {
 static AI_ENG: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"\b(ai (software |product )?(engineer|engineering|developer)|applied ai|gen ?ai|generative ai|llms?)\b",
+    )
+});
+/// The engineering-role subset of `AI_ENG`, strong enough to override hardware domain words
+/// ("Applied AI Engineer Intern - Silicon Engineering", "Manufacturing AI Engineering Intern").
+/// A bare AI topic ("Hardware Design Intern - GenAI") does not override.
+static AI_ENG_ROLE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(ai (software |product )?(engineer|engineering|developer|development)|applied ai|(gen ?ai|generative ai|llms?) (engineer|engineering|developer|development))\b",
     )
 });
 static OTHER_TIER: LazyLock<Regex> = LazyLock::new(|| {
@@ -416,9 +429,10 @@ pub fn classify_role(title: &str, category: Option<&str>) -> Option<(u8, RoleTra
     }
 
     // Hardware exclusions (including bare Hardware SoC = System on Chip) are only overridden by
-    // core SWE or explicit "Software Intern/Co-op" titles.
+    // core SWE, explicit "Software Intern/Co-op", or AI engineering role titles.
     let hardware_soc = HARDWARE_SOC_RE.is_match(&s) && !cyber_role;
-    if (HARDWARE_EXCLUDE.is_match(&s) || hardware_soc) && !core && !SOFTWARE_INTERN_RE.is_match(&s) {
+    let hardware_override = core || SOFTWARE_INTERN_RE.is_match(&s) || AI_ENG_ROLE.is_match(&s);
+    if (HARDWARE_EXCLUDE.is_match(&s) || hardware_soc) && !hardware_override {
         return None;
     }
 
@@ -1402,6 +1416,70 @@ mod tests {
             classify_role_tier("AI Product Operator Intern", Some("Software")),
             None
         );
+    }
+
+    /// US intern roles the 7-track refactor dropped: narrower track phrases stopped matching
+    /// "cloud services" / "infrastructure deployment" / "security automation", and the hardware
+    /// gate stopped honoring AI engineering titles.
+    #[test]
+    fn multi_track_refactor_regressions_stay_restored() {
+        let filters = FiltersConfig::default();
+        let restored: &[(&str, &str, &str, RoleTrack)] = &[
+            ("General Dynamics Information Technology", "Cloud Services Intern", "Chantilly, VA", RoleTrack::CloudDevops),
+            ("General Dynamics Information Technology", "Summer 2027 Cloud Services Internship", "Chantilly, VA", RoleTrack::CloudDevops),
+            ("Tencent", "Cloud Media Services Intern", "Palo Alto, CA", RoleTrack::CloudDevops),
+            ("Juniper Networks", "Infrastructure Deployment Automation Intern", "Bloomington, MN", RoleTrack::CloudDevops),
+            ("MITRE", "Critical Infrastructure Protection Intern", "McLean, VA", RoleTrack::CloudDevops),
+            ("Data Systems Analysts", "Critical Infrastructure Protection Engineer Co-op", "Charlottesville, VA", RoleTrack::CloudDevops),
+            ("Navy Federal", "Associate Intern, Security Automation", "Vienna, VA", RoleTrack::Cybersecurity),
+            ("Astera Labs", "Applied AI Engineer Intern - Silicon Engineering", "San Jose, CA", RoleTrack::Swe),
+            ("onsemi", "Manufacturing AI Engineering Intern", "Hopewell Junction, NY", RoleTrack::Swe),
+            // Same root cause, found by replaying earlier accepted titles.
+            ("Shure", "Cloud Applications Development Intern", "Niles, IL", RoleTrack::CloudDevops),
+        ];
+        assert_eq!(
+            classify_role("Cloud Administrator Intern", None),
+            Some((4, RoleTrack::CloudDevops))
+        );
+        for (company, title, location, track) in restored {
+            assert_eq!(
+                classify_role(title, None),
+                Some((4, *track)),
+                "{company}: {title}"
+            );
+            assert_eq!(infer_role_track(title), *track, "{company}: {title}");
+            let mut posting = raw(title);
+            posting.company = (*company).into();
+            posting.locations = strings(&[location]);
+            let meta = filter_posting(&posting, &filters)
+                .unwrap_or_else(|| panic!("{company}: {title} must be kept"));
+            assert_eq!(
+                (meta.role_tier, meta.role_track),
+                (4, *track),
+                "{company}: {title}"
+            );
+        }
+
+        for title in [
+            "Security Guard Intern",
+            "Cloud Kitchen Intern",
+            "Green Infrastructure Maintenance Flex Intern",
+            "Hardware Engineering Intern - Infrastructure Solutions Group",
+            "SoC Engineering Intern",
+            "Data Center Silicon Hardware Engineering Intern",
+            "Materials Solutions Engineer Intern",
+            // An AI topic is not an AI engineering role: hardware still wins.
+            "Hardware Engineer Intern - LLM Accelerators",
+            "Hardware Design Intern - GenAI",
+        ] {
+            assert_eq!(classify_role(title, None), None, "{title} must be dropped");
+            let mut posting = raw(title);
+            posting.category = None;
+            assert!(
+                filter_posting(&posting, &filters).is_none(),
+                "{title} must be dropped"
+            );
+        }
     }
 
     #[test]
