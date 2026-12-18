@@ -44,6 +44,20 @@
     margin-top: 8px; max-height: 340px; overflow: auto; }
   #runs details { margin-bottom: 6px; }
   #runs table { margin-top: 6px; }
+  #runs > details > summary { cursor: pointer; }
+  #runs summary .badge { margin-left: 4px; }
+  .badge.run-err, .run-issue.err { color: var(--red); }
+  .badge.run-warn, .run-issue.warn { color: var(--yellow); }
+  .run-deltas { margin: 8px 0 2px; }
+  .run-deltas .counts { display: flex; flex-wrap: wrap; gap: 4px 14px; font-weight: 600;
+    font-variant-numeric: tabular-nums; }
+  .run-deltas .d-new { color: var(--green); }
+  .run-deltas .d-closed.hot { color: var(--red); }
+  .run-deltas .d-applied { color: var(--accent); }
+  .run-deltas ul, .run-issues ul { margin: 2px 0 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+  .run-issues { margin-top: 6px; }
+  .run-issue { font-size: 12px; overflow-wrap: anywhere; }
+  .anomaly { font-weight: 700; }
 
   nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 12px 0; }
   nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
@@ -335,12 +349,16 @@ async function loadHealth() {
   }
   const list = (cls, title, items) => {
     if (!items.length) return "";
-    const ul = `<ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`;
+    const ul = (xs) => `<ul>${xs.map((i) => `<li${isAnomaly(i) ? ' class="anomaly"' : ""}>${esc(i)}</li>`).join("")}</ul>`;
     if (cls === "warn" && items.length > 3) {
+      // Mass-closure anomalies stay in view even when the rest of the list is folded away.
+      const pinned = items.filter(isAnomaly), rest = items.filter((i) => !isAnomaly(i));
+      const more = pinned.length ? `Show ${rest.length} more warning(s)` : `Show all ${items.length} warnings`;
       return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>
-        <details><summary style="cursor:pointer;margin-top:4px">Show all ${items.length} warnings</summary>${ul}</details></div>`;
+        ${pinned.length ? ul(pinned) : ""}
+        ${rest.length ? `<details><summary style="cursor:pointer;margin-top:4px">${more}</summary>${ul(rest)}</details>` : ""}</div>`;
     }
-    return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>${ul}</div>`;
+    return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>${ul(items)}</div>`;
   };
   banners.innerHTML =
     list("err", `${h.latest_errors.length} source error(s) in the latest runs`, h.latest_errors) +
@@ -350,17 +368,67 @@ async function loadHealth() {
   pill.textContent = h.recent_runs.length ? "● Sources healthy" : "● No runs logged yet";
 
   const runs = [...h.recent_runs].reverse();
-  $("runs").innerHTML = runs.length ? runs.map((r, i) => `
-    <details ${i === 0 ? "open" : ""}>
+  $("runs").innerHTML = runs.length ? runs.map((r, i) => {
+    const errors = runErrors(r), warnings = runWarnings(r), anomaly = warnings.some(isAnomaly);
+    return `
+    <details ${i === 0 || anomaly ? "open" : ""}>
       <summary><strong>${esc(r.command)}</strong> · ${esc(new Date(r.started_at).toLocaleString())}
-        · ${esc(r.duration_ms)} ms ${r.summary ? "· " + esc(r.summary) : ""}</summary>
+        · ${esc(r.duration_ms)} ms ${r.summary ? "· " + esc(r.summary) : ""}
+        ${anomaly ? `<span class="badge run-err anomaly">anomaly</span>` : ""}
+        ${errors.length ? `<span class="badge run-err">${errors.length} error(s)</span>` : ""}
+        ${warnings.length ? `<span class="badge run-warn">${warnings.length} warning(s)</span>` : ""}</summary>
+      ${renderRunDeltas(r.deltas)}
+      ${errors.length ? `<div class="run-issues run-issue err"><strong>Errors (${errors.length})</strong>
+        <ul>${errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></div>` : ""}
+      ${warnings.length ? `<div class="run-issues run-issue warn"><strong>Warnings (${warnings.length})</strong>
+        <ul>${warnings.map((w) => `<li${isAnomaly(w) ? ' class="anomaly"' : ""}>${esc(w)}</li>`).join("")}</ul></div>` : ""}
+      ${renderSampleClosed(r.deltas)}
       ${r.sources.length ? `<table><thead><tr><th>Source</th><th>Status</th><th>HTTP</th><th>Fetched</th><th>Kept</th><th>Notes</th></tr></thead><tbody>
         ${r.sources.map((s) => `<tr><td>${esc(s.source_name)}</td><td>${esc(s.status)}</td><td>${esc(s.http_status ?? "–")}</td>
           <td>${esc(s.fetched_count)}</td><td>${esc(s.kept_count)}</td>
           <td class="sub">${esc([s.error, ...s.warnings].filter(Boolean).join("; "))}</td></tr>`).join("")}
       </tbody></table>` : ""}
-      ${r.warnings.map((w) => `<div class="sub">! ${esc(w)}</div>`).join("")}
-    </details>`).join("") : `<span class="sub">No runs logged yet.</span>`;
+    </details>`;
+  }).join("") : `<span class="sub">No runs logged yet.</span>`;
+}
+
+function isAnomaly(w) { return String(w).startsWith("ANOMALY WARNING"); }
+// Mirrors RunReport::error_lines: every failed source, as "source: error".
+function runErrors(r) {
+  return r.sources.filter((s) => s.status === "failed" || s.error)
+    .map((s) => `${s.source_name}: ${s.error || "failed"}`);
+}
+// Mirrors RunReport::all_warnings: run warnings, then any source warnings they lack.
+function runWarnings(r) {
+  return [...new Set([...r.warnings, ...r.sources.flatMap((s) => s.warnings)])];
+}
+
+// `deltas` is missing on runs logged before it existed and on runs that left postings.csv alone.
+function renderRunDeltas(d) {
+  if (!d) return "";
+  const ranked = (counts) => Object.entries(counts || {})
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const closed = d.newly_closed || 0;
+  const tracks = ranked(d.new_by_track)
+    .map(([t, n]) => `${esc(ROLE_TRACK_LABELS[t] || t)} ${esc(n)}`).join(" · ");
+  const bySource = ranked(d.closed_by_source).map(([src, n]) => `${esc(src)} ${esc(n)}`).join(" · ");
+  return `<div class="run-deltas">
+    <div class="counts"><span class="d-new">+${esc(d.added_new || 0)} new</span>
+      <span class="d-closed${closed >= 50 ? " hot" : ""}">+${esc(closed)} closed</span>
+      <span>${esc(d.reopened || 0)} reopened</span>
+      ${d.newly_applied ? `<span class="d-applied">+${esc(d.newly_applied)} applied</span>` : ""}</div>
+    ${tracks ? `<div class="sub">New by track: ${tracks}</div>` : ""}
+    ${closed && bySource ? `<div class="sub">Closed by source: ${bySource}</div>` : ""}
+  </div>`;
+}
+
+// Listed after the run's errors and warnings so a long sample never pushes them out of view.
+function renderSampleClosed(d) {
+  const closed = d?.newly_closed || 0, sample = d?.sample_closed || [];
+  if (!closed || !sample.length) return "";
+  const more = closed - sample.length;
+  return `<div class="run-deltas"><div class="sub">Sample closed${more > 0 ? ` (${sample.length} of ${esc(closed)})` : ""}:</div>
+    <ul class="sample-closed">${sample.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
 }
 
 // ---------- tables ----------

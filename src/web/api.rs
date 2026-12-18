@@ -1056,6 +1056,7 @@ mod tests {
             sources,
             warnings: vec![warning.into()],
             summary: String::new(),
+            deltas: None,
         };
         let state_dir = dir.path().join("state");
         for r in [

@@ -294,17 +294,23 @@ pub async fn cmd_scan(
 
     let (succeeded_sources, failed_sources) = partition_source_outcomes(&source_results);
     let existing = storage::read_postings(&data_dir)?;
+    let before = existing.clone();
     let mut merged =
         storage::merge::merge_postings(existing, fresh, &succeeded_sources, &failed_sources);
     rank::sort_postings(&mut merged);
 
     storage::write_postings(&data_dir, &merged)?;
+    let deltas = storage::merge::compute_posting_deltas(&before, &merged);
 
     let new_count = merged.iter().filter(|p| p.status == "new").count();
     let applied_count = merged.iter().filter(|p| p.status == "applied").count();
     let closed_count = merged.iter().filter(|p| p.status == "closed").count();
 
-    let mut extra_warnings = drift_warnings;
+    // The closure anomaly goes first so it leads the terminal list and the UI banner.
+    let mut extra_warnings: Vec<String> = health::closure_anomaly_warning("scan", &deltas)
+        .into_iter()
+        .collect();
+    extra_warnings.extend(drift_warnings);
     extra_warnings.extend(dedupe_stats.warnings);
     for s in &source_results {
         for w in &s.warnings {
@@ -315,7 +321,8 @@ pub async fn cmd_scan(
     }
 
     let summary = format!(
-        "postings.csv updated: {} total ({} new, {} applied, {} closed; dedupe exact={}, llm_checked={}, llm_same={}).",
+        "This scan: {}. postings.csv: {} total ({} new, {} applied, {} closed; dedupe exact={}, llm_checked={}, llm_same={}).",
+        deltas.summary_line(),
         merged.len(),
         new_count,
         applied_count,
@@ -336,6 +343,7 @@ pub async fn cmd_scan(
         sources: source_results,
         warnings: extra_warnings,
         summary,
+        deltas: Some(deltas),
     };
     health::record_run_report(&cfg.state_dir(), &report, cfg.cache.max_run_logs)?;
     print_health(&report)?;
@@ -543,6 +551,7 @@ pub async fn cmd_discover(
 
     // Route any discovered explicit intern postings (HN / YC) into postings.csv
     let mut routed_kept = 0usize;
+    let mut posting_deltas = None;
     if !routed_intern_postings.is_empty() {
         let mut routed_posts: Vec<Posting> = routed_intern_postings
             .iter()
@@ -559,6 +568,7 @@ pub async fn cmd_discover(
                     .await;
             routed_kept = routed_posts.len();
             let existing_posts = storage::read_postings(&data_dir)?;
+            let before_posts = existing_posts.clone();
             let empty_ok = HashSet::new();
             let empty_fail = HashSet::new();
             let mut merged_posts = storage::merge::merge_postings(
@@ -569,26 +579,36 @@ pub async fn cmd_discover(
             );
             rank::sort_postings(&mut merged_posts);
             storage::write_postings(&data_dir, &merged_posts)?;
+            posting_deltas = Some(storage::merge::compute_posting_deltas(
+                &before_posts,
+                &merged_posts,
+            ));
         }
     }
 
     let new_leads = merged.iter().filter(|l| l.status == "new").count();
     let go_leads = merged.iter().filter(|l| l.status == "go").count();
+    let routed_changes = posting_deltas
+        .as_ref()
+        .map(|d| format!(" ({})", d.summary_line()))
+        .unwrap_or_default();
     let summary = format!(
-        "outreach.csv updated: {} total ({} new, {} go); routed {} intern postings to postings.csv.",
+        "outreach.csv updated: {} total ({} new, {} go); routed {} intern postings to postings.csv{}.",
         merged.len(),
         new_leads,
         go_leads,
-        routed_kept
+        routed_kept,
+        routed_changes
     );
 
-    let report = health::finalize_run(
+    let report = health::finalize_run_with_deltas(
         &cfg.state_dir(),
         "discover",
         started_at,
         source_results,
         extra_warnings,
         summary,
+        posting_deltas,
         cfg.cache.max_run_logs,
     )?;
     print_health(&report)?;
