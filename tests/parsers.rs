@@ -107,7 +107,7 @@ fn speedyapply() -> Vec<RawPosting> {
 
 fn jobright() -> Vec<RawPosting> {
     // Taken a week after the other snapshots. Its dates have no year.
-    let (p, w) = github_lists::parse_jobright_markdown(JOBRIGHT, day(2026, 12, 17)).unwrap();
+    let (p, w) = github_lists::parse_jobright_markdown(JOBRIGHT, "jobright", day(2026, 12, 17)).unwrap();
     assert!(w.is_empty(), "{w:?}");
     p
 }
