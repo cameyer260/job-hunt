@@ -80,7 +80,7 @@ pub fn classify_title(title: &str) -> RoleClass {
         return RoleClass::Ceo;
     }
     if re(
-        r"\b(vp|svp|evp|vice president|head|director)\b[\w\s,&/-]{0,20}\beng(ineering)?\b|\bvpe\b",
+        r"\b(vp|svp|evp|vice president|head|director)\b[\w\s,&/-]{0,24}\b(eng(ineering)?|security|cybersecurity|infosec|solutions|infrastructure|infra|platform|cloud|devops|data|enterprise systems?)\b|\b(vpe|ciso)\b|chief information security|chief security officer",
         &ENG_LEADER,
     )
     .is_match(&t)
@@ -1210,6 +1210,23 @@ mod tests {
             "company pages are not a contact's LinkedIn"
         );
         assert_eq!(lead.email, "");
+    }
+
+    #[test]
+    fn classify_title_recognizes_multi_track_leaders() {
+        for title in [
+            "CISO",
+            "Chief Information Security Officer",
+            "Head of Security",
+            "VP of Solutions Engineering",
+            "Head of Infrastructure",
+            "Director of Cloud & Platform",
+            "Head of Data",
+            "VP of Cybersecurity",
+        ] {
+            assert_eq!(classify_title(title), RoleClass::EngLeader, "{title}");
+        }
+        assert_eq!(classify_title("Head of Marketing"), RoleClass::Other);
     }
 
     #[test]

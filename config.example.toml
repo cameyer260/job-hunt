@@ -59,10 +59,17 @@ getro = [
   { name = "General Catalyst", url = "https://jobs.generalcatalyst.com/jobs?q=intern" },
   { name = "Khosla", url = "https://jobs.khoslaventures.com/jobs?q=intern" },
   { name = "Techstars", url = "https://jobs.techstars.com/jobs?q=intern" },
+  # Enterprise, cloud and cybersecurity portfolios
+  { name = "Scale VP", url = "https://jobs.scalevp.com/jobs?q=intern" },
+  { name = "Insight Partners", url = "https://jobs.insightpartners.com/jobs?q=intern" },
+  { name = "Battery Ventures", url = "https://jobs.battery.com/jobs?q=intern" },
 ]
 consider = [
   { name = "Sequoia", host = "https://jobs.sequoiacap.com", board_id = "sequoia-capital" },
   { name = "Bessemer", host = "https://jobs.bvp.com", board_id = "bessemer-ventures" },
+  # Enterprise, cloud and cybersecurity portfolios
+  { name = "Lightspeed", host = "https://jobs.lsvp.com", board_id = "lightspeed" },
+  { name = "Kleiner Perkins", host = "https://jobs.kleinerperkins.com", board_id = "kleiner-perkins" },
 ]
 ssr = [
   { name = "a16z", url = "https://jobs.a16z.com/jobs?q=intern" },

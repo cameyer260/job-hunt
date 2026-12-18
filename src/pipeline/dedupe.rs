@@ -157,6 +157,23 @@ fn merge_group(mut members: Vec<Posting>) -> Posting {
         .map(|m| m.role_tier)
         .min()
         .unwrap_or(out.role_tier);
+    if out.role_track.trim().is_empty() || out.role_track == "swe" {
+        if let Some(specific) = members
+            .iter()
+            .map(|m| m.role_track.trim())
+            .find(|t| !t.is_empty() && *t != "swe")
+        {
+            out.role_track = specific.to_string();
+        } else if out.role_track.trim().is_empty() {
+            if let Some(any) = members
+                .iter()
+                .map(|m| m.role_track.trim())
+                .find(|t| !t.is_empty())
+            {
+                out.role_track = any.to_string();
+            }
+        }
+    }
     out.location_rank = members
         .iter()
         .map(|m| m.location_rank)

@@ -89,6 +89,7 @@ pub fn write_postings(data_dir: &Path, postings: &[Posting]) -> Result<()> {
             "company",
             "title",
             "role_tier",
+            "role_track",
             "locations",
             "location_rank",
             "remote",

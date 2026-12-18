@@ -11,8 +11,10 @@ use job_hunt::health;
 use job_hunt::http::HttpClient;
 use job_hunt::models::{Application, OutreachLead, Posting, RunReport, SourceResult};
 use job_hunt::storage;
+use job_hunt::storage::merge::{compute_posting_deltas, merge_postings};
 use job_hunt::web::{build_router, AppState};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -147,6 +149,8 @@ async fn root_serves_the_html_ui() {
     assert!(html.contains("/api/postings"));
     assert!(html.contains("data-hide"));
     assert!(html.contains("p-unhide"));
+    assert!(html.contains("p-tracks"));
+    assert!(html.contains("cloud_devops"));
 }
 
 #[tokio::test]
@@ -172,6 +176,7 @@ async fn posting_edits_and_applied_flip_round_trip_through_csv() {
     let list = app.get("/api/postings").await;
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(list[0]["company"], "Globex, Inc.");
+    assert_eq!(list[0]["role_track"], "swe");
 
     let notes = "Referral, via \"Sam\"\nFollow up Friday,\n\"\"double\"\"";
     let updated = app
@@ -487,6 +492,7 @@ async fn health_surfaces_errors_and_drift_warnings_from_the_run_log() {
         sources,
         warnings,
         summary: "scan finished with problems".into(),
+        deltas: None,
     };
     health::record_run_report(&app.state_dir, &report, 100).unwrap();
 
@@ -502,6 +508,126 @@ async fn health_surfaces_errors_and_drift_warnings_from_the_run_log() {
         .as_str()
         .unwrap()
         .starts_with("DRIFT WARNING [applyguy]"));
+}
+
+/// A `runs.jsonl` line written before runs carried `deltas`.
+const OLD_RUN_LINE: &str = r#"{"run_id":"scan-20261201T100000Z","command":"scan","started_at":"2026-12-01T10:00:00Z","finished_at":"2026-12-01T10:00:05Z","duration_ms":5000,"sources":[{"source_name":"simplify","status":"ok","http_status":200,"fetched_count":900,"kept_count":300,"duration_ms":800,"warnings":[],"error":null}],"warnings":[],"summary":"postings.csv updated: 300 total"}"#;
+
+#[tokio::test]
+async fn health_serves_old_runs_and_mass_closure_deltas_side_by_side() {
+    let app = app();
+    let log = health::runs_log_path(&app.state_dir);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, format!("{OLD_RUN_LINE}\n")).unwrap();
+
+    // Sixty saved rows vanish from feeds that all succeeded, as in a scan.
+    let before: Vec<Posting> = (0..60)
+        .map(|i| Posting {
+            id: format!("p{i:02}"),
+            company: format!("Co{i:02}"),
+            title: "Software Engineer Intern".into(),
+            sources: if i < 40 {
+                "simplify"
+            } else {
+                "simplify; vanshb03"
+            }
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+    let fresh = vec![Posting {
+        id: "fresh".into(),
+        company: "Initech".into(),
+        title: "FDE Intern".into(),
+        role_track: "fde".into(),
+        sources: "simplify".into(),
+        ..Default::default()
+    }];
+    let ok = HashSet::from(["simplify".to_string(), "vanshb03".to_string()]);
+    let mut merged = merge_postings(before.clone(), fresh, &ok, &HashSet::new());
+    merged.sort_by(|a, b| a.company.cmp(&b.company)); // scans sort before diffing
+    let deltas = compute_posting_deltas(&before, &merged);
+    assert_eq!((deltas.added_new, deltas.newly_closed), (1, 60));
+
+    let anomaly = health::closure_anomaly_warning("scan", &deltas).unwrap();
+    assert_eq!(
+        anomaly,
+        "ANOMALY WARNING: 60 postings moved to closed in this scan (top sources: simplify=60, vanshb03=20)"
+    );
+    let report = RunReport {
+        run_id: "scan-new".into(),
+        command: "scan".into(),
+        started_at: Utc::now(),
+        finished_at: Utc::now(),
+        duration_ms: 10,
+        sources: vec![
+            SourceResult::ok("simplify", Some(200), 900, 1, 5),
+            SourceResult::failed("applyguy", Some(503), 5, "HTTP 503 from README"),
+        ],
+        warnings: vec![anomaly.clone()],
+        summary: format!("This scan: {}.", deltas.summary_line()),
+        deltas: Some(deltas),
+    };
+    health::record_run_report(&app.state_dir, &report, 100).unwrap();
+
+    let body = app.get("/api/health").await;
+    let runs = body["recent_runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    assert!(runs[0].get("deltas").is_none(), "old run: {}", runs[0]);
+    assert_eq!(runs[0]["summary"], "postings.csv updated: 300 total");
+
+    let d = &runs[1]["deltas"];
+    assert_eq!(d["added_new"], 1);
+    assert_eq!(d["newly_closed"], 60);
+    assert_eq!(d["reopened"], 0);
+    assert_eq!(d["new_by_track"], json!({ "fde": 1 }));
+    assert_eq!(
+        d["closed_by_source"],
+        json!({ "simplify": 60, "vanshb03": 20 })
+    );
+    assert_eq!(d["sample_closed"].as_array().unwrap().len(), 10);
+    assert_eq!(
+        d["sample_closed"][0],
+        "Co00 — Software Engineer Intern (simplify)"
+    );
+
+    assert_eq!(body["latest_warnings"], json!([anomaly]));
+    assert_eq!(
+        body["latest_errors"],
+        json!(["[scan] applyguy: HTTP 503 from README"])
+    );
+}
+
+#[tokio::test]
+async fn ui_renders_run_deltas_errors_and_warnings() {
+    let app = app();
+    let req = Request::builder().uri("/").body(Body::empty()).unwrap();
+    let (status, body) = app.send(req).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8(body).unwrap();
+    for needle in [
+        // The runs panel reads every RunDeltas field it shows, and tolerates a missing one.
+        "function renderRunDeltas(d)",
+        "if (!d) return \"\";",
+        "${renderRunDeltas(r.deltas)}",
+        "d.added_new",
+        "d.newly_closed",
+        "d.reopened",
+        "d.newly_applied",
+        "d.new_by_track",
+        "d.closed_by_source",
+        "d?.sample_closed",
+        "${renderSampleClosed(r.deltas)}",
+        "Closed by source:",
+        "Sample closed",
+        // Errors and warnings are both listed per run, and anomalies stay pinned in the banner.
+        "Errors (${errors.length})",
+        "Warnings (${warnings.length})",
+        "startsWith(\"ANOMALY WARNING\")",
+        "const pinned = items.filter(isAnomaly)",
+    ] {
+        assert!(html.contains(needle), "ui.html is missing {needle:?}");
+    }
 }
 
 #[tokio::test]

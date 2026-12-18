@@ -243,8 +243,10 @@ static AMOUNT_FUND: LazyLock<Regex> = LazyLock::new(|| {
 static NON_SOFTWARE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)\b(biotech|biotechnology|therapeutics|pharma|pharmaceutical|clinical trials?|drug|drugs|oncology|real estate|battery plant|mining|oil and gas|restaurant chain|beverage|cosmetics|fashion brand)\b")
 });
+/// Overrides `NON_SOFTWARE` for software / cloud / security / enterprise-systems / data startups
+/// that sell into non-software industries (every target track, not only SWE).
 static SOFTWARE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)\b(software|ai|artificial intelligence|machine learning|platform|saas|api|developers?|app|data|cloud|automation)\b")
+    re(r"(?i)\b(software|ai|artificial intelligence|machine learning|platform|saas|api|developers?|app|data|cloud|automation|cybersecurity|security|devops|infrastructure|data cent(?:er|re)s?|enterprise|erp|analytics|observability|networking|identity)\b")
 });
 
 fn amount_to_usd(number: &str, unit: &str) -> Option<u64> {
@@ -670,6 +672,30 @@ mod tests {
         ] {
             assert!(is_funding_candidate(&item(t, d)), "{t}");
         }
+    }
+
+    #[test]
+    fn prefilter_keeps_multi_track_startups_in_non_software_industries() {
+        // Each names a NON_SOFTWARE industry, so only the track keyword keeps it.
+        for (t, d) in [
+            ("Vaultic raises $8M seed for cybersecurity in pharma manufacturing", ""),
+            ("Bastion lands $6M Series A to secure clinical trials", "Its security product protects trial sites."),
+            ("Gridline raises $5M seed to bring observability to oil and gas sites", ""),
+            ("Stackyard raises $7M seed for DevOps tooling", "Customers include biotech labs."),
+            ("Coolrack raises $9M Series A for data center infrastructure near mining towns", ""),
+            ("Ledgerline raises $6M Series A for real estate ERP", ""),
+            ("Formwise raises $3M pre-seed for enterprise compliance at drug makers", ""),
+            ("Keyhold raises $4M seed for identity verification in clinical trials", ""),
+            ("Meshline raises $5M seed for networking at restaurant chain locations", ""),
+            ("Assay raises $4M seed for analytics in oncology research", ""),
+        ] {
+            assert!(is_funding_candidate(&item(t, d)), "{t}");
+        }
+        // Pure non-software raises are still rejected.
+        assert!(!is_funding_candidate(&item(
+            "Acme Therapeutics raises $30M Series A for oncology drug",
+            ""
+        )));
     }
 
     #[test]

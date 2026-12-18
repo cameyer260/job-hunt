@@ -58,6 +58,7 @@ pub fn raw_to_posting(raw: &RawPosting, meta: filter::FilteredPostingMeta, today
         company: raw.company.trim().to_string(),
         title: raw.title.trim().to_string(),
         role_tier: meta.role_tier,
+        role_track: meta.role_track.as_str().to_string(),
         locations,
         location_rank,
         remote: meta.remote,
@@ -167,7 +168,15 @@ pub async fn cmd_scan(
     let run_applyguy = source_enabled(&args.sources, &["applyguy", "github"]);
     let run_vanshb03 = source_enabled(&args.sources, &["vanshb03", "github"]);
     let run_speedyapply = source_enabled(&args.sources, &["speedyapply", "github"]);
-    let run_jobright = source_enabled(&args.sources, &["jobright", "github"]);
+    let run_cyberjobs = source_enabled(&args.sources, &["cyberjobs", "github"]);
+    let run_zapply = source_enabled(&args.sources, &["zapply", "github"]);
+    let run_notify = source_enabled(&args.sources, &["notify", "github"]);
+    // Each Jobright list runs by its own name, and all of them under `jobright` or `github`.
+    let jobright_feeds: Vec<(&str, &str)> = github_lists::JOBRIGHT_FEEDS
+        .iter()
+        .copied()
+        .filter(|&(name, _)| source_enabled(&args.sources, &[name, "jobright", "github"]))
+        .collect();
     let mut boards = cfg.vc_boards.clone();
     if !source_enabled(&args.sources, &["vc", "vc_boards", "getro"]) {
         boards.getro.clear();
@@ -183,10 +192,13 @@ pub async fn cmd_scan(
         || run_applyguy
         || run_vanshb03
         || run_speedyapply
-        || run_jobright
+        || run_cyberjobs
+        || run_zapply
+        || run_notify
+        || !jobright_feeds.is_empty()
         || run_vc)
     {
-        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, jobright, vc, getro, consider or ssr.");
+        bail!("No scan sources selected. Use github, simplify, applyguy, vanshb03, speedyapply, cyberjobs, zapply, notify, jobright (or one list: jobright_data, jobright_eng, jobright_ba, jobright_consultant, jobright_sales), vc, getro, consider or ssr.");
     }
 
     let mut source_results = Vec::new();
@@ -219,9 +231,24 @@ pub async fn cmd_scan(
             None
         }
     };
-    let jobright_fut = async {
-        if run_jobright {
-            Some(github_lists::fetch_jobright(http).await)
+    let jobright_fut = github_lists::fetch_jobright_feeds(http, &jobright_feeds);
+    let cyberjobs_fut = async {
+        if run_cyberjobs {
+            Some(github_lists::fetch_cyberjobs(http).await)
+        } else {
+            None
+        }
+    };
+    let zapply_fut = async {
+        if run_zapply {
+            Some(github_lists::fetch_zapply(http).await)
+        } else {
+            None
+        }
+    };
+    let notify_fut = async {
+        if run_notify {
+            Some(github_lists::fetch_notify(http).await)
         } else {
             None
         }
@@ -234,20 +261,25 @@ pub async fn cmd_scan(
         }
     };
 
-    let (r_simp, r_ag, r_vansh, r_speedy, r_jobright, r_vc) = tokio::join!(
+    let (r_simp, r_ag, r_vansh, r_speedy, r_jobright, r_cyber, r_zapply, r_notify, r_vc) = tokio::join!(
         simplify_fut,
         applyguy_fut,
         vanshb03_fut,
         speedyapply_fut,
         jobright_fut,
+        cyberjobs_fut,
+        zapply_fut,
+        notify_fut,
         vc_fut
     );
 
     let mut raw_postings: Vec<RawPosting> = Vec::new();
 
-    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy, r_jobright]
+    for (posts, res) in [r_simp, r_ag, r_vansh, r_speedy]
         .into_iter()
         .flatten()
+        .chain(r_jobright)
+        .chain([r_cyber, r_zapply, r_notify].into_iter().flatten())
     {
         raw_postings.extend(posts);
         source_results.push(res);
@@ -293,17 +325,23 @@ pub async fn cmd_scan(
 
     let (succeeded_sources, failed_sources) = partition_source_outcomes(&source_results);
     let existing = storage::read_postings(&data_dir)?;
+    let before = existing.clone();
     let mut merged =
         storage::merge::merge_postings(existing, fresh, &succeeded_sources, &failed_sources);
     rank::sort_postings(&mut merged);
 
     storage::write_postings(&data_dir, &merged)?;
+    let deltas = storage::merge::compute_posting_deltas(&before, &merged);
 
     let new_count = merged.iter().filter(|p| p.status == "new").count();
     let applied_count = merged.iter().filter(|p| p.status == "applied").count();
     let closed_count = merged.iter().filter(|p| p.status == "closed").count();
 
-    let mut extra_warnings = drift_warnings;
+    // The closure anomaly goes first so it leads the terminal list and the UI banner.
+    let mut extra_warnings: Vec<String> = health::closure_anomaly_warning("scan", &deltas)
+        .into_iter()
+        .collect();
+    extra_warnings.extend(drift_warnings);
     extra_warnings.extend(dedupe_stats.warnings);
     for s in &source_results {
         for w in &s.warnings {
@@ -314,7 +352,8 @@ pub async fn cmd_scan(
     }
 
     let summary = format!(
-        "postings.csv updated: {} total ({} new, {} applied, {} closed; dedupe exact={}, llm_checked={}, llm_same={}).",
+        "This scan: {}. postings.csv: {} total ({} new, {} applied, {} closed; dedupe exact={}, llm_checked={}, llm_same={}).",
+        deltas.summary_line(),
         merged.len(),
         new_count,
         applied_count,
@@ -335,6 +374,7 @@ pub async fn cmd_scan(
         sources: source_results,
         warnings: extra_warnings,
         summary,
+        deltas: Some(deltas),
     };
     health::record_run_report(&cfg.state_dir(), &report, cfg.cache.max_run_logs)?;
     print_health(&report)?;
@@ -542,6 +582,7 @@ pub async fn cmd_discover(
 
     // Route any discovered explicit intern postings (HN / YC) into postings.csv
     let mut routed_kept = 0usize;
+    let mut posting_deltas = None;
     if !routed_intern_postings.is_empty() {
         let mut routed_posts: Vec<Posting> = routed_intern_postings
             .iter()
@@ -558,6 +599,7 @@ pub async fn cmd_discover(
                     .await;
             routed_kept = routed_posts.len();
             let existing_posts = storage::read_postings(&data_dir)?;
+            let before_posts = existing_posts.clone();
             let empty_ok = HashSet::new();
             let empty_fail = HashSet::new();
             let mut merged_posts = storage::merge::merge_postings(
@@ -568,26 +610,36 @@ pub async fn cmd_discover(
             );
             rank::sort_postings(&mut merged_posts);
             storage::write_postings(&data_dir, &merged_posts)?;
+            posting_deltas = Some(storage::merge::compute_posting_deltas(
+                &before_posts,
+                &merged_posts,
+            ));
         }
     }
 
     let new_leads = merged.iter().filter(|l| l.status == "new").count();
     let go_leads = merged.iter().filter(|l| l.status == "go").count();
+    let routed_changes = posting_deltas
+        .as_ref()
+        .map(|d| format!(" ({})", d.summary_line()))
+        .unwrap_or_default();
     let summary = format!(
-        "outreach.csv updated: {} total ({} new, {} go); routed {} intern postings to postings.csv.",
+        "outreach.csv updated: {} total ({} new, {} go); routed {} intern postings to postings.csv{}.",
         merged.len(),
         new_leads,
         go_leads,
-        routed_kept
+        routed_kept,
+        routed_changes
     );
 
-    let report = health::finalize_run(
+    let report = health::finalize_run_with_deltas(
         &cfg.state_dir(),
         "discover",
         started_at,
         source_results,
         extra_warnings,
         summary,
+        posting_deltas,
         cfg.cache.max_run_logs,
     )?;
     print_health(&report)?;

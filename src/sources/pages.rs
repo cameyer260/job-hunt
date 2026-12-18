@@ -44,6 +44,7 @@ impl Pages {
     }
 
     /// Only page one is authoritative. Workday frequently returns total=0 after it.
+    /// A later, slightly smaller count is honored only as an end (see `shrunk_end`).
     /// Return true when there is still work to do.
     pub fn push(&mut self, jobs: Vec<RawPosting>, raw_count: usize, total: Option<usize>) -> bool {
         if self.offset == 0 {
@@ -60,11 +61,21 @@ impl Pages {
             self.interrupted("missing total on first page");
             return false;
         };
-        if self.offset >= expected {
-            if self.rows.len() != expected {
+        let end = if self.offset >= expected {
+            Some(expected)
+        } else {
+            self.shrunk_end(expected, total)
+        };
+        if let Some(end) = end {
+            if self.rows.len() != end {
                 let repeated = self.offset.saturating_sub(self.rows.len() + self.unparsed);
+                let shrunk = if end < expected {
+                    format!(", live count fell to {end}")
+                } else {
+                    String::new()
+                };
                 self.interrupted(format!(
-                    "reached end, {repeated} duplicate IDs, {} unparsed rows",
+                    "reached end, {repeated} duplicate IDs, {} unparsed rows{shrunk}",
                     self.unparsed
                 ));
             }
@@ -75,6 +86,15 @@ impl Pages {
             return false;
         }
         true
+    }
+
+    /// Postings that expire during a long scan shrink the live count a little, so the
+    /// last page comes up short of page one's total. Once the offset reaches a slightly
+    /// smaller count, the list has ended. A large drop still reads as truncation.
+    fn shrunk_end(&self, expected: usize, latest: Option<usize>) -> Option<usize> {
+        let latest = latest.filter(|&n| n > 0 && n < expected)?;
+        let tolerance = (expected / 100).max(5);
+        (self.offset >= latest && expected - latest <= tolerance).then_some(latest)
     }
 
     pub fn interrupted(&mut self, message: impl std::fmt::Display) {
@@ -145,6 +165,44 @@ mod tests {
         assert!(!pages.push(jobs(40, 3), 3, Some(0)));
         assert_eq!(pages.rows.len(), 43);
         assert!(pages.warnings.is_empty());
+    }
+
+    #[test]
+    fn posting_expiring_mid_scan_ends_at_the_smaller_live_count() {
+        // Getro Accel: 17697 on page one, one job expires, the 354th page returns the last 46.
+        let mut pages = Pages::default();
+        for n in 0..353 {
+            let live = if n < 200 { 17697 } else { 17696 };
+            assert!(pages.push(jobs(n * 50, 50), 50, Some(live)));
+        }
+        assert!(!pages.push(jobs(17650, 46), 46, Some(17696)));
+        assert!(pages.warnings.is_empty(), "{:?}", pages.warnings);
+        assert_eq!((pages.offset, pages.rows.len()), (17696, 17696));
+    }
+
+    #[test]
+    fn only_a_small_count_drop_with_every_row_distinct_ends_cleanly() {
+        // Tolerance is max(5, 1%): 10 of 1000.
+        let mut pages = Pages::default();
+        assert!(pages.push(jobs(0, 500), 500, Some(1000)));
+        assert!(!pages.push(jobs(500, 490), 490, Some(990)));
+        assert!(pages.warnings.is_empty());
+
+        // An 11-job drop is not expiry. The caller still sees a short page, then an empty one.
+        let mut pages = Pages::default();
+        assert!(pages.push(jobs(0, 500), 500, Some(1000)));
+        assert!(pages.push(jobs(500, 489), 489, Some(989)));
+        assert!(!pages.push(Vec::new(), 0, Some(989)));
+        assert!(pages.warnings[0].contains("empty or repeated page"));
+
+        // The count fell, but a repeated ID means a job was lost.
+        let mut pages = Pages::default();
+        assert!(pages.push(jobs(0, 500), 500, Some(1000)));
+        let mut last = jobs(500, 498);
+        last[0] = jobs(499, 1).remove(0);
+        assert!(!pages.push(last, 498, Some(998)));
+        assert!(pages.warnings[0].contains("1 duplicate IDs"));
+        assert!(pages.warnings[0].contains("live count fell to 998"));
     }
 
     #[test]

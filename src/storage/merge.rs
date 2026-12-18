@@ -1,4 +1,4 @@
-use crate::models::{OutreachLead, Posting};
+use crate::models::{OutreachLead, Posting, RunDeltas};
 use std::collections::{HashMap, HashSet};
 
 /// Sticky posting statuses that scans must NEVER overwrite.
@@ -14,10 +14,12 @@ pub fn is_sticky_outreach_status(status: &str) -> bool {
     !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
-/// Rolling-window sources that only keep the newest slice of rows (e.g., Jobright's 100-row
-/// README table). Aging off such a feed is not evidence that the job has closed.
+/// Rolling-window sources that only keep the newest slice of rows: every Jobright list
+/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, and Zapply keeps 100 rows under two weeks
+/// old per section. Aging off such a feed is not evidence that the job has closed.
 fn is_rolling_window_source(source: &str) -> bool {
-    source.eq_ignore_ascii_case("jobright")
+    let source = source.trim().to_ascii_lowercase();
+    source.starts_with("jobright") || source == "zapply"
 }
 
 /// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
@@ -37,6 +39,11 @@ pub fn merge_postings(
     let mut by_id: HashMap<String, Posting> = HashMap::new();
     for mut p in existing {
         crate::pipeline::normalize::migrate_posting_id(&mut p.id, &p.url);
+        if p.role_track.trim().is_empty() {
+            p.role_track = crate::pipeline::filter::infer_role_track(&p.title)
+                .as_str()
+                .to_string();
+        }
         by_id.insert(p.id.clone(), p);
     }
 
@@ -104,6 +111,60 @@ pub fn merge_postings(
     }
 
     by_id.into_values().collect()
+}
+
+/// Compare `postings.csv` rows from before a merge (`before`, as read from disk) with the rows
+/// the merge produced (`after`) and count exactly what changed. Rows are matched by id, after
+/// applying the same id migration `merge_postings` applies. `sample_closed` follows the order
+/// of `after`, so pass the sorted rows to sample the highest-ranked closures first.
+pub fn compute_posting_deltas(before: &[Posting], after: &[Posting]) -> RunDeltas {
+    let mut before_status: HashMap<String, String> = HashMap::with_capacity(before.len());
+    for p in before {
+        let mut id = p.id.clone();
+        crate::pipeline::normalize::migrate_posting_id(&mut id, &p.url);
+        before_status.insert(id, status_key(&p.status));
+    }
+
+    let mut deltas = RunDeltas::default();
+    for p in after {
+        let now = status_key(&p.status);
+        let Some(prev) = before_status.get(&p.id) else {
+            deltas.added_new += 1;
+            let track = match p.role_track.trim() {
+                "" => "unclassified",
+                t => t,
+            };
+            *deltas.new_by_track.entry(track.to_string()).or_insert(0) += 1;
+            if now == "applied" {
+                deltas.newly_applied += 1;
+            }
+            continue;
+        };
+        if now == "applied" && prev != "applied" {
+            deltas.newly_applied += 1;
+        }
+        if prev == "closed" && now == "new" {
+            deltas.reopened += 1;
+        }
+        if now == "closed" && prev != "closed" {
+            deltas.newly_closed += 1;
+            for src in p.sources.split(';').map(str::trim) {
+                if !src.is_empty() && !is_rolling_window_source(src) {
+                    *deltas.closed_by_source.entry(src.to_string()).or_insert(0) += 1;
+                }
+            }
+            if deltas.sample_closed.len() < RunDeltas::SAMPLE_CLOSED_LIMIT {
+                deltas
+                    .sample_closed
+                    .push(format!("{} — {} ({})", p.company, p.title, p.sources));
+            }
+        }
+    }
+    deltas
+}
+
+fn status_key(status: &str) -> String {
+    status.trim().to_ascii_lowercase()
 }
 
 /// Merge newly discovered startup leads into existing `outreach.csv` rows while preserving
@@ -211,6 +272,7 @@ pub fn merge_semicolon_list(a: &str, b: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     fn mk_posting(id: &str, sources: &str, status: &str) -> Posting {
         Posting {
@@ -319,6 +381,49 @@ mod tests {
     }
 
     #[test]
+    fn every_jobright_list_and_zapply_are_rolling_windows() {
+        for source in [
+            "jobright",
+            "jobright_data",
+            "jobright_eng",
+            "jobright_ba",
+            "jobright_consultant",
+            "JobRight_Sales",
+            " zapply ",
+        ] {
+            assert!(is_rolling_window_source(source), "{source}");
+        }
+        for source in ["simplify", "notify", "cyberjobs", "ats:jobright", "my-jobright"] {
+            assert!(!is_rolling_window_source(source), "{source}");
+        }
+
+        let rows = vec![
+            mk_posting("data_solo", "jobright_data", "new"),
+            mk_posting("lists_only", "jobright_eng; jobright_sales; zapply", "new"),
+            mk_posting("with_full_list", "jobright_ba; notify", "new"),
+            mk_posting("full_list_partial", "zapply; cyberjobs", "new"),
+        ];
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &HashSet::from([
+                "jobright_data".into(),
+                "jobright_eng".into(),
+                "jobright_sales".into(),
+                "jobright_ba".into(),
+                "zapply".into(),
+                "notify".into(),
+            ]),
+            &HashSet::from(["cyberjobs".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        assert_eq!(status("data_solo"), "new");
+        assert_eq!(status("lists_only"), "new");
+        assert_eq!(status("with_full_list"), "closed");
+        assert_eq!(status("full_list_partial"), "new");
+    }
+
+    #[test]
     fn sticky_statuses_never_overwritten_and_vanished_marks_closed() {
         let existing = vec![
             mk_posting("p1", "simplify", "applied"),
@@ -340,5 +445,128 @@ mod tests {
         assert_eq!(map["p2"].status, "skipped");
         assert_eq!(map["p3"].status, "closed"); // simplify succeeded and p3 vanished
         assert_eq!(map["p4"].status, "new"); // applyguy FAILED, so p4 MUST NOT be closed!
+    }
+
+    #[test]
+    fn deltas_count_exactly_what_a_merge_changed() {
+        let titled = |id: &str, sources: &str, status: &str, company: &str| Posting {
+            company: company.into(),
+            title: format!("Intern {id}"),
+            ..mk_posting(id, sources, status)
+        };
+        let before = vec![
+            titled("gone_a", "simplify; jobright", "new", "Alpha"),
+            titled("gone_b", "simplify; vanshb03", "new", "Beta"),
+            titled("gone_kept", "applyguy", "new", "Gamma"), // applyguy failed: stays new
+            titled("back", "simplify", "closed", "Delta"),
+            titled("still_closed", "simplify", "closed", "Eps"),
+            titled("applied_now", "simplify", "new", "Zeta"),
+            titled("applied_before", "simplify", "applied", "Eta"),
+            titled("unchanged", "simplify", "new", "Theta"),
+        ];
+        let fresh = vec![
+            mk_posting("back", "simplify", "new"),
+            mk_posting("applied_now", "simplify", "applied"),
+            mk_posting("applied_before", "simplify", "new"),
+            mk_posting("unchanged", "simplify", "new"),
+            Posting {
+                role_track: "fde".into(),
+                ..mk_posting("added_fde", "simplify", "new")
+            },
+            Posting {
+                role_track: "swe".into(),
+                ..mk_posting("added_swe", "vanshb03", "new")
+            },
+            Posting {
+                role_track: "swe".into(),
+                ..mk_posting("added_applied", "simplify", "applied")
+            },
+        ];
+        let ok = HashSet::from(["simplify".into(), "vanshb03".into(), "jobright".into()]);
+        let failed = HashSet::from(["applyguy".into()]);
+        let mut after = merge_postings(before.clone(), fresh, &ok, &failed);
+        after.sort_by(|a, b| a.company.cmp(&b.company));
+
+        let d = compute_posting_deltas(&before, &after);
+        assert_eq!(d.added_new, 3);
+        assert_eq!(d.newly_closed, 2);
+        assert_eq!(d.reopened, 1);
+        assert_eq!(d.newly_applied, 2, "applied_now + added_applied");
+        assert_eq!(
+            d.new_by_track,
+            BTreeMap::from([("fde".into(), 1), ("swe".into(), 2)])
+        );
+        // Jobright never closes a row, so it is not blamed for one.
+        assert_eq!(
+            d.closed_by_source,
+            BTreeMap::from([("simplify".into(), 2), ("vanshb03".into(), 1)])
+        );
+        assert_eq!(
+            d.sample_closed,
+            [
+                "Alpha — Intern gone_a (simplify; jobright)",
+                "Beta — Intern gone_b (simplify; vanshb03)",
+            ]
+        );
+        assert_eq!(
+            d.summary_line(),
+            "+3 new, +2 closed, 1 reopened, +2 applied"
+        );
+        assert_eq!(
+            d.closed_sources_ranked(),
+            [("simplify", 2), ("vanshb03", 1)]
+        );
+
+        // A second identical pass changes nothing.
+        let again = compute_posting_deltas(&after, &after);
+        assert_eq!(again, RunDeltas::default());
+        assert_eq!(again.summary_line(), "+0 new, +0 closed, 0 reopened");
+    }
+
+    #[test]
+    fn deltas_sample_is_capped_and_migrated_ids_are_not_counted_as_added() {
+        use crate::pipeline::normalize::compute_posting_id;
+        let before: Vec<Posting> = (0..25)
+            .map(|i| mk_posting(&format!("p{i:02}"), "simplify", "new"))
+            .collect();
+        let after: Vec<Posting> = before
+            .iter()
+            .map(|p| Posting {
+                status: "closed".into(),
+                ..p.clone()
+            })
+            .collect();
+        let d = compute_posting_deltas(&before, &after);
+        assert_eq!(d.newly_closed, 25);
+        assert_eq!(d.closed_by_source["simplify"], 25);
+        assert_eq!(d.sample_closed.len(), RunDeltas::SAMPLE_CLOSED_LIMIT);
+        assert_eq!(d.added_new, 0);
+
+        // A row saved under the legacy lowercase-URL id keeps its identity after migration.
+        let url = "https://go.vansh.nyc/1xT";
+        let legacy = Posting {
+            url: url.into(),
+            ..mk_posting(
+                &compute_posting_id("", "", "", "https://go.vansh.nyc/1xt"),
+                "vanshb03",
+                "new",
+            )
+        };
+        let fresh = Posting {
+            url: url.into(),
+            ..mk_posting(&compute_posting_id("", "", "", url), "vanshb03", "new")
+        };
+        assert_ne!(legacy.id, fresh.id);
+        let merged = merge_postings(
+            vec![legacy.clone()],
+            vec![fresh],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            compute_posting_deltas(&[legacy], &merged),
+            RunDeltas::default()
+        );
     }
 }
