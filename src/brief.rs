@@ -77,6 +77,142 @@ pub fn build_company_context(lead: &OutreachLead, crawl: &SiteCrawlResult) -> St
     s.trim().to_string()
 }
 
+/// Brief frontmatter status label derived from a lead's `outreach.csv` status.
+pub fn brief_status_label(lead_status: &str) -> &'static str {
+    match lead_status.trim().to_ascii_lowercase().as_str() {
+        "sent" => "sent",
+        "followed_up" => "followed_up",
+        "replied" => "replied",
+        _ => "draft",
+    }
+}
+
+/// Stamp or update a YAML frontmatter block at the top of an outreach brief so it is immediately
+/// clear in the notes repo whether the outreach is still a `draft` or has been `sent`.
+/// Preserves any other existing frontmatter keys and leaves the Markdown body untouched.
+pub fn set_brief_frontmatter_status(
+    content: &str,
+    status: &str,
+    sent_date: Option<&str>,
+) -> String {
+    let status = brief_status_label(status);
+    let sent_date = sent_date.map(str::trim).filter(|s| !s.is_empty());
+    let is_sent = matches!(status, "sent" | "followed_up" | "replied");
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+
+    if let Some((fm_lines, rest)) = split_frontmatter(content) {
+        let mut out_lines: Vec<String> = Vec::with_capacity(fm_lines.len() + 2);
+        let mut wrote_status = false;
+        let mut wrote_sent_date = false;
+        for line in fm_lines {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("status:") {
+                if !wrote_status {
+                    out_lines.push(format!("status: {status}"));
+                    wrote_status = true;
+                }
+            } else if trimmed.starts_with("sent_date:") {
+                if is_sent {
+                    if let Some(d) = sent_date {
+                        if !wrote_sent_date {
+                            out_lines.push(format!("sent_date: {d}"));
+                            wrote_sent_date = true;
+                        }
+                    }
+                }
+            } else {
+                out_lines.push(line.to_string());
+            }
+        }
+        if !wrote_status {
+            out_lines.insert(0, format!("status: {status}"));
+        }
+        if is_sent && !wrote_sent_date {
+            if let Some(d) = sent_date {
+                let insert_at = out_lines
+                    .iter()
+                    .position(|l| l.trim_start().starts_with("status:"))
+                    .map(|i| i + 1)
+                    .unwrap_or(out_lines.len());
+                out_lines.insert(insert_at, format!("sent_date: {d}"));
+            }
+        }
+        let mut out = format!("---{eol}{}{eol}---{eol}", out_lines.join(eol));
+        if !rest.is_empty() {
+            if !rest.starts_with('\n') && !rest.starts_with("\r\n") {
+                out.push_str(eol);
+            }
+            out.push_str(rest);
+        }
+        return out;
+    }
+
+    let mut header = format!("---{eol}status: {status}{eol}");
+    if is_sent {
+        if let Some(d) = sent_date {
+            header.push_str(&format!("sent_date: {d}{eol}"));
+        }
+    }
+    header.push_str(&format!("---{eol}"));
+    let body = content.trim_start_matches(['\r', '\n']);
+    if body.is_empty() {
+        header
+    } else {
+        format!("{header}{eol}{body}")
+    }
+}
+
+fn split_frontmatter(content: &str) -> Option<(Vec<&str>, &str)> {
+    let after_open = content
+        .strip_prefix("---\r\n")
+        .or_else(|| content.strip_prefix("---\n"))?;
+    let mut offset = 0;
+    let mut lines = Vec::new();
+    for segment in after_open.split_inclusive('\n') {
+        let stripped = segment.trim_end_matches(['\r', '\n']);
+        offset += segment.len();
+        if stripped == "---" {
+            return Some((lines, &after_open[offset..]));
+        }
+        lines.push(stripped);
+    }
+    if after_open[offset..].trim_end_matches(['\r', '\n']) == "---" {
+        return Some((lines, ""));
+    }
+    None
+}
+
+/// Resolve the brief slug for an existing lead from `brief_path` (when set) or `brief_slug(lead)`.
+pub fn resolved_brief_slug(lead: &OutreachLead) -> String {
+    let raw = lead.brief_path.trim();
+    if !raw.is_empty() {
+        if let Some(stem) = Path::new(raw).file_stem().and_then(|s| s.to_str()) {
+            let slug = storage::sanitize_slug(stem);
+            if !slug.is_empty() {
+                return slug;
+            }
+        }
+    }
+    brief_slug(lead)
+}
+
+/// If a brief file exists on disk for `lead`, synchronize its YAML frontmatter `status` (and
+/// `sent_date`) with `lead`. Returns `Ok(true)` when the file was updated.
+pub fn sync_brief_status(data_dir: &Path, lead: &OutreachLead) -> Result<bool> {
+    let slug = resolved_brief_slug(lead);
+    let Some(existing) = storage::read_brief(data_dir, &slug)? else {
+        return Ok(false);
+    };
+    let sent_date = (!lead.sent_date.trim().is_empty()).then_some(lead.sent_date.as_str());
+    let updated = set_brief_frontmatter_status(&existing, &lead.status, sent_date);
+    if updated == existing {
+        return Ok(false);
+    }
+    storage::write_brief_atomic(data_dir, &slug, &updated)
+        .with_context(|| format!("Failed to update brief status for {}", lead.company))?;
+    Ok(true)
+}
+
 /// Strip a wrapping ```markdown fence if the model put the whole brief in one.
 fn clean_markdown(raw: &str) -> String {
     let t = raw.trim();
@@ -160,6 +296,14 @@ pub async fn generate_brief(
         );
     }
 
+    let target_status = if lead.status == "go" || lead.status == "new" {
+        "drafted"
+    } else {
+        lead.status.as_str()
+    };
+    let sent_date = (!lead.sent_date.trim().is_empty()).then_some(lead.sent_date.as_str());
+    let markdown = set_brief_frontmatter_status(&markdown, target_status, sent_date);
+
     let written = storage::write_brief_atomic(data_dir, &slug, &markdown)
         .with_context(|| format!("Failed to write brief for {}", lead.company))?;
     lead.brief_path = storage::brief_relative_path(&slug);
@@ -223,8 +367,8 @@ mod tests {
         assert_eq!(path, data.path().join("outreach/acme-ai-inc.md"));
         let written = fs::read_to_string(&path).unwrap();
         assert!(
-            written.starts_with("# Acme AI — Outreach Brief"),
-            "fence not stripped: {written}"
+            written.starts_with("---\nstatus: draft\n---\n\n# Acme AI — Outreach Brief"),
+            "frontmatter or fence stripping mismatch: {written}"
         );
         assert!(written.contains("## 6. Follow-Up"));
         assert!(!written.contains("```"));
@@ -305,6 +449,9 @@ mod tests {
         assert!(path.ends_with("outreach/acme.md"));
         assert_eq!(l.brief_path, "outreach/acme.md");
         assert_eq!(l.status, "sent");
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("---\nstatus: sent\n---\n\n# Acme AI — Outreach Brief"));
     }
 
     #[tokio::test]
@@ -398,6 +545,28 @@ mod tests {
         assert_eq!(
             clean_markdown("```python\nprint()\n```"),
             "```python\nprint()\n```\n"
+        );
+    }
+
+    #[test]
+    fn frontmatter_status_stamps_and_toggles_cleanly() {
+        let drafted = set_brief_frontmatter_status("# Acme\n\nBody.\n", "drafted", None);
+        assert_eq!(drafted, "---\nstatus: draft\n---\n\n# Acme\n\nBody.\n");
+
+        let sent = set_brief_frontmatter_status(&drafted, "sent", Some("2026-12-18"));
+        assert_eq!(
+            sent,
+            "---\nstatus: sent\nsent_date: 2026-12-18\n---\n\n# Acme\n\nBody.\n"
+        );
+
+        let back_to_draft = set_brief_frontmatter_status(&sent, "drafted", None);
+        assert_eq!(back_to_draft, "---\nstatus: draft\n---\n\n# Acme\n\nBody.\n");
+
+        let with_extra = "---\ncompany: Acme\nstatus: draft\n---\n\n# Acme\n";
+        let sent_extra = set_brief_frontmatter_status(with_extra, "sent", Some("2026-12-18"));
+        assert_eq!(
+            sent_extra,
+            "---\ncompany: Acme\nstatus: sent\nsent_date: 2026-12-18\n---\n\n# Acme\n"
         );
     }
 }

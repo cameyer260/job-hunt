@@ -2,7 +2,7 @@
 //! directly, so there is no in-memory state to drift from disk.
 
 use crate::models::{Application, OutreachLead, Posting, RunReport, SourceStatus};
-use crate::pipeline::{filter, normalize, simplify_import};
+use crate::pipeline::{filter, normalize, rank, simplify_import};
 use crate::web::AppState;
 use crate::{brief, contacts, health, storage};
 use axum::{
@@ -63,6 +63,10 @@ impl ApiError {
         Self::new(StatusCode::NOT_FOUND, message)
     }
 
+    fn conflict(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, message)
+    }
+
     fn internal(message: impl Into<String>) -> Self {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
@@ -91,7 +95,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/", get(|| async { Html(include_str!("ui.html")) }))
         .route("/api/postings", get(list_postings))
         .route("/api/postings/:id", patch(patch_posting))
-        .route("/api/outreach", get(list_outreach))
+        .route("/api/outreach", get(list_outreach).post(create_outreach))
         .route("/api/outreach/:id", patch(patch_outreach))
         .route("/api/outreach/:id/enrich", post(enrich_outreach))
         .route("/api/outreach/:id/brief", post(brief_outreach))
@@ -274,6 +278,158 @@ async fn list_outreach(State(state): AppStateRef) -> ApiResult<Vec<OutreachLead>
 }
 
 #[derive(Debug, Deserialize)]
+struct CreateOutreach {
+    company: String,
+    #[serde(default)]
+    website: String,
+    #[serde(default)]
+    city: String,
+    #[serde(default)]
+    stage_or_batch: String,
+    #[serde(default)]
+    team_size: String,
+    #[serde(default)]
+    signal: String,
+    #[serde(default)]
+    contact_name: String,
+    #[serde(default)]
+    contact_title: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default)]
+    linkedin: String,
+    #[serde(default)]
+    x: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    brief_content: Option<String>,
+    #[serde(default)]
+    create_brief: bool,
+}
+
+async fn create_outreach(
+    State(state): AppStateRef,
+    body: Result<Json<CreateOutreach>, JsonRejection>,
+) -> Result<(StatusCode, Json<OutreachLead>), ApiError> {
+    let Json(body) = body?;
+    let company = body.company.trim().to_string();
+    if company.is_empty() {
+        return Err(ApiError::bad_request("Company name is required"));
+    }
+    let status = match body.status.as_deref() {
+        Some(s) if !s.trim().is_empty() => validate_status(s, OUTREACH_STATUSES)?,
+        _ => "drafted".to_string(),
+    };
+    let website = body.website.trim().to_string();
+    let city = body.city.trim().to_string();
+    let email = body.email.trim().to_string();
+    let id = normalize::compute_lead_id(&company, &website);
+    let today_date = today();
+    let today_str = today_date.format("%Y-%m-%d").to_string();
+    let is_remote = city.to_ascii_lowercase().contains("remote");
+    let location_rank = rank::location_rank(&city, is_remote);
+
+    let (sent_date, follow_up_date) = if status == "sent" {
+        let follow_up = (today_date + chrono::Duration::days(FOLLOW_UP_DAYS))
+            .format("%Y-%m-%d")
+            .to_string();
+        (today_str.clone(), follow_up)
+    } else {
+        (String::new(), String::new())
+    };
+
+    let mut lead = OutreachLead {
+        id,
+        company: company.clone(),
+        website,
+        city,
+        location_rank,
+        stage_or_batch: body.stage_or_batch.trim().to_string(),
+        team_size: body.team_size.trim().to_string(),
+        signal: if body.signal.trim().is_empty() {
+            "Direct outreach".to_string()
+        } else {
+            body.signal.trim().to_string()
+        },
+        signal_date: today_str,
+        signal_score: 100.0,
+        source: "manual".to_string(),
+        yc_slug: String::new(),
+        contact_name: body.contact_name.trim().to_string(),
+        contact_title: body.contact_title.trim().to_string(),
+        email_confidence: if email.is_empty() {
+            String::new()
+        } else {
+            "manual".to_string()
+        },
+        email,
+        linkedin: body.linkedin.trim().to_string(),
+        x: body.x.trim().to_string(),
+        brief_path: String::new(),
+        status,
+        sent_date,
+        follow_up_date,
+        notes: body.notes.trim().to_string(),
+    };
+
+    let _guard = WRITE_LOCK.lock().await;
+    let data_dir = state.config.data_dir();
+    let mut leads = storage::read_outreach(&data_dir)?;
+    if leads.iter().any(|l| l.id == lead.id) {
+        return Err(ApiError::conflict(format!(
+            "An outreach lead for `{company}` already exists"
+        )));
+    }
+
+    let brief_text = body
+        .brief_content
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if brief_text.is_some() || body.create_brief {
+        let slug = brief::brief_slug(&lead);
+        let raw_md = match brief_text {
+            Some(text) => format!("{text}\n"),
+            None => default_manual_brief(&lead),
+        };
+        let sent_opt = (!lead.sent_date.is_empty()).then_some(lead.sent_date.as_str());
+        let stamped = brief::set_brief_frontmatter_status(&raw_md, &lead.status, sent_opt);
+        storage::write_brief_atomic(&data_dir, &slug, &stamped)?;
+        lead.brief_path = storage::brief_relative_path(&slug);
+    }
+
+    leads.push(lead.clone());
+    rank::sort_outreach(&mut leads);
+    storage::write_outreach(&data_dir, &leads)?;
+    Ok((StatusCode::CREATED, Json(lead)))
+}
+
+fn default_manual_brief(lead: &OutreachLead) -> String {
+    let mut s = format!("# {} — Outreach Brief\n\n## Contact\n", lead.company);
+    if !lead.contact_name.is_empty() {
+        s.push_str(&format!("- **Name:** {}", lead.contact_name));
+        if !lead.contact_title.is_empty() {
+            s.push_str(&format!(" ({})", lead.contact_title));
+        }
+        s.push('\n');
+    }
+    if !lead.email.is_empty() {
+        s.push_str(&format!("- **Email:** {}\n", lead.email));
+    }
+    if !lead.linkedin.is_empty() {
+        s.push_str(&format!("- **LinkedIn:** {}\n", lead.linkedin));
+    }
+    if !lead.notes.is_empty() {
+        s.push_str(&format!("\n## Notes\n{}\n", lead.notes));
+    }
+    s.push_str("\n## Cold Email\n\n");
+    s
+}
+
+#[derive(Debug, Deserialize)]
 struct OutreachPatch {
     status: Option<String>,
     notes: Option<String>,
@@ -315,6 +471,7 @@ async fn patch_outreach(
             *field = v;
         }
     };
+    let sent_date_changed = body.sent_date.is_some();
     set(&mut lead.notes, body.notes);
     set(&mut lead.sent_date, body.sent_date);
     set(&mut lead.follow_up_date, body.follow_up_date);
@@ -324,6 +481,7 @@ async fn patch_outreach(
     set(&mut lead.linkedin, body.linkedin);
     set(&mut lead.x, body.x);
 
+    let sync_brief = status.is_some() || sent_date_changed;
     if let Some(status) = status {
         let newly_sent = status == "sent" && !lead.status.eq_ignore_ascii_case("sent");
         lead.status = status;
@@ -339,6 +497,9 @@ async fn patch_outreach(
 
     let updated = lead.clone();
     storage::write_outreach(&data_dir, &leads)?;
+    if sync_brief {
+        brief::sync_brief_status(&data_dir, &updated)?;
+    }
     Ok(Json(updated))
 }
 

@@ -224,7 +224,10 @@ echo "# Sample brief"
         vec![lead.clone(), untouched]
     );
     let path = data.join(lead.brief_path);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Sample brief\n");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "---\nstatus: draft\n---\n\n# Sample brief\n"
+    );
     std::fs::write(&path, "Edited").unwrap();
     let repeat = cli(&dir)
         .arg("prepare")

@@ -129,6 +129,21 @@
   #preview pre { background: var(--bg); padding: 10px; border-radius: 6px; overflow: auto; }
   #preview code { background: var(--bg); padding: 0 4px; border-radius: 4px; }
   #preview blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 12px; color: var(--muted); }
+  .fm-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+  #modal { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(580px, calc(100% - 24px));
+    max-height: calc(100vh - 32px); overflow: auto; z-index: 12; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,.55); }
+  #modal-head { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  #modal-head h2 { font-size: 15px; margin: 0; flex: 1; }
+  #new-outreach-form { padding: 14px 16px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #new-outreach-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  #new-outreach-form label.full { grid-column: 1 / -1; }
+  #new-outreach-form label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
+  #new-outreach-form textarea { resize: vertical; min-height: 90px; font: 13px/1.45 ui-monospace, "JetBrains Mono", monospace; }
+  #new-outreach-form .modal-foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .btn-sent { border-color: #7a5a12; color: var(--yellow); }
+  .btn-draft { border-color: #5b4488; color: var(--purple); }
   [hidden] { display: none !important; }
 
   #toasts { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
@@ -205,17 +220,21 @@
       <input type="search" id="o-search" placeholder="Search company, city, signal, contact…" aria-label="Search outreach">
       <select id="o-status" aria-label="Status">
         <option value="all">Status: all</option>
+        <option value="active">My outreach (draft + sent)</option>
+        <option value="drafted">drafted (draft)</option>
+        <option value="sent_group">sent / followed up / replied</option>
         <option value="new">new</option>
         <option value="go">go</option>
-        <option value="drafted">drafted</option>
         <option value="sent">sent</option>
         <option value="followed_up">followed_up</option>
         <option value="replied">replied</option>
         <option value="skip">skip</option>
       </select>
-      <button id="prepare-go" class="primary" disabled title="Find missing contacts, then draft missing briefs for all startups marked go. Nothing is sent.">Prepare all go</button>
+      <button id="new-outreach-btn" class="primary">+ New Outreach</button>
+      <button id="prepare-go" disabled title="Find missing contacts, then draft missing briefs for all startups marked go. Nothing is sent.">Prepare all go</button>
       <span class="shown" id="o-shown"></span>
     </div>
+    <div class="track-bar" id="o-chips" role="group" aria-label="Filter outreach by stage"></div>
     <div id="o-table"></div>
   </section>
 
@@ -233,9 +252,62 @@
 </main>
 
 <div id="scrim" hidden></div>
+<div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div id="modal-head">
+    <h2 id="modal-title">New Outreach Record</h2>
+    <button type="button" id="close-modal" aria-label="Close">✕</button>
+  </div>
+  <form id="new-outreach-form">
+    <label>Company *
+      <input name="company" required placeholder="SimplyConvert">
+    </label>
+    <label>Status
+      <select name="status">
+        <option value="drafted" selected>draft (not sent yet)</option>
+        <option value="sent">sent</option>
+        <option value="go">go (queued for prepare)</option>
+        <option value="new">new</option>
+      </select>
+    </label>
+    <label>Website
+      <input name="website" placeholder="https://simplyconvert.com">
+    </label>
+    <label>City
+      <input name="city" placeholder="Edwardsville, IL">
+    </label>
+    <label>Contact name
+      <input name="contact_name" placeholder="HR / Marty Chrenka">
+    </label>
+    <label>Contact title
+      <input name="contact_title" placeholder="Co-founder / HR">
+    </label>
+    <label>Email
+      <input name="email" type="email" placeholder="hr@company.com">
+    </label>
+    <label>LinkedIn URL
+      <input name="linkedin" placeholder="https://linkedin.com/company/...">
+    </label>
+    <label class="full">Notes
+      <input name="notes" placeholder="Direct outreach via email, LinkedIn connection, etc.">
+    </label>
+    <label class="full check">
+      <input type="checkbox" name="create_brief" checked>
+      Create Markdown brief in <code>outreach/&lt;slug&gt;.md</code> with draft/sent frontmatter
+    </label>
+    <label class="full">Initial brief / draft email (optional)
+      <textarea name="brief_content" placeholder="Leave blank for a starter template, or paste your draft pitch / notes here…"></textarea>
+    </label>
+    <div class="modal-foot">
+      <button type="button" id="cancel-modal">Cancel</button>
+      <button type="submit" class="primary" id="submit-outreach">Create Outreach</button>
+    </div>
+  </form>
+</div>
 <aside id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="drawer-title">
   <div id="drawer-head">
     <h2 id="drawer-title">Brief</h2>
+    <span id="drawer-status" class="badge"></span>
+    <button id="drawer-toggle-sent" type="button"></button>
     <button id="preview-toggle">Preview</button>
     <button id="copy-email">Copy Email</button>
     <button class="primary" id="save-brief">Save</button>
@@ -258,9 +330,19 @@ const state = {
   busy: new Set(),          // "enrich:<id>" / "brief:<id>"
   hiddenPostings: new Set(), // session-only UI dismissals (cleared on refresh)
   selectedTracks: new Set(), // empty = show all tracks
-  brief: null,              // { slug, saved }
+  brief: null,              // { leadId, slug, saved }
 };
 const OUTREACH_STATUSES = ["new", "go", "skip", "drafted", "sent", "followed_up", "replied"];
+const isSentStatus = (s) => s === "sent" || s === "followed_up" || s === "replied";
+const isActiveOutreach = (l) => l.status === "drafted" || isSentStatus(l.status);
+const OUTREACH_CHIPS = [
+  { id: "all", label: "All", match: () => true },
+  { id: "active", label: "My Outreach", match: isActiveOutreach },
+  { id: "drafted", label: "Drafts", match: (l) => l.status === "drafted" },
+  { id: "sent_group", label: "Sent", match: (l) => isSentStatus(l.status) },
+  { id: "go", label: "Approved (go)", match: (l) => l.status === "go" },
+  { id: "new", label: "New", match: (l) => l.status === "new" },
+];
 const ROLE_TIERS = { 1: "SWE", 2: "Full Stack", 3: "FDE / Solutions", 4: "Specialty", 5: "Data Eng" };
 const ROLE_TRACKS = [
   { id: "swe", label: "Traditional SWE" },
@@ -332,10 +414,12 @@ function loadAll() {
 function renderCounts() {
   const open = state.postings.filter((p) => p.status === "new").length;
   const go = state.outreach.filter((l) => l.status === "go").length;
+  const drafts = state.outreach.filter((l) => l.status === "drafted").length;
+  const sent = state.outreach.filter((l) => isSentStatus(l.status)).length;
   $("prepare-go").disabled = state.preparing || state.busy.size > 0 || !go;
   if (!state.preparing) $("prepare-go").textContent = `Prepare all go (${go})`;
   $("counts").textContent =
-    `${open} new of ${state.postings.length} postings · ${state.outreach.length} leads (${go} go) · ${state.applications.length} applications`;
+    `${open} new of ${state.postings.length} postings · ${state.outreach.length} leads (${drafts} draft, ${sent} sent, ${go} go) · ${state.applications.length} applications`;
 }
 
 // ---------- health ----------
@@ -520,19 +604,37 @@ const render = {
 
   outreach() {
     const q = $("o-search").value, status = $("o-status").value;
-    const rows = state.outreach
-      .filter((l) => (status === "all" || l.status === status)
-        && matches(q, l.company, l.city, l.signal, l.stage_or_batch, l.contact_name, l.email))
+    const searched = state.outreach.filter((l) =>
+      matches(q, l.company, l.city, l.signal, l.stage_or_batch, l.contact_name, l.email, l.notes));
+    $("o-chips").innerHTML = `<span class="track-label">View:</span>`
+      + OUTREACH_CHIPS.map((c) => {
+          const cnt = searched.filter(c.match).length;
+          return `<button type="button" class="track-chip" data-ochip="${esc(c.id)}" aria-pressed="${status === c.id}">${esc(c.label)} <span class="cnt">${cnt}</span></button>`;
+        }).join("");
+    const matchesStatus = (l) => {
+      if (status === "all") return true;
+      if (status === "active") return isActiveOutreach(l);
+      if (status === "sent_group") return isSentStatus(l.status);
+      return l.status === status;
+    };
+    const rows = searched
+      .filter(matchesStatus)
       .sort((a, b) => b.signal_score - a.signal_score || a.location_rank - b.location_rank);
     const action = (l, kind, label) => {
       const busy = state.busy.has(`${kind}:${l.id}`);
       return `<button data-action="${kind}" ${busy || state.preparing ? "disabled" : ""}>${busy ? `<span class="spin"></span>` : ""}${label}</button>`;
     };
+    const toggleBtn = (l) => {
+      if (!(isActiveOutreach(l) || l.brief_path)) return "";
+      return isSentStatus(l.status)
+        ? `<button data-action="toggle-sent" class="btn-draft" title="Toggle back to draft">Mark Draft</button>`
+        : `<button data-action="toggle-sent" class="btn-sent" title="Mark as sent (sets sent date & updates brief)">Mark Sent</button>`;
+    };
     table("outreach",
       ["Score", "Company", "Stage / Batch", "Team", "Signal", "City", "Contact", "Status", "Notes", "Actions"],
       rows, (l) => `<tr data-id="${esc(l.id)}">
         <td><span class="badge ${l.signal_score >= 70 ? "score-hi" : l.signal_score >= 40 ? "score-mid" : ""}">${esc(Math.round(l.signal_score * 10) / 10)}</span></td>
-        <td><strong>${esc(l.company)}</strong><div class="sub">${link(l.website, "website ↗")}</div></td>
+        <td><strong>${esc(l.company)}</strong><div class="sub">${link(l.website, "website ↗")}${l.source === "manual" ? ` <span class="badge">manual</span>` : ""}</div></td>
         <td>${esc(l.stage_or_batch || "—")}</td>
         <td>${esc(l.team_size || "—")}</td>
         <td class="clip">${esc(l.signal)}<div class="sub">${esc(l.signal_date)}</div></td>
@@ -543,15 +645,17 @@ const render = {
           <div>${link(l.linkedin, "LinkedIn")} ${link(/^@?\w+$/.test(l.x) ? "https://x.com/" + l.x.replace("@", "") : l.x, "X")}</div></td>
         <td><select class="status s-${esc(l.status)}" data-field="status" aria-label="Status">
           ${OUTREACH_STATUSES.map((s) => `<option ${s === l.status ? "selected" : ""}>${s}</option>`).join("")}</select>
+          ${l.status === "drafted" ? `<div class="sub"><span class="badge s-drafted">DRAFT</span></div>` : ""}
           ${l.sent_date ? `<div class="sub nowrap">sent ${esc(l.sent_date)}</div>` : ""}
           ${l.follow_up_date ? `<div class="sub nowrap">follow up ${esc(l.follow_up_date)}</div>` : ""}</td>
         <td><input class="cell" data-field="notes" value="${esc(l.notes)}" placeholder="Add note…" aria-label="Notes"></td>
         <td><div class="actions">
+          ${toggleBtn(l)}
           ${action(l, "enrich", "Enrich")}
           ${action(l, "brief", "Brief")}
-          <button data-action="view">View/Edit Brief</button>
+          <button data-action="view">${l.brief_path ? "Open Brief" : "View/Edit Brief"}</button>
         </div></td></tr>`,
-      state.outreach.length ? "No leads match these filters." : "No leads yet. Run `job-hunt discover`.");
+      state.outreach.length ? "No leads match these filters." : "No leads yet. Run `job-hunt discover` or click + New Outreach.");
   },
 
   applications() {
@@ -604,8 +708,27 @@ async function patchLead(id, body) {
     // Note edits skip the re-render so focus is not yanked from wherever the user went next.
     if (body.status) render.outreach();
     renderCounts();
+    if (state.brief && state.brief.leadId === row.id) {
+      updateDrawerStatus(row);
+      if (body.status && $("editor").value === state.brief.saved) {
+        const res = await api("GET", "/api/briefs/" + encodeURIComponent(state.brief.slug)).catch(() => null);
+        if (res) {
+          state.brief.saved = res.content;
+          $("editor").value = res.content;
+          if (!$("preview").hidden) $("preview").innerHTML = markdown(res.content);
+        }
+      }
+    }
     toast(body.status ? `${row.company}: ${row.status}` : "Note saved");
-  } catch (e) { toast(e.message, "error"); render.outreach(); }
+    return row;
+  } catch (e) { toast(e.message, "error"); render.outreach(); return null; }
+}
+
+async function toggleLeadSent(lead) {
+  const next = isSentStatus(lead.status)
+    ? { status: "drafted", sent_date: "", follow_up_date: "" }
+    : { status: "sent" };
+  return patchLead(lead.id, next);
 }
 
 async function patchApplication(index, field, value) {
@@ -700,9 +823,18 @@ async function openBrief(lead) {
       e.status === 404 ? "warn" : "error");
   }
 }
+function updateDrawerStatus(lead) {
+  const badge = $("drawer-status"), toggle = $("drawer-toggle-sent");
+  const sent = isSentStatus(lead.status);
+  badge.textContent = sent ? (lead.status === "sent" ? "SENT" : lead.status.toUpperCase()) : "DRAFT";
+  badge.className = "badge " + (sent ? "s-sent" : "s-drafted");
+  toggle.textContent = sent ? "Mark Draft" : "Mark Sent";
+  toggle.className = sent ? "btn-draft" : "btn-sent";
+}
 function showDrawer(lead, slug, content) {
-  state.brief = { slug, saved: content };
+  state.brief = { leadId: lead.id, slug, saved: content };
   $("drawer-title").textContent = `${lead.company} — outreach/${slug}.md`;
+  updateDrawerStatus(lead);
   $("editor").value = content;
   setPreview(false);
   $("drawer").hidden = $("scrim").hidden = false;
@@ -711,7 +843,17 @@ function showDrawer(lead, slug, content) {
 function closeDrawer() {
   if (state.brief && $("editor").value !== state.brief.saved && !confirm("Discard unsaved changes to this brief?")) return;
   state.brief = null;
-  $("drawer").hidden = $("scrim").hidden = true;
+  $("drawer").hidden = true;
+  if ($("modal").hidden) $("scrim").hidden = true;
+}
+function openNewOutreachModal() {
+  $("new-outreach-form").reset();
+  $("modal").hidden = $("scrim").hidden = false;
+  $("new-outreach-form").querySelector('[name="company"]').focus();
+}
+function closeNewOutreachModal() {
+  $("modal").hidden = true;
+  if ($("drawer").hidden) $("scrim").hidden = true;
 }
 function setPreview(on) {
   $("preview").hidden = !on;
@@ -764,6 +906,21 @@ function markdown(src) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   let html = "", list = null, code = null, para = [];
+  const fmMatch = src.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (fmMatch) {
+    const pairs = fmMatch[1].split(/\r?\n/).map((l) => l.match(/^([^:]+):\s*(.*)$/)).filter(Boolean);
+    if (pairs.length) {
+      html += `<div class="fm-bar">${pairs.map(([, k, v]) => {
+        const key = k.trim().toLowerCase(), val = v.trim();
+        if (key === "status") {
+          const cls = isSentStatus(val) ? "s-sent" : "s-drafted";
+          return `<span class="badge ${cls}">${esc(val.toUpperCase())}</span>`;
+        }
+        return `<span class="sub">${esc(k.trim())}: <strong>${esc(val)}</strong></span>`;
+      }).join("")}</div>`;
+    }
+    src = src.slice(fmMatch[0].length);
+  }
   const flush = () => {
     if (para.length) { html += `<p>${para.map(inline).join("<br>")}</p>`; para = []; }
     if (list) { html += `</${list}>`; list = null; }
@@ -871,6 +1028,13 @@ $("p-table").addEventListener("click", (e) => {
 $("p-table").addEventListener("change", (e) => {
   if (e.target.dataset.field) patchPosting(e.target.closest("tr").dataset.id, { notes: e.target.value });
 });
+$("o-chips").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-ochip]");
+  if (!btn) return;
+  $("o-status").value = btn.dataset.ochip;
+  state.limit.outreach = PAGE;
+  render.outreach();
+});
 $("o-table").addEventListener("click", (e) => {
   const b = e.target.closest("[data-action]");
   if (!b) return;
@@ -878,11 +1042,47 @@ $("o-table").addEventListener("click", (e) => {
   const lead = state.outreach.find((l) => l.id === id);
   if (!lead) return;
   if (b.dataset.action === "view") openBrief(lead);
+  else if (b.dataset.action === "toggle-sent") toggleLeadSent(lead);
   else runLeadAction(b.dataset.action, lead);
 });
 $("o-table").addEventListener("change", (e) => {
   const field = e.target.dataset.field;
   if (field) patchLead(e.target.closest("tr").dataset.id, { [field]: e.target.value });
+});
+$("new-outreach-btn").addEventListener("click", openNewOutreachModal);
+$("close-modal").addEventListener("click", closeNewOutreachModal);
+$("cancel-modal").addEventListener("click", closeNewOutreachModal);
+$("new-outreach-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, btn = $("submit-outreach");
+  const fd = new FormData(form);
+  const payload = {
+    company: fd.get("company"),
+    status: fd.get("status"),
+    website: fd.get("website"),
+    city: fd.get("city"),
+    contact_name: fd.get("contact_name"),
+    contact_title: fd.get("contact_title"),
+    email: fd.get("email"),
+    linkedin: fd.get("linkedin"),
+    notes: fd.get("notes"),
+    create_brief: form.querySelector('[name="create_brief"]').checked,
+    brief_content: fd.get("brief_content") || undefined,
+  };
+  btn.disabled = true;
+  try {
+    const created = await api("POST", "/api/outreach", payload);
+    state.outreach.unshift(created);
+    closeNewOutreachModal();
+    render.outreach();
+    renderCounts();
+    toast(`Created outreach record for ${created.company} (${created.status})`);
+    if (created.brief_path) openBrief(created);
+  } catch (err) {
+    toast(err.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
 });
 $("a-table").addEventListener("change", (e) => {
   const field = e.target.dataset.field;
@@ -897,12 +1097,21 @@ dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("o
 dz.addEventListener("dragleave", () => dz.classList.remove("over"));
 dz.addEventListener("drop", (e) => { e.preventDefault(); dz.classList.remove("over"); upload(e.dataTransfer.files[0]); });
 
+$("drawer-toggle-sent").addEventListener("click", () => {
+  if (!state.brief) return;
+  const lead = state.outreach.find((l) => l.id === state.brief.leadId);
+  if (lead) toggleLeadSent(lead);
+});
 $("preview-toggle").addEventListener("click", () => setPreview($("preview").hidden));
 $("copy-email").addEventListener("click", copyEmail);
 $("save-brief").addEventListener("click", saveBrief);
 $("close-drawer").addEventListener("click", closeDrawer);
-$("scrim").addEventListener("click", closeDrawer);
+$("scrim").addEventListener("click", () => {
+  if (!$("modal").hidden) closeNewOutreachModal();
+  if (!$("drawer").hidden) closeDrawer();
+});
 document.addEventListener("keydown", (e) => {
+  if (!$("modal").hidden && e.key === "Escape") { closeNewOutreachModal(); return; }
   if ($("drawer").hidden) return;
   if (e.key === "Escape") closeDrawer();
   if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveBrief(); }

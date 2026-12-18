@@ -95,14 +95,18 @@ impl TestApp {
         (status, value)
     }
 
-    /// Request that must succeed.
-    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+    async fn request_json(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
         let mut req = Request::builder().method(method).uri(uri);
         if body.is_some() {
             req = req.header("content-type", "application/json");
         }
         let body = body.map_or_else(Body::empty, |v| Body::from(v.to_string()));
-        let (status, value) = self.json(req.body(body).unwrap()).await;
+        self.json(req.body(body).unwrap()).await
+    }
+
+    /// Request that must succeed.
+    async fn ok(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (status, value) = self.request_json(method, uri, body).await;
         assert_eq!(status, StatusCode::OK, "{method} {uri}: {value}");
         value
     }
@@ -289,7 +293,7 @@ async fn brief_generation_then_read_and_edit_preserve_markdown() {
     let res = app.ok("POST", "/api/outreach/l1/brief", None).await;
     assert_eq!(res["lead"]["status"], "drafted");
     assert_eq!(res["lead"]["brief_path"], "outreach/initech-labs.md");
-    let generated = format!("{BRIEF}\n");
+    let generated = format!("---\nstatus: draft\n---\n\n{BRIEF}\n");
     assert_eq!(res["brief_content"], generated);
 
     {
@@ -333,6 +337,74 @@ async fn brief_generation_then_read_and_edit_preserve_markdown() {
         .await;
     assert_eq!(forced["brief_content"], generated);
     assert_eq!(app.runner.calls.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn manual_outreach_create_and_draft_sent_toggle_sync_brief_frontmatter() {
+    let app = app();
+    let (status, created) = app
+        .request_json(
+            "POST",
+            "/api/outreach",
+            Some(json!({
+                "company": "SimplyConvert",
+                "website": "https://simplyconvert.com",
+                "city": "Edwardsville, IL",
+                "email": "HR@simplyconvert.com",
+                "create_brief": true,
+                "brief_content": "# SimplyConvert — Outreach Brief\n\n## Cold Email\nHi team."
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    assert_eq!(created["status"], "drafted");
+    assert_eq!(created["source"], "manual");
+    assert_eq!(created["location_rank"], 3);
+    assert_eq!(created["brief_path"], "outreach/simplyconvert.md");
+
+    let id = created["id"].as_str().unwrap();
+    let path = app.data.join("outreach/simplyconvert.md");
+    let content = fs::read_to_string(&path).unwrap();
+    assert!(content.starts_with("---\nstatus: draft\n---\n\n# SimplyConvert"));
+
+    // Duplicate company returns 409 Conflict.
+    let (dup_status, _) = app
+        .request_json(
+            "POST",
+            "/api/outreach",
+            Some(json!({ "company": "SimplyConvert" })),
+        )
+        .await;
+    assert_eq!(dup_status, StatusCode::CONFLICT);
+
+    // Marking sent updates outreach.csv and syncs brief frontmatter to status: sent + sent_date.
+    let sent = app
+        .ok(
+            "PATCH",
+            &format!("/api/outreach/{id}"),
+            Some(json!({ "status": "sent" })),
+        )
+        .await;
+    assert_eq!(sent["status"], "sent");
+    assert_eq!(sent["sent_date"], today());
+    let sent_md = fs::read_to_string(&path).unwrap();
+    assert!(
+        sent_md.starts_with(&format!("---\nstatus: sent\nsent_date: {}\n---\n\n", today())),
+        "{sent_md}"
+    );
+
+    // Toggling back to draft clears dates and flips frontmatter back to status: draft.
+    let draft_again = app
+        .ok(
+            "PATCH",
+            &format!("/api/outreach/{id}"),
+            Some(json!({ "status": "drafted", "sent_date": "", "follow_up_date": "" })),
+        )
+        .await;
+    assert_eq!(draft_again["status"], "drafted");
+    assert_eq!(draft_again["sent_date"], "");
+    let draft_md = fs::read_to_string(&path).unwrap();
+    assert!(draft_md.starts_with("---\nstatus: draft\n---\n\n# SimplyConvert"), "{draft_md}");
 }
 
 fn assert_counts(summary: &Value, added: u64, duplicates: u64) {
