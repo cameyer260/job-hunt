@@ -644,6 +644,25 @@ async fn getro_page(
     Ok(json["results"].take())
 }
 
+/// Record one Getro search page and return true when another is needed. `Pages`
+/// decides where the list ends, allowing for jobs that expire mid-scan, so any
+/// short page before that end is truncation.
+fn push_getro_page(
+    pages: &mut Pages,
+    rows: Vec<RawPosting>,
+    raw_count: usize,
+    total: Option<usize>,
+) -> bool {
+    if !pages.push(rows, raw_count, total) {
+        return false;
+    }
+    if raw_count != GETRO_SIZE {
+        pages.interrupted("unexpected Getro page size");
+        return false;
+    }
+    true
+}
+
 async fn load_getro(http: &HttpClient, board: &GetroBoardConfig) -> Result<BoardData, BoardError> {
     let resp = http
         .get_cached(&board.url)
@@ -700,11 +719,7 @@ async fn load_getro(http: &HttpClient, board: &GetroBoardConfig) -> Result<Board
             push_company(&mut companies, &mut seen, m);
         }
         pages.warnings.extend(warnings);
-        if !pages.push(rows, jobs.len(), total) {
-            break;
-        }
-        if jobs.len() != GETRO_SIZE {
-            pages.interrupted("unexpected Getro page size");
+        if !push_getro_page(&mut pages, rows, jobs.len(), total) {
             break;
         }
         if page % 50 == 0 {
@@ -1376,5 +1391,99 @@ mod tests {
         assert_eq!(pages.offset, 6);
         assert_eq!(pages.rows.len(), 6);
         assert!(pages.seen(&jobs(&[4])[0]));
+    }
+
+    /// Replay `load_getro`'s paging: `serve(offset)` returns the IDs and count Getro sends.
+    fn replay_getro(mut serve: impl FnMut(usize) -> (Vec<usize>, usize)) -> Pages {
+        let mut pages = Pages::default();
+        loop {
+            let (ids, count) = serve(pages.offset);
+            let rows: Vec<RawPosting> = ids
+                .iter()
+                .map(|id| RawPosting {
+                    source_id: Some(id.to_string()),
+                    ..Default::default()
+                })
+                .collect();
+            let raw = rows.len();
+            if !push_getro_page(&mut pages, rows, raw, Some(count)) {
+                return pages;
+            }
+        }
+    }
+
+    /// Serve a live list `n` long from `offset`.
+    fn getro_window(offset: usize, n: usize) -> (Vec<usize>, usize) {
+        ((offset..n.min(offset + GETRO_SIZE)).collect(), n)
+    }
+
+    #[tokio::test]
+    async fn getro_job_expiring_mid_scan_is_a_clean_ok() {
+        // The Accel incident: 17697 jobs on page one, one not yet fetched expires
+        // mid-scan, and the 354th page (offset 17650) returns the last 46 of 17696.
+        let mut live: Vec<usize> = (0..17697).collect();
+        let pages = replay_getro(|offset| {
+            if offset == 10_000 {
+                live.remove(17_000);
+            }
+            let ids = live.iter().skip(offset).take(GETRO_SIZE).copied().collect();
+            (ids, live.len())
+        });
+        assert!(pages.warnings.is_empty(), "{:?}", pages.warnings);
+        assert_eq!((pages.offset, pages.rows.len()), (17696, 17696));
+
+        let (jobs, _, result) = run_board(
+            "getro:Accel".into(),
+            async move { Ok((pages.rows, Vec::new(), pages.warnings)) }.boxed(),
+        )
+        .await;
+        assert_eq!(jobs.len(), 17696);
+        assert_eq!(result.status, SourceStatus::Ok);
+        assert!(result.warnings.is_empty());
+    }
+
+    #[tokio::test]
+    async fn getro_truncation_and_large_count_drops_stay_partial() {
+        let truncated = [
+            // A short page mid-board, count unchanged.
+            replay_getro(|offset| {
+                let (mut ids, n) = getro_window(offset, 1000);
+                if offset == 500 {
+                    ids.truncate(20);
+                }
+                (ids, n)
+            }),
+            // The last page one short, but the count never fell to explain it.
+            replay_getro(|offset| {
+                let (mut ids, n) = getro_window(offset, 1000);
+                if offset == 950 {
+                    ids.pop();
+                }
+                (ids, n)
+            }),
+            // The count collapses mid-board: far more than expiry (tolerance 10 of 1000).
+            replay_getro(|offset| getro_window(offset, if offset < 500 { 1000 } else { 520 })),
+        ];
+        for pages in truncated {
+            assert!(pages.offset < 1000);
+            assert_eq!(pages.warnings.len(), 1);
+            assert!(pages.warnings[0].contains("unexpected Getro page size"));
+            let (_, _, result) = run_board(
+                "getro:Accel".into(),
+                async move { Ok((pages.rows, Vec::new(), pages.warnings)) }.boxed(),
+            )
+            .await;
+            assert_eq!(result.status, SourceStatus::Partial);
+        }
+
+        // An empty page mid-board is truncation, not a short end.
+        let pages = replay_getro(|offset| {
+            if offset == 500 {
+                (Vec::new(), 1000)
+            } else {
+                getro_window(offset, 1000)
+            }
+        });
+        assert!(pages.warnings[0].contains("empty or repeated page"));
     }
 }
