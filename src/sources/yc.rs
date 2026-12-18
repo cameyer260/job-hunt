@@ -139,8 +139,10 @@ fn is_software_relevant(co: &YcCompany) -> bool {
         Regex::new(r"(?i)\b(biotech|biotechnology|therapeutics|pharma|pharmaceuticals?|drug discovery|medical devices?|diagnostics|hard ?ware|semiconductors?|agriculture|food and beverage|consumer goods|apparel|cosmetics)\b")
             .unwrap()
     });
+    // Overrides PHYSICAL so cyber / cloud / infra / enterprise-systems / data startups serving
+    // physical, industrial, or energy domains are kept for every target track.
     static SOFTWARE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(software|saas|ai|artificial intelligence|machine learning|platform|developer tools|developers?|api|apps?|data|cloud)\b")
+        Regex::new(r"(?i)\b(software|saas|ai|artificial intelligence|machine learning|platform|developer tools|developers?|api|apps?|data|cloud|security|cybersecurity|devops|infrastructure|data cent(?:er|re)s?|enterprise|erp|analytics|observability|networking|identity)\b")
             .unwrap()
     });
     let text = format!(
@@ -160,7 +162,7 @@ fn is_pure_software_ai_yc(co: &YcCompany) -> bool {
             .unwrap()
     });
     static PURE_SW: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(b2b|saas|developer tools|ai|artificial intelligence|engineering, product and design|infrastructure|security|cloud|data|api|analytics|devops)\b")
+        Regex::new(r"(?i)\b(b2b|saas|developer tools|ai|artificial intelligence|engineering, product and design|infrastructure|security|cybersecurity|cloud|data|api|analytics|devops|observability|identity|networking|enterprise|erp)\b")
             .unwrap()
     });
     let text = format!(
@@ -669,5 +671,76 @@ mod tests {
         assert_eq!(m.founders.len(), 2);
         assert_eq!(m.founders[0].x.as_deref(), Some("x.com/jane"));
         assert_eq!(m.website.as_deref(), Some("https://a.com"));
+    }
+
+    fn company(industry: &str, subindustry: &str, tags: &[&str], one_liner: &str) -> YcCompany {
+        YcCompany {
+            name: "Co".into(),
+            industry: industry.into(),
+            subindustry: subindustry.into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            one_liner: one_liner.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn keeps_cyber_cloud_infra_startups_in_physical_domains() {
+        for co in [
+            company("Industrials", "Industrials -> Energy", &["Hardware", "Cybersecurity"], "Protects power-grid substations from intrusions"),
+            company("", "", &["Hardware"], "Observability and DevOps for GPU server racks"),
+            company("", "Semiconductors", &[], "Infrastructure-as-code for chip fab networking"),
+            company("", "", &["Hardware", "Identity"], "Passwordless keys for factory floors"),
+            company("Industrials", "", &["Hardware"], "ERP for contract manufacturers"),
+            company("", "", &["Hardware"], "Liquid cooling controls for data centres"),
+            company("", "", &["Hardware"], "Enterprise fleet security for rugged tablets"),
+            company("", "", &["Hardware"], "Production analytics for CNC shops"),
+        ] {
+            assert!(is_software_relevant(&co), "{co:?}");
+        }
+        // Wet-lab / physical-only companies with no software signal are still dropped.
+        assert!(!is_software_relevant(&company(
+            "Healthcare",
+            "Healthcare -> Therapeutics",
+            &["Biotech"],
+            "Gene therapies for rare diseases"
+        )));
+        assert!(!is_software_relevant(&company("", "", &["Hardware"], "Ergonomic office chairs")));
+    }
+
+    #[test]
+    fn pure_software_flag_covers_security_and_infra_tracks() {
+        for co in [
+            company("", "", &["Cybersecurity"], "Identity threat detection"),
+            company("", "", &["Observability"], "Tracing for Kubernetes clusters"),
+            company("", "", &["ERP"], "Close-the-books automation"),
+            company("", "", &["Networking"], "Zero-trust mesh for remote teams"),
+        ] {
+            assert!(is_pure_software_ai_yc(&co), "{co:?}");
+        }
+        // Adjacent-industry security startups are kept but not boosted as pure software.
+        assert!(!is_pure_software_ai_yc(&company(
+            "Industrials",
+            "Industrials -> Energy",
+            &["Cybersecurity"],
+            "Grid intrusion detection"
+        )));
+    }
+
+    #[test]
+    fn recent_leads_keep_cyber_hardware_startup() {
+        let snapshot = r#"[
+          {"name":"GridShield","slug":"gridshield","all_locations":"Austin, TX, USA","industry":"Industrials",
+           "tags":["Hardware","Cybersecurity"],"one_liner":"OT intrusion detection for substations",
+           "team_size":15,"batch":"W25","status":"Active"},
+          {"name":"ChairCo","slug":"chairco","all_locations":"Austin, TX, USA","tags":["Hardware"],
+           "one_liner":"Ergonomic office chairs","team_size":15,"batch":"W25","status":"Active"}
+        ]"#;
+        let leads = YcIndex::from_json(snapshot)
+            .unwrap()
+            .recent_leads(&FiltersConfig::default());
+        assert_eq!(leads.len(), 1);
+        assert_eq!(leads[0].company, "GridShield");
+        assert_eq!(leads[0].sw_ai_focus, Some(false));
     }
 }

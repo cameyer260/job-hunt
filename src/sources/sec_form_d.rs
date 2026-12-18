@@ -282,11 +282,12 @@ fn has_tech_name_hint(name: &str) -> bool {
     WORDS.is_match(name) || AI_SUFFIX.is_match(name)
 }
 
-/// Stronger software hint, required for health-care issuers.
+/// Stronger software hint, required for health-care issuers. Covers every target track
+/// (SWE, cloud / DevOps / infra, cybersecurity, enterprise systems, data).
 fn has_software_name_hint(name: &str) -> bool {
     static WORDS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)(\b(ai|software|data|analytics|digital|cloud|platforms?|tech|technologies|intelligence|saas|apps?)\b|\.(ai|io)\b)",
+            r"(?i)(\b(ai|software|data|analytics|digital|cloud|platforms?|tech|technologies|intelligence|saas|apps?|cyber\w*|security|infra|infrastructure|devops|enterprise|networks?)\b|\.(ai|io)\b)",
         )
         .unwrap()
     });
@@ -806,6 +807,42 @@ mod tests {
             ("Trustworthy Data Inc", "Other Technology"),
         ] {
             assert!(target(&filing(name, industry, Some(5_000_000))), "{name}");
+        }
+    }
+
+    #[test]
+    fn keeps_cyber_cloud_enterprise_issuers() {
+        let names = [
+            "Ironclad Cyber, Inc.",
+            "Halo Cybersecurity LLC",
+            "Cyberwall Labs LLC",
+            "Bastion Security LLC",
+            "Northwind Infra LLC",
+            "Northwind Infrastructure LLC",
+            "Stackline DevOps LLC",
+            "Meridian Enterprise LLC",
+            "Lattice Networks LLC",
+            "Relay Network LLC",
+            "Stratus Cloud LLC",
+        ];
+        for name in names {
+            assert!(has_software_name_hint(name), "{name}");
+            // LLCs in health-care categories need the stronger software hint to be kept.
+            let llc = FormDFiling {
+                entity_type: "Limited Liability Company".into(),
+                ..filing(name, "Other Health Care", Some(5_000_000))
+            };
+            assert!(target(&llc), "{name}");
+            // Track-relevant names also earn the pure software ranking flag.
+            let lead = to_lead(&filing(name, "Other Technology", Some(5_000_000)));
+            assert_eq!(lead.sw_ai_focus, Some(true), "{name}");
+        }
+        for name in ["Mercy Health LLC", "Acme Medical Security LLC", "Bayview Enterprises LLC"] {
+            let llc = FormDFiling {
+                entity_type: "Limited Liability Company".into(),
+                ..filing(name, "Other Health Care", Some(5_000_000))
+            };
+            assert!(!target(&llc), "{name}");
         }
     }
 

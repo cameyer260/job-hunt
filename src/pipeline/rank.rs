@@ -280,8 +280,10 @@ pub fn compute_signal_score(lead: &RawStartupLead, today: NaiveDate) -> f64 {
     (best * 10.0).round() / 10.0
 }
 
+/// Pure-tech signal across every target track (SWE, cloud / DevOps / infra & data center,
+/// cybersecurity, enterprise systems / ERP, data / analytics). Matched against lowercased text.
 static SW_AI_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(ai|a\.i\.|llm|agents?|agentic|software|saas|developer tools?|devtools?|api|cloud|infrastructure|data platform|cybersecurity|security|machine learning|mlops|coding|code|analytics|automation platform)\b")
+    re(r"\b(ai|a\.i\.|llm|agents?|agentic|software|saas|developer tools?|devtools?|api|cloud|infrastructure|data platform|cybersecurity|security|machine learning|mlops|coding|code|analytics|automation platform|devops|enterprise|erp|observability|identity|networking|data cent(?:er|re)s?)\b")
 });
 static NON_PURE_SW_TEXT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(other health care|health care|biotech|robotics|hardware|aerospace|satellite|energy|climate|logistics|manufacturing|motors?|medical|clinical|defense hardware)\b")
@@ -628,5 +630,35 @@ mod tests {
             compute_signal_score(&pure_ai, today)
                 > compute_signal_score(&adjacent_healthtech, today)
         );
+    }
+
+    #[test]
+    fn multi_track_text_earns_pure_tech_boost() {
+        let today = d("2026-12-10");
+        let lead = |description: &str| RawStartupLead {
+            company: "Acme".into(),
+            stage_or_batch: "Seed".into(),
+            signal: "HN Who is Hiring".into(),
+            signal_date: Some(d("2026-12-08")),
+            description: Some(description.into()),
+            ..Default::default()
+        };
+        let baseline = compute_signal_score(&lead("Builds furniture for offices"), today);
+        for description in [
+            "DevOps tooling for regulated teams",
+            "Enterprise workflow suite for mid-market finance teams",
+            "Modern ERP for distributors",
+            "Observability for GPU clusters",
+            "Identity governance for contractors",
+            "Zero-trust networking for branch offices",
+            "Data center capacity planning",
+            "Liquid cooling controls for data centres",
+        ] {
+            let l = lead(description);
+            assert!(is_software_ai_focused(&l), "{description}");
+            assert!(compute_signal_score(&l, today) > baseline, "{description}");
+        }
+        // Adjacent-industry text still blocks the boost.
+        assert!(!is_software_ai_focused(&lead("Data center energy procurement")));
     }
 }

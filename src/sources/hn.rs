@@ -90,13 +90,24 @@ fn item_url(id: &str) -> String {
 static INTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(interns?|internships?|co-?op)\b").unwrap());
 
+/// Role / technology words for every target track: SWE, Forward-Deployed / Implementation,
+/// Sales / Solutions Engineering, Cloud / DevOps / Infrastructure, Cybersecurity, Enterprise
+/// Systems / ERP, and Data / Analytics Engineering.
+static TECH_SIGNAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(engineers?|engineering|software|developers?|full[- ]?stack|swe|devops|cloud|security|cybersecurity|sre|site reliability|infrastructure|solutions|forward[- ]deployed|fde|data engineers?|data engineering|analytics|salesforce|sap|workday|enterprise|platform|observability)\b")
+        .unwrap()
+});
+
 pub fn is_wih_startup_candidate(comment_text: &str) -> bool {
     static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(engineers?|engineering|software|developers?|full[- ]?stack|swe|interns?|internships?|startup|seed|series a|yc|y combinator|remote|sf|san francisco|nyc|new york)\b")
+        Regex::new(r"(?i)\b(interns?|internships?|startup|seed|series a|yc|y combinator|remote|sf|san francisco|nyc|new york)\b")
             .unwrap()
     });
+    // A bare "architect" (Solutions / Cloud Architect) is an entry-reachable track title, so
+    // only chief / enterprise architects count as senior on their own.
     static SENIOR: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(senior|sr\.|staff|principal|director|architect)\b").unwrap()
+        Regex::new(r"(?i)\b(senior|sr|staff|principal|director|chief architect|enterprise architect)\b")
+            .unwrap()
     });
     static EARLY_FRIENDLY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(interns?|internships?|junior|new grads?|entry[- ]level|all levels|startup|seed|series [ab]|yc|y combinator|founding)\b")
@@ -108,7 +119,8 @@ pub fn is_wih_startup_candidate(comment_text: &str) -> bool {
     });
 
     let text = plain_text(comment_text);
-    if !RELEVANT.is_match(&text) || text.to_uppercase().starts_with("SEEKING ") {
+    let relevant = TECH_SIGNAL.is_match(&text) || RELEVANT.is_match(&text);
+    if !relevant || text.to_uppercase().starts_with("SEEKING ") {
         return false;
     }
     let senior_enterprise =
@@ -222,7 +234,7 @@ fn show_lead(hit: &HnHit) -> Option<RawStartupLead> {
             .unwrap()
     });
     static SIGNAL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(platform|api|sdk|developers?|dev ?tools?|infrastructure|saas|ai|agents?|database|observability|deploy|workflows?|automation|teams|startup)\b")
+        Regex::new(r"(?i)\b(platform|api|sdk|developers?|dev ?tools?|infrastructure|saas|ai|agents?|database|observability|deploy|workflows?|automation|teams|startup|cloud|devops|sre|security|cybersecurity|analytics|data pipelines?|erp)\b")
             .unwrap()
     });
     let url = hit.url.clone().filter(|u| is_company_url(u))?;
@@ -551,6 +563,65 @@ mod tests {
         ));
         assert!(!is_wih_startup_candidate("Great thread, thanks!"));
         assert!(!is_wih_startup_candidate("SEEKING WORK | Remote software developer"));
+    }
+
+    #[test]
+    fn wih_prefilter_keeps_every_target_track() {
+        for (track, post) in [
+            ("cloud/devops", "Nimbus | Cloud / DevOps Analyst | Austin, TX | Onsite"),
+            ("sre", "Stackyard | Site Reliability (SRE) roles | Denver, CO"),
+            ("cybersecurity", "Sentinel | SOC Analyst, Cybersecurity | Washington, DC"),
+            ("security", "Bastion | Security Operations | Chicago, IL"),
+            ("solutions architect", "Relay | Solutions Architect | Chicago, IL<p>We sell to enterprise customers."),
+            ("cloud architect", "Skyward | Cloud Architect | Dallas, TX<p>Enterprise migrations."),
+            ("forward deployed", "Palisade | Forward Deployed Strategist | Washington, DC"),
+            ("fde", "Gantry | FDE | Boston, MA"),
+            ("data engineering", "Ledger | Data Engineer (dbt, Snowflake) | Boston, MA"),
+            ("analytics", "Quanta | Analytics & BI | Atlanta, GA"),
+            ("enterprise systems", "Orbit | Salesforce / Workday Admin | Columbus, OH"),
+            ("erp", "Kiln | SAP Consultant | Houston, TX"),
+            ("platform", "Mesh | Platform & Observability | Seattle, WA"),
+        ] {
+            assert!(is_wih_startup_candidate(post), "{track}: {post}");
+        }
+    }
+
+    #[test]
+    fn wih_prefilter_senior_architects_and_abbreviations() {
+        // Bare "architect" titles are no longer treated as senior, even at enterprise-y posts.
+        assert!(is_wih_startup_candidate(
+            "Relay | Solutions Architect | Fortune 500 customers | Remote"
+        ));
+        // Chief / enterprise / senior architects still are.
+        for post in [
+            "MegaCorp | Chief Architect | Fortune 500 enterprise | Ohio",
+            "MegaCorp | Enterprise Architect (Cloud) | publicly traded | Ohio",
+            "MegaCorp | Senior Cloud Architect | NYSE-listed enterprise | Ohio",
+            "MegaCorp | Sr. DevOps Engineer | Fortune 500 enterprise | Ohio",
+        ] {
+            assert!(!is_wih_startup_candidate(post), "{post}");
+        }
+        // Early-friendly startup context still overrides seniority.
+        assert!(is_wih_startup_candidate(
+            "Acme (YC W25) | Principal Security Engineer, interns welcome | enterprise SaaS"
+        ));
+    }
+
+    #[test]
+    fn show_hn_accepts_multi_track_products() {
+        let hit = |title: &str| HnHit {
+            object_id: "9".into(),
+            title: Some(title.into()),
+            url: Some("https://example.dev".into()),
+            ..Default::default()
+        };
+        for title in [
+            "Show HN: Kestrel – Open-source cloud security posture scanner",
+            "Show HN: Tally – Self-hosted product analytics in one binary",
+            "Show HN: Pipewise – Declarative data pipelines for Postgres and S3",
+        ] {
+            assert!(show_lead(&hit(title)).is_some(), "{title}");
+        }
     }
 
     #[test]
