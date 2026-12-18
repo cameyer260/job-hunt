@@ -7,9 +7,43 @@ use chrono::NaiveDate;
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// High-level role track used for UI toggles and resume tailoring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RoleTrack {
+    /// Traditional SWE / Full Stack / Backend / Frontend / Mobile / AI Eng / general software.
+    Swe,
+    /// Forward Deployed Engineer (FDE) / Implementation / Software Integration Engineer.
+    Fde,
+    /// Sales Engineer / Solutions Engineer / Solutions Architect / Pre-Sales / Customer Engineer.
+    Solutions,
+    /// Cloud / DevOps / SRE / Infrastructure / Platform / Data Center Ops.
+    CloudDevops,
+    /// Cybersecurity / Security Engineer / AppSec / InfoSec / SOC Analyst / GRC.
+    Cybersecurity,
+    /// Enterprise Systems / Integration (SAP, Salesforce, Workday, Oracle, ServiceNow, ERP).
+    Enterprise,
+    /// Data Engineer / Analytics Engineer / Data Platform / Pipelines / Warehouse.
+    DataEng,
+}
+
+impl RoleTrack {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            RoleTrack::Swe => "swe",
+            RoleTrack::Fde => "fde",
+            RoleTrack::Solutions => "solutions",
+            RoleTrack::CloudDevops => "cloud_devops",
+            RoleTrack::Cybersecurity => "cybersecurity",
+            RoleTrack::Enterprise => "enterprise",
+            RoleTrack::DataEng => "data_eng",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilteredPostingMeta {
     pub role_tier: u8,
+    pub role_track: RoleTrack,
     pub normalized_seasons: Vec<String>,
     pub remote: bool,
 }
@@ -33,7 +67,7 @@ pub fn filter_posting(raw: &RawPosting, filters: &FiltersConfig) -> Option<Filte
     if !passes_level_and_degree(&raw.title, &raw.degrees, raw.source_is_internship) {
         return None;
     }
-    let role_tier = classify_role_tier(&raw.title, raw.category.as_deref())?;
+    let (role_tier, role_track) = classify_role(&raw.title, raw.category.as_deref())?;
     let normalized_seasons = filter_seasons(
         &raw.seasons,
         &raw.title,
@@ -44,6 +78,7 @@ pub fn filter_posting(raw: &RawPosting, filters: &FiltersConfig) -> Option<Filte
     let remote = detect_remote(&raw.locations, &raw.title, raw.remote);
     Some(FilteredPostingMeta {
         role_tier,
+        role_track,
         normalized_seasons,
         remote,
     })
@@ -61,14 +96,14 @@ static QA_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// IT-support roles that are never software engineering, even with "infrastructure" in them.
+/// IT-helpdesk / desktop-support roles that are never target engineering or infrastructure roles.
 static IT_HARD_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(it (support|infrastructure|help ?desk|technician|operations|services|specialist)|help ?desk|service desk|desktop support)\b",
+        r"\b(it (support|help ?desk|technician|services|specialist)|help ?desk|service desk|desktop support)\b",
     )
 });
 
-/// Core SWE titles: the only override for role-noun exclusions and for the Hardware / Product /
+/// Core SWE titles: the strongest override for role-noun exclusions and for the Hardware / Product /
 /// Quant category gates.
 static EXPLICIT_CORE: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -76,19 +111,42 @@ static EXPLICIT_CORE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Explicit SWE-family signals that override the *domain* exclusion lists below
+/// Explicit SWE-family signals that override soft domain exclusion lists
 /// ("Software Engineer Intern, Machine Learning" stays; "Machine Learning Engineer" goes).
 static EXPLICIT_KEEP: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(software (engineer|engineering|developer|development|intern|internship|co op|coop)|full stack|forward deployed|programmer|backend|frontend|infra|infrastructure|devops|site reliability|security (engineer|engineering|software)|application security|appsec|data (engineer|engineering)|analytics engineer(ing)?|platform (engineer|engineering)|ai (software |product )?engineer(ing)?|ai (developer|development)|applied ai|gen ?ai engineer|generative ai engineer|llms? engineer|web (design )?(developer|development|engineer)|ux engineer(ing)?)\b",
+        r"\b(software (engineer|engineering|developer|development|intern|internship|co op|coop)|full stack|forward deployed|programmer|backend|frontend|infra|infrastructure|devops|devsecops|site reliability|security (engineer|engineering|software)|application security|appsec|data (engineer|engineering)|analytics engineer(ing)?|business intelligence engineer(ing)?|bi engineer(ing)?|platform (engineer|engineering)|ai (software |product )?engineer(ing)?|ai (developer|development)|applied ai|gen ?ai engineer|generative ai engineer|llms? engineer|web (design )?(developer|development|engineer)|ux engineer(ing)?)\b",
     )
 });
 
-/// What the person *is* (Researcher, Scientist, Analyst, Designer, ...). Only a core SWE title
-/// overrides these, so "Student Researcher - AI Infrastructure" and "SRE Metrics Analyst" go.
+/// Pure research / scientist roles: only overridden by core SWE titles.
+static RESEARCH_ROLE_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(researchers?|research (intern|internship|assistant|associate|scientist|engineer|fellow)|scientists?|statistician)\b",
+    )
+});
+
+/// Non-engineering role nouns (Analyst, Designer, Manager, Consultant, Technician, ...).
+/// Overridden by core SWE, bank tech analyst programs, or specific non-SWE target tracks
+/// (e.g. SOC Analyst, GRC Analyst, SAP/Workday Consultant, Data Center Technician).
 static ROLE_NOUN_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(researchers?|research (intern|internship|assistant|associate|scientist|engineer|fellow)|scientists?|statistician|analysts?|designers?|managers?|assistants?|technicians?|recruiters?|accountants?|traders?|consultants?|writers?|editors?|tutors?|teachers?|instructors?|artists?|animators?|clerks?|receptionists?|paralegals?|counsel|actuary|economists?|pharmacists?|nurses?|operators?)\b",
+        r"\b(analysts?|designers?|managers?|assistants?|technicians?|recruiters?|accountants?|traders?|consultants?|writers?|editors?|tutors?|teachers?|instructors?|artists?|animators?|clerks?|receptionists?|paralegals?|counsel|actuary|economists?|pharmacists?|nurses?|operators?)\b",
+    )
+});
+
+/// Role nouns that are never overridden even by non-SWE target tracks (e.g. "Salesforce Recruiter").
+static HARD_NON_TECH_NOUN: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(designers?|managers?|assistants?|recruiters?|accountants?|traders?|writers?|editors?|tutors?|teachers?|instructors?|artists?|animators?|clerks?|receptionists?|paralegals?|counsel|actuary|economists?|pharmacists?|nurses?)\b",
+    )
+});
+
+/// Non-technical business functions that stay dropped even if a vendor name like Salesforce,
+/// Workday, SAP, or Oracle appears in the title.
+static HARD_NON_TECH_FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(marketing|hr|human resources|people (ops|operations|team)|recruit(ing|ment)|legal|product manag(er|ement)|product owner|associate product|apm|program manag(er|ement)|technical program|tpm|project manag(er|ement)|(product|ux|ui|graphic|visual|interaction|industrial|game|motion|brand) design|design intern|public relations|communications?|sales (rep|representative|development|enablement|operations|strategy|and trading)|account (manager|executive)|finance intern|financial analyst)\b",
     )
 });
 
@@ -100,7 +158,7 @@ static TECH_ANALYST: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-/// Domain exclusions (overridden by `EXPLICIT_KEEP`).
+/// Domain exclusions (overridden by `EXPLICIT_KEEP` or matching target non-SWE tracks).
 static ML_RESEARCH_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"\b(machine learning|deep learning|nlp|natural language|computer vision|reinforcement learning|perception|mlops|research|data science|applied science|quant(itative)? (research(er)?|trad(er|ing)|analyst|strategist)|trading|statistics)\b",
@@ -109,7 +167,7 @@ static ML_RESEARCH_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
 
 static IT_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(^it\b|\b(it (intern|internship|analyst)|tech(nical)? support|support (engineer|specialist|technician|analyst|intern)|customer support|sys ?admin|system administrator|systems administrator|information technology|information systems|network (engineer|administrator|admin|technician)|database administrator|dba)\b)",
+        r"(^it\b|\b(it (intern|internship|analyst|operations)|tech(nical)? support|support (engineer|specialist|technician|analyst|intern)|customer support|information technology|information systems|database administrator|dba)\b)",
     )
 });
 
@@ -121,15 +179,93 @@ static HARDWARE_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
 
 static NON_ENG_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(product manag(er|ement)|associate product|apm|product intern|product owner|program manag(er|ement)|technical program|tpm|project manag(er|ement)|ux|user experience|(product|ux|ui|graphic|visual|interaction|industrial|game|motion|brand|web) design|design intern|marketing|sales|finance|financial|accounting|pr|public relations|communications?|legal|hr|human resources|people (ops|operations|team)|recruit(ing|ment)|talent|operations|ops|business|strategy|consulting|solutions architect|customer success|account (manager|executive)|content|technical writing|editorial|journalism|journalist|social media|community|partnerships?|investment|banking|actuarial|economics|policy|compliance|audit|tax|supply chain|procurement|logistics|administrative|clinical|nursing|pharmacy|customer service|underwriting|competitive intelligence|market (research|intelligence))\b",
+        r"\b(product manag(er|ement)|associate product|apm|product intern|product owner|program manag(er|ement)|technical program|tpm|project manag(er|ement)|ux|user experience|(product|ux|ui|graphic|visual|interaction|industrial|game|motion|brand|web) design|design intern|marketing|sales|finance|financial|accounting|pr|public relations|communications?|legal|hr|human resources|people (ops|operations|team)|recruit(ing|ment)|talent|operations|ops|business|strategy|consulting|customer success|account (manager|executive)|content|technical writing|editorial|journalism|journalist|social media|community|partnerships?|investment|banking|actuarial|economics|policy|compliance|audit|tax|supply chain|procurement|logistics|administrative|clinical|nursing|pharmacy|customer service|underwriting|competitive intelligence|market (research|intelligence))\b",
     )
 });
 
+// ---------------------------------------------------------------------------
+// Target non-SWE role tracks & tier matchers
+// ---------------------------------------------------------------------------
+
 static FDE_TIER: LazyLock<Regex> = LazyLock::new(|| re(r"\bforward deployed\b"));
+
+/// Implementation / software integration / deployment engineering roles (paired with FDE track).
+static IMPL_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(implementation engineer(ing)?|deployment engineer(ing)?|integrations? engineer(ing)?|(software|ai|tech(nology)?|technical|cloud|saas|data|platform|erp|system|api) (implementation|integration))\b",
+    )
+});
+
+/// Sales Engineer / Solutions Engineer / Solutions Architect / Pre-Sales / Customer Engineer.
+static SOLUTIONS_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b((sales|pre ?sales|technical sales|solutions?|customer) (engineer(ing)?|architect(ure)?|developer)|(ai|cloud|data|software|tech(nology)?|technical|security|cyber|automation|enterprise|platform) solutions? (intern|internship|co op|coop|specialist|consultant)|technical sales (intern|internship|co op|coop)|pre ?sales (intern|internship|co op|coop|consultant|specialist)|sales engineer(ing)?)\b",
+    )
+});
+
+/// Enterprise Systems / Integration: SAP, Salesforce, Workday, Oracle ERP/Cloud, ServiceNow, ERP.
+static ENTERPRISE_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"\b(sap|abap|salesforce|workday|servicenow|netsuite|peoplesoft|dynamics 365|erp",
+        r"|oracle (erp|cloud|fusion|ebs|hcm|scm|cx|netsuite|database|db|apps?|applications?|integration|technical|consultant|developer|engineer|analyst|intern)",
+        r"|enterprise (systems?|applications?|apps?|integration|erp))\b",
+        r"|\b(developer|engineer(ing)?|architect|consultant|analyst|integration|implementation|admin(istrator)?|intern)\b.*\boracle\b",
+    ))
+});
+
+/// Cybersecurity: Security Engineer, AppSec, InfoSec, SOC Analyst, Security Operations, GRC.
+/// Carefully avoids Hardware SoC (System on Chip) by requiring analyst/security/cyber context for SOC.
+static CYBERSECURITY_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"\b(cyber ?security|cyber|infosec|information security|appsec|application security|secops|devsecops",
+        r"|cloud security|network security|product security|platform security|offensive security|defensive security|software security",
+        r"|security (engineer(ing)?|software|developer|analyst|architect|operations|specialist|consultant|intern|internship|co op|coop|compliance|governance|risk|assurance|audit|platforms?|workflow|identity)",
+        r"|soc analyst|security operations( center)?",
+        r"|penetration test(er|ing)?|pentest(er|ing)?|red team|blue team|purple team",
+        r"|threat (intel(ligence)?|detection|hunting|analyst|engineer)",
+        r"|vulnerability (management|analyst|engineer)",
+        r"|iam (engineer|analyst|intern|specialist)|identity (and )?access management",
+        r"|grc (analyst|engineer|intern|internship|co op|coop|specialist|consultant)",
+        r"|governance risk (and )?compliance|information assurance)\b",
+        r"|\b(cyber ?security|cyber|security|threat|incident|infosec|secops)\b.*\bsoc\b",
+        r"|\bsoc\b.*\b(cyber ?security|cyber|security|threat|incident|infosec|secops)\b",
+    ))
+});
+
+/// Fallback security tag for SWE roles already passing the filter (e.g. "SWE Intern, Security").
+static SECURITY_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\bsecurity\b"));
+
+/// Cloud / DevOps / SRE / Infrastructure / Platform / SysAdmin / Network Infra.
+static CLOUD_DEVOPS_TRACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"\b(devops|site reliability",
+        r"|cloud (engineer(ing)?|infrastructure|infra|platform|operations|ops|architect(ure)?|systems?|native|computing|developer|software|intern|internship|co op|coop)",
+        r"|infrastructure (engineer(ing)?|software|developer|platform|operations|ops|systems?|intern|internship|co op|coop)",
+        r"|infra (engineer(ing)?|software|developer|intern|internship|co op|coop)",
+        r"|platform (engineer(ing)?|infrastructure|infra)",
+        r"|kubernetes|k8s|terraform|ci cd|cicd",
+        r"|release engineer(ing)?|build engineer(ing)?|production engineer(ing)?|reliability engineer(ing)?",
+        r"|distributed systems?",
+        r"|systems? (administrator|admin|reliability|infrastructure)|sys ?admin",
+        r"|linux (engineer(ing)?|admin(istrator)?|systems?)",
+        r"|network (engineer(ing)?|infrastructure|automation|cloud|operations|ops))\b",
+    ))
+});
+
+/// Data Center Operations / Infrastructure / Technician (distinct from silicon/chip hardware).
+static DATACENTER_OPS: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\bdata ?center (operations?|ops|infrastructure|infra|engineer(ing)?|technician|intern|internship|co op|coop|systems?|network(ing)?|deployment)\b",
+    )
+});
+
+/// Fallback cloud/infra tag for SWE roles already passing the filter (e.g. "SWE Intern - Cloud").
+static CLOUD_INFRA_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\b(cloud|infra|infrastructure)\b"));
+
 static FULL_STACK_TIER: LazyLock<Regex> = LazyLock::new(|| re(r"\bfull stack\b"));
 static DATA_ENG_TIER: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(data (engineer|engineering|platform|infrastructure|pipelines?|warehouse|warehousing)|analytics engineer(ing)?|etl|big data)\b",
+        r"\b(data (engineer(ing)?|platform|infrastructure|pipelines?|warehouse|warehousing)|analytics engineer(ing)?|business intelligence engineer(ing)?|bi engineer(ing)?|etl|big data)\b",
     )
 });
 static AI_ENG: LazyLock<Regex> = LazyLock::new(|| {
@@ -139,7 +275,7 @@ static AI_ENG: LazyLock<Regex> = LazyLock::new(|| {
 });
 static OTHER_TIER: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\b(frontend|backend|ui (engineer|developer)|ux engineer(ing)?|web (design )?(developer|engineer|development)|design engineer(ing)?|ai|artificial intelligence|gen ?ai|generative|llms?|machine learning|mobile|ios|android|react native|flutter|infra|infrastructure|platform|cloud|distributed|systems?|site reliability|devops|security|appsec|infosec|cyber ?security|product engineer(ing)?|solutions engineer(ing)?|customer engineer(ing)?|implementation engineer(ing)?|integrations? engineer(ing)?|embedded|firmware)\b",
+        r"\b(frontend|backend|ui (engineer|developer)|ux engineer(ing)?|web (design )?(developer|engineer|development)|design engineer(ing)?|ai|artificial intelligence|gen ?ai|generative|llms?|machine learning|mobile|ios|android|react native|flutter|distributed|systems?|site reliability|devops|devsecops|appsec|infosec|cyber ?security|product engineer(ing)?|solutions? engineer(ing)?|sales engineer(ing)?|customer engineer(ing)?|implementation engineer(ing)?|integrations? engineer(ing)?|embedded|firmware)\b",
     )
 });
 static SWE_TIER: LazyLock<Regex> = LazyLock::new(|| {
@@ -148,6 +284,12 @@ static SWE_TIER: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Bare "SoC" (System on Chip) in hardware listings, distinct from Security Operations Center.
+static HARDWARE_SOC_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\bsoc\b"));
+
+/// Software intern/co-op phrasing that overrides hardware domain words ("Robotics Software Co-op").
+static SOFTWARE_INTERN_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"\bsoftware (intern|internship|co op|coop)\b"));
 /// "Research and Development" / "R&D" is engineering, not research science.
 static RND_RE: LazyLock<Regex> =
     LazyLock::new(|| re(r"\b(research and development|research development|r d)\b"));
@@ -176,18 +318,60 @@ fn category_tokens(category: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// Role tier for included tracks, or `None` when the role should be dropped.
+/// Infer the best-matching `RoleTrack` for an already-accepted posting title (used to backfill
+/// legacy `postings.csv` rows that predate the `role_track` column).
+pub fn infer_role_track(title: &str) -> RoleTrack {
+    let s = role_text(title);
+    if s.is_empty() {
+        return RoleTrack::Swe;
+    }
+    assign_role_track(&s)
+}
+
+fn assign_role_track(s: &str) -> RoleTrack {
+    if FDE_TIER.is_match(s) {
+        return RoleTrack::Fde;
+    }
+    if SOLUTIONS_TRACK.is_match(s) {
+        return RoleTrack::Solutions;
+    }
+    if ENTERPRISE_TRACK.is_match(s) {
+        return RoleTrack::Enterprise;
+    }
+    if IMPL_TRACK.is_match(s) {
+        return RoleTrack::Fde;
+    }
+    if CYBERSECURITY_TRACK.is_match(s) {
+        return RoleTrack::Cybersecurity;
+    }
+    if DATACENTER_OPS.is_match(s) {
+        return RoleTrack::CloudDevops;
+    }
+    if DATA_ENG_TIER.is_match(s) {
+        return RoleTrack::DataEng;
+    }
+    if CLOUD_DEVOPS_TRACK.is_match(s) {
+        return RoleTrack::CloudDevops;
+    }
+    if SECURITY_WORD.is_match(s) {
+        return RoleTrack::Cybersecurity;
+    }
+    if CLOUD_INFRA_WORD.is_match(s) {
+        return RoleTrack::CloudDevops;
+    }
+    RoleTrack::Swe
+}
+
+/// Role tier + role track for included postings, or `None` when the role should be dropped.
 ///
-/// `1` SWE / general engineering, `2` Full Stack, `3` FDE, `4` other included specialties
-/// (Frontend, Backend, AI Engineer, Mobile, Infra/Platform/Cloud, SRE/DevOps, Security,
-/// Product Engineer, ...), `5` Data Engineering. The narrowest matching specialty wins, so
-/// "Forward Deployed Software Engineer" is tier 3 and "AI Software Engineer" is tier 4.
-///
-/// Exclusions run first, in three strengths: QA/IT-support always drop; role nouns
-/// (Researcher, Scientist, Analyst, Designer, ...) drop unless the title is core SWE; domains
-/// (ML, research, hardware, IT, non-engineering functions) drop unless an explicit SWE-family
-/// keyword (Software Engineer, Backend, Infra, Data Engineer, AI Engineer, ...) is present.
-pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
+/// Tiers (used for priority sorting):
+/// - `1`: SWE / general engineering
+/// - `2`: Full Stack
+/// - `3`: Forward Deployed / Implementation / Sales & Solutions Engineering
+/// - `4`: Specialty tracks (Frontend, Backend, AI Eng, Mobile, Cloud/DevOps/Infra/Data Center,
+///   Cybersecurity/SOC/GRC, Enterprise Systems, Product Eng)
+/// - `5`: Data Engineering / Analytics Engineering
+pub fn classify_role(title: &str, category: Option<&str>) -> Option<(u8, RoleTrack)> {
     let s = role_text(title);
     if s.is_empty() {
         return None;
@@ -197,16 +381,57 @@ pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
     if QA_EXCLUDE.is_match(&s) || IT_HARD_EXCLUDE.is_match(&s) {
         return None;
     }
+
     let core = EXPLICIT_CORE.is_match(&s);
     let tech_analyst = TECH_ANALYST.is_match(&s);
-    if ROLE_NOUN_EXCLUDE.is_match(&s) && !core && !tech_analyst {
+    let hard_non_tech_fn = HARD_NON_TECH_FUNCTION.is_match(&s);
+    let hard_non_tech_noun = HARD_NON_TECH_NOUN.is_match(&s);
+
+    let solutions_role = SOLUTIONS_TRACK.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+    let enterprise_role = ENTERPRISE_TRACK.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+    let impl_role = IMPL_TRACK.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+    let cyber_role = CYBERSECURITY_TRACK.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+    let cloud_devops_role =
+        CLOUD_DEVOPS_TRACK.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+    let datacenter_ops = DATACENTER_OPS.is_match(&s) && !hard_non_tech_fn && !hard_non_tech_noun;
+
+    // Pure research / scientist roles stay excluded unless the title is core SWE.
+    if RESEARCH_ROLE_EXCLUDE.is_match(&s) && !core {
         return None;
     }
-    let explicit_keep = core || EXPLICIT_KEEP.is_match(&s);
-    let domain_excluded = ML_RESEARCH_EXCLUDE.is_match(&s)
-        || IT_EXCLUDE.is_match(&s)
-        || HARDWARE_EXCLUDE.is_match(&s)
-        || NON_ENG_EXCLUDE.is_match(&s);
+
+    // Other non-engineering role nouns (analyst, consultant, technician, manager, designer, ...)
+    // stay excluded unless overridden by core SWE, bank tech analyst, or an explicit target track
+    // whose titles legitimately use analyst/consultant/technician (SOC Analyst, GRC Analyst,
+    // SAP/Workday Consultant/Analyst, Solutions/Implementation Specialist, Data Center Technician).
+    let role_noun_override = core
+        || tech_analyst
+        || solutions_role
+        || enterprise_role
+        || impl_role
+        || cyber_role
+        || datacenter_ops;
+    if ROLE_NOUN_EXCLUDE.is_match(&s) && !role_noun_override {
+        return None;
+    }
+
+    // Hardware exclusions (including bare Hardware SoC = System on Chip) are only overridden by
+    // core SWE or explicit "Software Intern/Co-op" titles.
+    let hardware_soc = HARDWARE_SOC_RE.is_match(&s) && !cyber_role;
+    if (HARDWARE_EXCLUDE.is_match(&s) || hardware_soc) && !core && !SOFTWARE_INTERN_RE.is_match(&s) {
+        return None;
+    }
+
+    let explicit_keep = core
+        || EXPLICIT_KEEP.is_match(&s)
+        || solutions_role
+        || enterprise_role
+        || impl_role
+        || cyber_role
+        || cloud_devops_role
+        || datacenter_ops;
+    let domain_excluded =
+        ML_RESEARCH_EXCLUDE.is_match(&s) || IT_EXCLUDE.is_match(&s) || NON_ENG_EXCLUDE.is_match(&s);
     if domain_excluded && !explicit_keep {
         return None;
     }
@@ -214,7 +439,13 @@ pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
     // 2. Source category gates (Simplify: Software, AI/ML/Data, Hardware, Product, Quant).
     let cat = category_tokens(category);
     let has_cat = |names: &[&str]| cat.iter().any(|t| names.contains(&t.as_str()));
-    if has_cat(&["hardware", "product", "quant", "quantitative"]) && !core {
+    if has_cat(&["hardware"]) && !core && !datacenter_ops {
+        return None;
+    }
+    if has_cat(&["product"]) && !core && !solutions_role && !enterprise_role && !impl_role {
+        return None;
+    }
+    if has_cat(&["quant", "quantitative"]) && !core {
         return None;
     }
     if has_cat(&["ai", "ml", "data", "machine"])
@@ -223,26 +454,46 @@ pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
         return None;
     }
 
-    // 3. Tier assignment, narrowest specialty first.
-    if FDE_TIER.is_match(&s) {
-        return Some(3);
+    // 3. Verify the role matched an included engineering/target track, then assign tier + track.
+    let included = FDE_TIER.is_match(&s)
+        || solutions_role
+        || enterprise_role
+        || impl_role
+        || cyber_role
+        || cloud_devops_role
+        || datacenter_ops
+        || FULL_STACK_TIER.is_match(&s)
+        || DATA_ENG_TIER.is_match(&s)
+        || OTHER_TIER.is_match(&s)
+        || SWE_TIER.is_match(&s)
+        || has_cat(&["software"]);
+    if !included {
+        return None;
     }
-    if FULL_STACK_TIER.is_match(&s) {
-        return Some(2);
+
+    let track = assign_role_track(&s);
+
+    match track {
+        RoleTrack::Fde | RoleTrack::Solutions => Some((3, track)),
+        RoleTrack::Enterprise | RoleTrack::Cybersecurity | RoleTrack::CloudDevops => {
+            Some((4, track))
+        }
+        RoleTrack::DataEng => Some((5, track)),
+        RoleTrack::Swe => {
+            if FULL_STACK_TIER.is_match(&s) {
+                Some((2, track))
+            } else if OTHER_TIER.is_match(&s) {
+                Some((4, track))
+            } else {
+                Some((1, track))
+            }
+        }
     }
-    if DATA_ENG_TIER.is_match(&s) {
-        return Some(5);
-    }
-    if OTHER_TIER.is_match(&s) {
-        return Some(4);
-    }
-    if SWE_TIER.is_match(&s) {
-        return Some(1);
-    }
-    if has_cat(&["software"]) {
-        return Some(1);
-    }
-    None
+}
+
+/// Role tier for included tracks, or `None` when the role should be dropped.
+pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
+    classify_role(title, category).map(|(tier, _)| tier)
 }
 
 // ---------------------------------------------------------------------------
@@ -896,8 +1147,6 @@ mod tests {
             "IT Support Intern",
             "Help Desk Intern",
             "Technical Support Intern",
-            "System Administrator Intern",
-            "IT Infrastructure Intern",
             "Hardware Engineer Intern",
             "Mechanical Engineering Intern",
             "Electrical Engineer Intern",
@@ -908,6 +1157,8 @@ mod tests {
             "Civil Engineering Intern",
             "Chemical Engineer Intern",
             "Robotics Hardware Intern",
+            "SoC Engineering Intern",
+            "Data Center Silicon Hardware Engineering Intern",
             "Product Manager Intern",
             "Program Manager Intern",
             "Technical Program Manager Intern",
@@ -915,7 +1166,11 @@ mod tests {
             "UI/UX Design Intern",
             "Product Design Intern",
             "Marketing Intern",
-            "Sales Engineer Intern",
+            "Sales Analyst Intern",
+            "Sales Data Analytics Intern",
+            "Salesforce Marketing Intern",
+            "Salesforce Product Owner Intern",
+            "Workday HR Intern",
             "Finance Intern",
             "PR & Communications Intern",
             "Legal Intern",
@@ -924,13 +1179,90 @@ mod tests {
             "Operations Intern",
             "Business Analyst Intern",
             "Data Analyst Intern",
-            "Solutions Architect Intern",
+            "Compliance Intern",
+            "Security Guard Intern",
+            "Cloud Kitchen Intern",
             "Summer 2027 Intern",
         ] {
             assert_eq!(
                 classify_role_tier(title, None),
                 None,
                 "{title} must be dropped"
+            );
+        }
+    }
+
+    #[test]
+    fn tracks_for_expanded_non_swe_roles() {
+        let cases: &[(&str, Option<&str>, u8, RoleTrack)] = &[
+            // Traditional SWE
+            ("Software Engineer Intern", None, 1, RoleTrack::Swe),
+            ("Full Stack Engineer Intern", None, 2, RoleTrack::Swe),
+            ("Backend Software Engineer Intern", None, 4, RoleTrack::Swe),
+            ("AI Software Engineer Intern", None, 4, RoleTrack::Swe),
+            // Forward Deployed / Implementation
+            ("Forward Deployed Engineer Intern", None, 3, RoleTrack::Fde),
+            ("FDE Intern", Some("AI/ML/Data"), 3, RoleTrack::Fde),
+            ("AI Implementation Intern", Some("Software"), 3, RoleTrack::Fde),
+            ("Integration Engineer Intern", Some("Software"), 3, RoleTrack::Fde),
+            // Sales / Solutions Engineering
+            ("Sales Engineer Intern", None, 3, RoleTrack::Solutions),
+            ("Pre-Sales Engineer Intern", None, 3, RoleTrack::Solutions),
+            ("Solutions Engineer Co-op", Some("Software"), 3, RoleTrack::Solutions),
+            ("Solutions Architect Intern", None, 3, RoleTrack::Solutions),
+            ("AI Solutions Architect Intern", None, 3, RoleTrack::Solutions),
+            ("Data Solution Engineer Intern", Some("AI/ML/Data"), 3, RoleTrack::Solutions),
+            ("Associate Solutions Engineer Intern - Data Warehouse", Some("AI/ML/Data"), 3, RoleTrack::Solutions),
+            ("Customer Engineer Intern", None, 3, RoleTrack::Solutions),
+            ("Solutions Engineer Intern", Some("Product"), 3, RoleTrack::Solutions),
+            // Enterprise Systems (SAP, Salesforce, Workday, Oracle, ServiceNow, ERP)
+            ("Salesforce Developer Intern", None, 4, RoleTrack::Enterprise),
+            ("IT Salesforce Engineering Intern", None, 4, RoleTrack::Enterprise),
+            ("IT Workday Technical Intern", None, 4, RoleTrack::Enterprise),
+            ("Workday Integration Intern", None, 4, RoleTrack::Enterprise),
+            ("Workday Analyst Intern", None, 4, RoleTrack::Enterprise),
+            ("SAP Programming/ABAP Intern", None, 4, RoleTrack::Enterprise),
+            ("SAP Consultant Intern", None, 4, RoleTrack::Enterprise),
+            ("ServiceNow Developer Intern", None, 4, RoleTrack::Enterprise),
+            ("Intern Application Developer - Oracle", None, 4, RoleTrack::Enterprise),
+            ("Oracle ERP Intern", None, 4, RoleTrack::Enterprise),
+            ("Software Engineer Enterprise Systems Intern", Some("Software"), 4, RoleTrack::Enterprise),
+            ("Cloud ERP Implementation Intern", None, 4, RoleTrack::Enterprise),
+            // Cloud / DevOps / Infrastructure & Data Center Ops
+            ("Cloud Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("Software Engineer Intern - Cloud", None, 4, RoleTrack::CloudDevops),
+            ("DevOps Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("Site Reliability Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("SRE Intern", None, 4, RoleTrack::CloudDevops),
+            ("Infrastructure Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("Platform Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("System Administrator Intern", None, 4, RoleTrack::CloudDevops),
+            ("Network Engineer Intern", None, 4, RoleTrack::CloudDevops),
+            ("Data Center Infrastructure Engineer Intern", Some("Hardware"), 4, RoleTrack::CloudDevops),
+            ("Data Center Operations Intern", None, 4, RoleTrack::CloudDevops),
+            ("Data Center Technician Intern", None, 4, RoleTrack::CloudDevops),
+            // Cybersecurity (SOC Analyst, Security Engineer, GRC)
+            ("Security Engineer Intern", None, 4, RoleTrack::Cybersecurity),
+            ("Cybersecurity Intern", None, 4, RoleTrack::Cybersecurity),
+            ("AppSec Intern", None, 4, RoleTrack::Cybersecurity),
+            ("Information Security Analyst Intern", None, 4, RoleTrack::Cybersecurity),
+            ("SOC Analyst Intern", None, 4, RoleTrack::Cybersecurity),
+            ("Cybersecurity SOC Intern", None, 4, RoleTrack::Cybersecurity),
+            ("GRC Intern", None, 4, RoleTrack::Cybersecurity),
+            ("GRC Analyst Intern", None, 4, RoleTrack::Cybersecurity),
+            ("Security Compliance Intern", None, 4, RoleTrack::Cybersecurity),
+            ("Software Engineer Intern - Platform Security", None, 4, RoleTrack::Cybersecurity),
+            // Data / Analytics Engineering
+            ("Data Engineer Intern", Some("AI/ML/Data"), 5, RoleTrack::DataEng),
+            ("Analytics Engineer Intern", Some("AI/ML/Data"), 5, RoleTrack::DataEng),
+            ("Data Platform Engineer Intern", None, 5, RoleTrack::DataEng),
+            ("Business Intelligence Engineer Intern", Some("AI/ML/Data"), 5, RoleTrack::DataEng),
+        ];
+        for (title, cat, tier, track) in cases {
+            assert_eq!(
+                classify_role(title, *cat),
+                Some((*tier, *track)),
+                "{title} ({cat:?})"
             );
         }
     }
@@ -963,7 +1295,7 @@ mod tests {
         );
         assert_eq!(
             classify_role_tier("Salesforce Developer Intern", None),
-            Some(1)
+            Some(4)
         );
         assert_eq!(classify_role_tier("Robotics Software Co-op", None), Some(1));
         assert_eq!(classify_role_tier("UX Engineer Intern", None), Some(4));

@@ -147,6 +147,8 @@ async fn root_serves_the_html_ui() {
     assert!(html.contains("/api/postings"));
     assert!(html.contains("data-hide"));
     assert!(html.contains("p-unhide"));
+    assert!(html.contains("p-tracks"));
+    assert!(html.contains("cloud_devops"));
 }
 
 #[tokio::test]
@@ -172,6 +174,7 @@ async fn posting_edits_and_applied_flip_round_trip_through_csv() {
     let list = app.get("/api/postings").await;
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(list[0]["company"], "Globex, Inc.");
+    assert_eq!(list[0]["role_track"], "swe");
 
     let notes = "Referral, via \"Sam\"\nFollow up Friday,\n\"\"double\"\"";
     let updated = app

@@ -25,13 +25,15 @@ pub struct RawPosting {
 
 /// Persisted row in `postings.csv`.
 /// Exact header order:
-/// id,company,title,role_tier,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes
+/// id,company,title,role_tier,role_track,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posting {
     pub id: String,
     pub company: String,
     pub title: String,
     pub role_tier: u8,
+    #[serde(default)]
+    pub role_track: String,
     pub locations: String,
     pub location_rank: u8,
     pub remote: bool,
@@ -53,6 +55,7 @@ impl Default for Posting {
             company: String::new(),
             title: String::new(),
             role_tier: 4,
+            role_track: String::new(),
             locations: String::new(),
             location_rank: 6,
             remote: false,

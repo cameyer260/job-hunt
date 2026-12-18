@@ -171,6 +171,11 @@ async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<Posting>> {
     if state.config.filters.us_only {
         postings.retain(|p| !is_unreviewed_status(&p.status) || filter::passes_us_location(&p.locations));
     }
+    for p in &mut postings {
+        if p.role_track.trim().is_empty() {
+            p.role_track = filter::infer_role_track(&p.title).as_str().to_string();
+        }
+    }
     Ok(Json(postings))
 }
 

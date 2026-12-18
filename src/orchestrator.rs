@@ -58,6 +58,7 @@ pub fn raw_to_posting(raw: &RawPosting, meta: filter::FilteredPostingMeta, today
         company: raw.company.trim().to_string(),
         title: raw.title.trim().to_string(),
         role_tier: meta.role_tier,
+        role_track: meta.role_track.as_str().to_string(),
         locations,
         location_rank,
         remote: meta.remote,

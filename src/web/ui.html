@@ -10,6 +10,7 @@
     --bg: #0d1117; --panel: #141b24; --panel-2: #1b2430; --line: #263241;
     --text: #e6edf3; --muted: #8b9bb0; --accent: #5eb1ff;
     --green: #4ade80; --yellow: #fbbf24; --red: #f87171; --purple: #c4a1ff; --teal: #2dd4bf;
+    --orange: #fb923c; --pink: #f472b6;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -49,9 +50,23 @@
     color: var(--muted); padding: 10px 14px; }
   nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
   .toolbar input[type="search"] { min-width: 260px; }
   .shown { color: var(--muted); font-size: 12px; }
+  .track-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
+  .track-bar .track-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
+  .track-chip { border-radius: 999px; font-size: 12px; padding: 4px 10px; background: var(--panel);
+    color: var(--muted); border: 1px solid var(--line); }
+  .track-chip .cnt { font-variant-numeric: tabular-nums; opacity: .8; }
+  .track-chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent);
+    background: rgba(94, 177, 255, .14); font-weight: 600; }
+  .track-chip.track-swe[aria-pressed="true"] { color: var(--green); border-color: var(--green); background: rgba(74, 222, 128, .12); }
+  .track-chip.track-fde[aria-pressed="true"] { color: var(--purple); border-color: var(--purple); background: rgba(196, 161, 255, .12); }
+  .track-chip.track-solutions[aria-pressed="true"] { color: var(--pink); border-color: var(--pink); background: rgba(244, 114, 182, .12); }
+  .track-chip.track-cloud_devops[aria-pressed="true"] { color: var(--teal); border-color: var(--teal); background: rgba(45, 212, 191, .12); }
+  .track-chip.track-cybersecurity[aria-pressed="true"] { color: var(--red); border-color: var(--red); background: rgba(248, 113, 113, .12); }
+  .track-chip.track-enterprise[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); background: rgba(251, 146, 60, .12); }
+  .track-chip.track-data_eng[aria-pressed="true"] { color: var(--yellow); border-color: var(--yellow); background: rgba(251, 191, 36, .12); }
   .drop { border: 1px dashed var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; color: var(--muted); }
   .drop.over, .drop:hover { border-color: var(--accent); color: var(--text); }
 
@@ -74,11 +89,14 @@
 
   .badge { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px;
     font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); }
-  .t1, .s-applied, .s-replied, .score-hi { color: var(--green); }
-  .t2, .s-go, .remote { color: var(--teal); }
-  .t3, .s-drafted { color: var(--purple); }
+  .t1, .track-swe, .s-applied, .s-replied, .score-hi { color: var(--green); }
+  .t2, .track-cloud_devops, .s-go, .remote { color: var(--teal); }
+  .t3, .track-fde, .s-drafted { color: var(--purple); }
   .t4, .s-new { color: var(--accent); }
-  .t5, .s-sent, .s-followed_up, .score-mid { color: var(--yellow); }
+  .t5, .track-data_eng, .s-sent, .s-followed_up, .score-mid { color: var(--yellow); }
+  .track-solutions { color: var(--pink); }
+  .track-cybersecurity { color: var(--red); }
+  .track-enterprise { color: var(--orange); }
   .s-skip, .s-skipped, .s-closed { color: var(--muted); }
   select.status { font-weight: 600; }
 
@@ -148,8 +166,8 @@
         <option value="">All role tiers</option>
         <option value="1">1 · SWE</option>
         <option value="2">2 · Full Stack</option>
-        <option value="3">3 · Forward Deployed</option>
-        <option value="4">4 · Other eng</option>
+        <option value="3">3 · FDE / Solutions</option>
+        <option value="4">4 · Specialty eng</option>
         <option value="5">5 · Data Eng</option>
       </select>
       <select id="p-loc" aria-label="Location rank">
@@ -164,6 +182,7 @@
       <button type="button" id="p-unhide" hidden title="Restore postings hidden during this browser session"></button>
       <span class="shown" id="p-shown"></span>
     </div>
+    <div class="track-bar" id="p-tracks" role="group" aria-label="Filter by role track"></div>
     <div id="p-table"></div>
   </section>
 
@@ -224,10 +243,22 @@ const state = {
   preparing: false,
   busy: new Set(),          // "enrich:<id>" / "brief:<id>"
   hiddenPostings: new Set(), // session-only UI dismissals (cleared on refresh)
+  selectedTracks: new Set(), // empty = show all tracks
   brief: null,              // { slug, saved }
 };
 const OUTREACH_STATUSES = ["new", "go", "skip", "drafted", "sent", "followed_up", "replied"];
-const ROLE_TIERS = { 1: "SWE", 2: "Full Stack", 3: "FDE", 4: "Other eng", 5: "Data Eng" };
+const ROLE_TIERS = { 1: "SWE", 2: "Full Stack", 3: "FDE / Solutions", 4: "Specialty", 5: "Data Eng" };
+const ROLE_TRACKS = [
+  { id: "swe", label: "Traditional SWE" },
+  { id: "fde", label: "Forward Deployed / Impl" },
+  { id: "solutions", label: "Sales / Solutions" },
+  { id: "cloud_devops", label: "Cloud / DevOps / Infra" },
+  { id: "cybersecurity", label: "Cybersecurity / GRC" },
+  { id: "enterprise", label: "Enterprise Systems" },
+  { id: "data_eng", label: "Data / Analytics Eng" },
+];
+const ROLE_TRACK_LABELS = Object.fromEntries(ROLE_TRACKS.map((t) => [t.id, t.label]));
+const postingTrack = (p) => (p.role_track && ROLE_TRACK_LABELS[p.role_track]) ? p.role_track : "swe";
 
 // All scraped data is untrusted: escape every interpolation and allow only web/mail links.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
@@ -362,11 +393,27 @@ const render = {
     const unhideBtn = $("p-unhide");
     unhideBtn.hidden = state.hiddenPostings.size === 0;
     unhideBtn.textContent = `Show ${state.hiddenPostings.size} hidden`;
-    const matched = state.postings
+    const baseMatched = state.postings
       .filter((p) => (status === "all" || p.status === status)
         && (!tier || String(p.role_tier) === tier)
         && (!loc || String(p.location_rank) === loc)
-        && matches(q, p.company, p.title, p.locations));
+        && matches(q, p.company, p.title, p.locations, ROLE_TRACK_LABELS[postingTrack(p)] || ""));
+    const visibleBase = baseMatched.filter((p) => !state.hiddenPostings.has(p.id));
+    const trackCounts = Object.fromEntries(ROLE_TRACKS.map((t) => [t.id, 0]));
+    for (const p of visibleBase) {
+      const tk = postingTrack(p);
+      trackCounts[tk] = (trackCounts[tk] || 0) + 1;
+    }
+    const allActive = state.selectedTracks.size === 0;
+    $("p-tracks").innerHTML = `<span class="track-label">Roles:</span>`
+      + `<button type="button" class="track-chip" data-track="all" aria-pressed="${allActive}">All <span class="cnt">${visibleBase.length}</span></button>`
+      + ROLE_TRACKS.map((t) => {
+          const active = state.selectedTracks.has(t.id);
+          return `<button type="button" class="track-chip track-${esc(t.id)}" data-track="${esc(t.id)}" aria-pressed="${active}">${esc(t.label)} <span class="cnt">${trackCounts[t.id] || 0}</span></button>`;
+        }).join("");
+    const matched = allActive
+      ? baseMatched
+      : baseMatched.filter((p) => state.selectedTracks.has(postingTrack(p)));
     const rows = matched
       .filter((p) => !state.hiddenPostings.has(p.id))
       .sort((a, b) => postingDate(b).localeCompare(postingDate(a))
@@ -378,12 +425,15 @@ const render = {
         ? `All ${hiddenMatched} matching posting(s) are hidden for this session.`
         : "No postings match these filters.";
     table("postings",
-      ["Posted / Updated", "Company", "Title", "Tier", "Locations", "Seasons", "Sources", "Status", "Notes", "Actions"],
-      rows, (p) => `<tr data-id="${esc(p.id)}">
+      ["Posted / Updated", "Company", "Title", "Role Track", "Locations", "Seasons", "Sources", "Status", "Notes", "Actions"],
+      rows, (p) => {
+        const track = postingTrack(p);
+        const trackLabel = ROLE_TRACK_LABELS[track] || "Traditional SWE";
+        return `<tr data-id="${esc(p.id)}">
         <td class="nowrap">${esc(p.posted || "—")}${p.updated && p.updated !== p.posted ? `<div class="sub">upd ${esc(p.updated)}</div>` : ""}</td>
         <td><strong>${esc(p.company)}</strong></td>
         <td class="clip">${esc(p.title)}</td>
-        <td><span class="badge t${esc(p.role_tier)}">${esc(p.role_tier)} · ${esc(ROLE_TIERS[p.role_tier] || "Other")}</span></td>
+        <td><span class="badge track-${esc(track)}">${esc(trackLabel)}</span><div class="sub">T${esc(p.role_tier)} · ${esc(ROLE_TIERS[p.role_tier] || "Other")}</div></td>
         <td class="clip">${esc(p.locations)} ${p.remote ? `<span class="badge remote">Remote</span>` : ""}</td>
         <td>${esc(p.seasons)}</td>
         <td class="sub">${esc(p.sources)}${p.sources && p.sources.split(";").every(s => s.trim().startsWith("ats:")) ? "<br><strong>Saved only · verify availability</strong>" : ""}</td>
@@ -395,7 +445,8 @@ const render = {
           ${p.status !== "applied" ? `<button data-set="applied">Applied</button>` : ""}
           ${p.status !== "skipped" ? `<button data-set="skipped">Skip</button>` : ""}
           ${p.status !== "new" ? `<button data-set="new">Reset</button>` : ""}
-        </div></td></tr>`,
+        </div></td></tr>`;
+      },
       emptyText);
   },
 
@@ -720,6 +771,20 @@ $("reload").addEventListener("click", () => loadAll().then(() => toast("Reloaded
 
 $("p-unhide").addEventListener("click", () => {
   state.hiddenPostings.clear();
+  render.postings();
+});
+$("p-tracks").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-track]");
+  if (!btn) return;
+  const track = btn.dataset.track;
+  if (track === "all") {
+    state.selectedTracks.clear();
+  } else {
+    if (state.selectedTracks.has(track)) state.selectedTracks.delete(track);
+    else state.selectedTracks.add(track);
+    if (state.selectedTracks.size === ROLE_TRACKS.length) state.selectedTracks.clear();
+  }
+  state.limit.postings = PAGE;
   render.postings();
 });
 $("p-table").addEventListener("click", (e) => {

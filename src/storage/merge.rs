@@ -37,6 +37,11 @@ pub fn merge_postings(
     let mut by_id: HashMap<String, Posting> = HashMap::new();
     for mut p in existing {
         crate::pipeline::normalize::migrate_posting_id(&mut p.id, &p.url);
+        if p.role_track.trim().is_empty() {
+            p.role_track = crate::pipeline::filter::infer_role_track(&p.title)
+                .as_str()
+                .to_string();
+        }
         by_id.insert(p.id.clone(), p);
     }
 
