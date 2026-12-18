@@ -123,6 +123,12 @@ const RAW_JSON_RULE: &str =
 fences, no comments, no prose before or after, no trailing commas. Use null for unknown optional \
 values; never invent facts that are not stated in the input.";
 
+/// The student's internship tracks, phrased for discovery prompts.
+const TARGET_TRACKS: &str = "software engineering, forward-deployed / solutions engineering \
+(including implementation and sales engineering), cloud / DevOps / infrastructure (including data \
+center), cybersecurity (security engineering, SOC, GRC), enterprise systems (ERP / CRM / HRIS such \
+as SAP, Salesforce, Workday), or data / analytics engineering";
+
 fn nullable_string() -> serde_json::Value {
     json!({ "type": ["string", "null"] })
 }
@@ -219,17 +225,20 @@ pub fn build_form_d_classify_prompt(filings_json: &str) -> (String, String, Stri
     let schema = form_d_classify_schema();
     let system = format!(
         "You triage ambiguous SEC Form D corporate filings ($1.5M-$50M raises in categories like \
-         Other Health Care, Business Services, or Other) for a CS student seeking a software \
-         engineering internship at a funded startup.\n\n\
+         Other Health Care, Business Services, or Other) for a CS student seeking an internship \
+         at a funded startup in {TARGET_TRACKS}.\n\n\
          For EACH filing, return one decision with the exact accession_no:\n\
          - likely_hires_swes: true if this company is a recognizable software/AI/healthtech/\
-         fintech/marketplace/logistics/tech startup reasonably likely to employ software \
-         engineers (e.g. Dandelion Health, Inbox Health, RunBuggy, Kaliber Labs). Set false for \
-         brick-and-mortar clinics/hospitals, staffing/consulting agencies, wine/food/agriculture, \
+         fintech/marketplace/logistics/cybersecurity/cloud-infrastructure/data/enterprise-software \
+         tech startup reasonably likely to employ engineers in any of those tracks (e.g. Dandelion \
+         Health, Inbox Health, RunBuggy, Kaliber Labs). Set false for brick-and-mortar \
+         clinics/hospitals, staffing/consulting agencies, wine/food/agriculture, \
          mining/energy infrastructure, real estate/investment vehicles, wet-lab biotech/pharma, \
          or unknown opaque holding companies with no startup/software signal.\n\
          - is_pure_software_ai: true ONLY if it is primarily a pure software / AI / SaaS / \
-         developer-tools company; false for adjacent-industry tech (healthtech, logistics, etc.).\n\
+         developer-tools / cloud-infrastructure / DevOps / cybersecurity / data-analytics / \
+         enterprise-systems software company; false for adjacent-industry tech (healthtech, \
+         logistics, etc.).\n\
          - reason: short phrase (<= 12 words).\n\n\
          {RAW_JSON_RULE}"
     );
@@ -314,8 +323,9 @@ pub fn funding_extract_schema() -> String {
 pub fn build_rss_extract_prompt(items_json: &str) -> (String, String, String) {
     let schema = funding_extract_schema();
     let system = format!(
-        "You extract structured startup funding events from funding-news RSS items for a student \
-         looking for early-stage software startups to cold-email about a SWE internship.\n\n\
+        "You extract structured startup funding events from funding-news RSS items for a CS \
+         student looking for early-stage tech startups to cold-email about an internship in \
+         {TARGET_TRACKS}.\n\n\
          For EVERY item that announces a company raising money, emit one record (skip items that \
          announce no specific company raise). Fields:\n\
          - company: the startup's name exactly as written (no \"Inc.\").\n\
@@ -326,9 +336,11 @@ pub fn build_rss_extract_prompt(items_json: &str) -> (String, String, String) {
          - amount_usd: integer US dollars (\"$4.5M\" -> 4500000; convert other currencies only if \
          the USD value is stated), else null. Never a string or decimal.\n\
          - is_tech_software: true when this early-stage startup (Pre-Seed, Seed, Series A, or an \
-         early Series B, roughly <= $50M) is reasonably likely to hire software engineers or a \
-         SWE intern — including pure software / AI / developer-tools / SaaS / data-infra / \
-         security startups AND software-enabled startups in adjacent industries (healthtech, \
+         early Series B, roughly <= $50M) is reasonably likely to hire engineers or a technical \
+         intern in any of those tracks — including pure software / AI / developer-tools / SaaS / \
+         cloud / DevOps / data-infra / observability / cybersecurity / identity / \
+         enterprise-systems (ERP, CRM) / data-analytics startups AND software-enabled startups \
+         in adjacent industries (healthtech, \
          health-benefits platforms, fintech, insurtech, logistics/marketplaces, robotics, \
          autonomy, physical-AI, AI devices, defense/space software, climate-tech software). Set \
          it to false ONLY for: VC funds or fund closes, real estate / property-investment deals, \
@@ -342,11 +354,15 @@ pub fn build_rss_extract_prompt(items_json: &str) -> (String, String, String) {
          newsletter-roundup, or podcast posts. For infrastructure, distinguish what customers \
          buy. Connectivity, bandwidth, or physical data relay alone is insufficient evidence \
          of a software product. Include companies building network software, analytics, or a \
-         developer platform when the article identifies that product.\n\
+         developer platform when the article identifies that product; likewise, leasing data \
+         center space or power alone is insufficient, but data-center software (orchestration, \
+         monitoring, capacity planning) counts.\n\
          - is_pure_software_ai: true ONLY when the startup's core product is pure software, AI / \
-         agents, developer tools, cloud / data infrastructure, cybersecurity software, or B2B \
-         SaaS (used to rank pure software/AI startups above adjacent-industry SWE-hiring \
-         startups). Set false for adjacent-industry companies (healthtech, robotics, physical-AI, \
+         agents, developer tools, cloud / data infrastructure, DevOps / observability, \
+         cybersecurity or identity software, enterprise-systems (ERP / CRM) software, data / \
+         analytics platforms, or B2B SaaS (used to rank pure software/AI startups above \
+         adjacent-industry tech-hiring startups). Set false for adjacent-industry companies \
+         (healthtech, robotics, physical-AI, \
          logistics, space/climate/fintech operations) even when is_tech_software is true.\n\
          - summary: one plain sentence on what the company builds.\n\
          - founder_name / founder_title: a named founder, CEO, or CTO whenever the text mentions \
@@ -404,7 +420,8 @@ pub fn build_hn_extract_prompt(comments_json: &str) -> (String, String, String) 
     let schema = hn_extract_schema();
     let system = format!(
         "You extract hiring startups from Hacker News \"Who is Hiring\" comments and \"Launch HN\" \
-         posts for a student seeking a Summer/Fall 2027 software engineering internship.\n\n\
+         posts for a CS student seeking a Summer/Fall 2027 internship in {TARGET_TRACKS}. \
+         Startups hiring for any of those tracks (not only software engineers) are relevant.\n\n\
          Emit one record per distinct company. Fields:\n\
          - company: company name as written.\n\
          - website: the company's own site if given, else null.\n\
@@ -412,7 +429,9 @@ pub fn build_hn_extract_prompt(comments_json: &str) -> (String, String, String) 
          - stage: funding stage or YC batch if mentioned (e.g. \"Seed\", \"Series A\", \"YC W26\"), \
          else null.\n\
          - has_intern_role: true ONLY if the text explicitly offers an internship / intern / co-op \
-         position. Full-time-only postings, \"new grad\" roles, or vague \"we're growing\" text are \
+         position (e.g. Software Engineering, Forward-Deployed / Solutions, DevOps / Cloud, \
+         Security, Data Engineering, or Enterprise Systems intern). Full-time-only postings, \
+         \"new grad\" roles, or vague \"we're growing\" text are \
          false — those are still useful as early-stage startup outreach leads, so keep them with \
          has_intern_role=false.\n\
          - intern_title: the exact intern role title when has_intern_role is true, else null.\n\
@@ -470,8 +489,11 @@ pub fn build_team_extract_prompt(company: &str, page_text: &str) -> (String, Str
         "You extract leadership contacts and a product summary from a startup's own website text \
          (homepage / about / team / company / careers pages).\n\n\
          - contacts: people who are founders, co-founders, CEO, CTO, VP of Engineering, Head of \
-         Engineering, Director of Engineering, or Engineering Manager. Order them most technical / \
-         senior first (CTO / technical co-founder, then other founders and CEO, then engineering \
+         Engineering, Director of Engineering, or Engineering Manager; also include leaders of \
+         the student's other internship tracks: CISO / Head of Security, VP / Head of Solutions \
+         or Sales Engineering, Head of Infrastructure / Platform / Cloud, and Head of Data. Order \
+         them most technical / senior first (CTO / technical co-founder, then other founders and \
+         CEO, then engineering leaders, then those security / solutions / infrastructure / data \
          leaders). Exclude investors, advisors, board members, and customers quoted in \
          testimonials. At most 8 contacts.\n\
          - name: full name exactly as written on the page. Only include people whose name appears \
@@ -505,7 +527,9 @@ fn target_guidance(team_size: &str) -> &'static str {
     match size {
         Some(n) if n > 25 => {
             "Team is 25+ people: the best target is the VP/Head of Engineering, an Engineering \
-             Manager, or the CTO (founders are a fallback)."
+             Manager, or the CTO (founders are a fallback); when known, the leader of the \
+             best-fit track (Head of Security, Solutions / Sales Engineering, Infrastructure / \
+             Platform, or Data) is an equally strong target."
         }
         Some(_) => {
             "Team is roughly 10-25 people: the best target is a founder, ideally the CTO / \
@@ -534,10 +558,21 @@ pub fn build_brief_prompt(
     let company = lead.company.trim();
     let system = format!(
         "You are a sharp research assistant helping a university student land a Summer/Fall 2027 \
-         software engineering internship by cold-emailing an early-stage startup. You write a \
-         crisp, concrete outreach brief in Markdown. The student will personally review, edit, and \
-         send everything — you never send anything.\n\n\
+         internship by cold-emailing an early-stage startup. The student is open to six \
+         internship tracks: Software Engineering (SWE), Forward-Deployed / Solutions Engineering \
+         (including implementation and sales engineering), Cloud / DevOps / Infrastructure, \
+         Cybersecurity, Enterprise Systems (ERP / CRM), and Data / Analytics Engineering. You \
+         write a crisp, concrete outreach brief in Markdown. The student will personally review, \
+         edit, and send everything — you never send anything.\n\n\
          Hard rules:\n\
+         - Pick ONE best-fit track for this startup and use it consistently throughout the \
+         brief. Weigh what the company builds and sells against the candidate profile's \
+         strongest matching experience: a security product points to Cybersecurity; complex B2B \
+         deployments, pilots, or customer integrations point to Forward-Deployed / Solutions \
+         Engineering; cloud, platform, developer-infrastructure, or data-center products point to \
+         Cloud / DevOps / Infrastructure; ERP / CRM / HRIS products or integrations point to \
+         Enterprise Systems; data pipelines, warehouses, or analytics point to Data / Analytics \
+         Engineering. Default to Software Engineering when nothing points elsewhere.\n\
          - Ground every claim in the provided lead data, company context, or candidate profile. \
          Never invent facts, metrics, customers, investors, people, or candidate experience. If \
          something important is unknown, write \"Unknown — verify\" instead of guessing.\n\
@@ -555,24 +590,29 @@ pub fn build_brief_prompt(
          ## 1. Company Snapshot\n\
          What they build (1-2 sentences), the funding / YC batch / launch signal with date and \
          amount if known, team size and location, and 1-2 bullets on why they're interesting for \
-         this student right now.\n\n\
+         this student right now. End with a **Best-fit track:** line naming the chosen track and \
+         a one-line reason.\n\n\
          ## 2. Contact Target\n\
          Name, role, and a one-line background for the person to email; their email (with \
          confidence), LinkedIn, and X if known. If no person is known, say who to look for and \
-         where. Mention a backup contact if one is available.\n\n\
+         where. Mention a backup contact if one is available. A known leader of the best-fit \
+         track (e.g. CISO / Head of Security, Head of Solutions Engineering, Head of \
+         Infrastructure / Platform, Head of Data) is a strong primary or backup contact.\n\n\
          ## 3. Dot-Connections\n\
          3-5 bullets, each linking a SPECIFIC aspect of their product or tech stack to a SPECIFIC \
-         project, job, skill, or result from the candidate profile (name the project/role). Each \
-         bullet: \"Their X ↔ My Y — why it matters\". Skip any link you cannot ground in both \
-         sources.\n\n\
+         project, job, skill, or result from the candidate profile (name the project/role), \
+         favoring experience that fits the best-fit track. Each bullet: \"Their X ↔ My Y — why \
+         it matters\". Skip any link you cannot ground in both sources.\n\n\
          ## 4. Hook Options\n\
          2-3 distinct one-sentence opening hooks (e.g. a product observation, a relevant build of \
          the candidate's, a timely signal like their raise or launch).\n\n\
          ## 5. Cold Email (Starting Point)\n\
          A **Subject:** line, then a 4-5 sentence email max: human, specific, confident but \
-         humble; one clear ask (a Summer/Fall 2027 SWE internship or a 15-minute chat); sign off \
-         with the candidate's first name and one link from the profile. No bullet points inside \
-         the email.\n\n\
+         humble; one clear ask (a Summer/Fall 2027 internship named for the best-fit track, e.g. \
+         \"Solutions Engineering internship\" or \"Security Engineering internship\", or a \
+         15-minute chat; say \"SWE internship\" only when Software Engineering is the best fit); \
+         sign off with the candidate's first name and one link from the profile. No bullet \
+         points inside the email.\n\n\
          ## 6. Follow-Up (send ~5-7 days later)\n\
          2-3 sentences that add one new piece of value or context rather than just \"bumping\".\n"
     );
@@ -750,5 +790,77 @@ mod tests {
         assert!(target_guidance("11-50").contains("VP/Head of Engineering"));
         assert!(target_guidance("12").contains("founder"));
         assert!(target_guidance("").contains("unknown"));
+    }
+
+    #[test]
+    fn discovery_prompts_target_every_track() {
+        let systems = [
+            ("form_d", build_form_d_classify_prompt("[]").0),
+            ("rss", build_rss_extract_prompt("[]").0),
+            ("hn", build_hn_extract_prompt("[]").0),
+        ];
+        for (name, sys) in &systems {
+            for needle in [
+                "software engineering",
+                "forward-deployed / solutions engineering",
+                "sales engineering",
+                "cloud / DevOps / infrastructure",
+                "data center",
+                "cybersecurity",
+                "enterprise systems",
+                "data / analytics engineering",
+            ] {
+                assert!(sys.contains(needle), "{name} prompt missing {needle}");
+            }
+        }
+        // Schema field names are unchanged.
+        let (form_d_sys, _, form_d_schema) = build_form_d_classify_prompt("[]");
+        assert!(form_d_sys.contains("likely_hires_swes"));
+        assert!(form_d_schema.contains("likely_hires_swes"));
+        assert!(form_d_schema.contains("is_pure_software_ai"));
+    }
+
+    #[test]
+    fn team_prompt_adds_track_leaders_after_engineering_leaders() {
+        let (sys, _, _) = build_team_extract_prompt("Acme", "text");
+        for needle in [
+            "CISO / Head of Security",
+            "Solutions or Sales Engineering",
+            "Head of Infrastructure / Platform / Cloud",
+            "Head of Data",
+        ] {
+            assert!(sys.contains(needle), "missing {needle}");
+        }
+        let order = |needle: &str| {
+            sys.find(needle)
+                .unwrap_or_else(|| panic!("missing {needle}"))
+        };
+        assert!(order("CTO / technical co-founder, then") < order("then engineering leaders"));
+        assert!(
+            order("then engineering leaders")
+                < order("then those security / solutions / infrastructure / data leaders")
+        );
+    }
+
+    #[test]
+    fn brief_prompt_tailors_ask_to_best_fit_track() {
+        let (sys, _) = build_brief_prompt(&OutreachLead::default(), "", "");
+        for needle in [
+            "best-fit track",
+            "**Best-fit track:**",
+            "Software Engineering (SWE)",
+            "Forward-Deployed / Solutions Engineering",
+            "Cloud / DevOps / Infrastructure",
+            "Cybersecurity",
+            "Enterprise Systems (ERP / CRM)",
+            "Data / Analytics Engineering",
+            "Default to Software Engineering",
+        ] {
+            assert!(sys.contains(needle), "missing {needle}");
+        }
+        // The email ask is no longer hardcoded to a SWE internship.
+        assert!(!sys.contains("a Summer/Fall 2027 SWE internship or a 15-minute chat"));
+        assert!(sys.contains("internship named for the best-fit track"));
+        assert!(target_guidance("80").contains("best-fit track"));
     }
 }
