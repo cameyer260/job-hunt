@@ -1,6 +1,6 @@
 ---
 name: job-hunt
-description: Use the local job-hunt CLI to refresh software internship listings, summarize saved jobs and applications, discover startups, prepare approved outreach, operate the dashboard, or configure the AI harness, model and effort used by job-hunt.
+description: Use the local job-hunt CLI and companion Chrome autofill extension to refresh software internship listings, summarize saved jobs and applications, manage autofill.json/logs/bugs, discover startups, prepare approved outreach, operate the dashboard, or configure the AI harness, model and effort used by job-hunt.
 ---
 
 # Job Hunt
@@ -50,6 +50,11 @@ Keep the foreground dashboard separate from agent-run writes. Before writing, ch
 | Reconcile submitted applications | `import [path]` reads a Simplify tracked-jobs CSV or finds the newest export if omitted. |
 | Contacts or a brief | `enrich [company]` or `brief [company]`. Without a name these select approved leads with missing details or drafts. A named request explicitly selects one company at any status. Avoid `--force` unless asked to replace a draft. |
 | Investigate a source | `health --last 5`. Check the latest scan and discovery separately. The log in the configured state directory is `logs/runs.jsonl`. |
+| Autofill profile, logs & Chrome host | `autofill init` seeds `autofill.json` from `profile.md` + resume folder (live paths, no copies). `autofill logs [--bugs]` inspects fill traces and redacted bug DOM snapshots (`~/.local/state/job-hunt/autofill-logs/`). `autofill prune-logs` enforces TTL retention. `extension install --extension-dir ./extension` registers Chrome Native Messaging (`job-hunt native-host`, per-request under a shared OS file lock). |
+
+## Chrome autofill extension & bug fixes
+
+Extension source lives in `extension/` (Chrome MV3). Private files (`autofill.json`, `autofill_answers.json`) live in `[paths].data_dir` and must never be copied into the repo. To fix a captured autofill bug, run `autofill logs --bugs --last 5`, read the latest JSON trace and redacted HTML snapshot, patch `extension/content/`, verify with `uv run --no-project --with playwright python3 extension/tests/e2e_fixtures.py`, and remind the user to reload the unpacked extension in `chrome://extensions`.
 
 ## Choose the AI used by the CLI
 
@@ -57,7 +62,7 @@ The agent running this skill and the CLI generating a brief can differ. The supp
 
 - **“Use Codex this time.”** Add `--ai codex` to the requested command, for example `prepare --ai codex --effort high`. Pass `--model` and `--effort` when requested. Keep ambiguous requests temporary. A separate UI process has its own settings.
 - **“Make Codex my default.”** Preview `ai --ai codex`, apply `ai --ai codex --save` and verify with `ai`. For “always use Pi for drafts” use `ai --stage brief --ai pi --save`. Restart an open dashboard to load changed defaults. A settings-only request needs no refresh.
-- `[ai.extract]` handles discovery, matching and team extraction. `[ai.brief]` handles drafting. Saving affects both unless scoped with `--stage extract` or `--stage brief`. Switching harness clears omitted model and effort. Cursor effort requires a compatible model. To scope a one-off to one stage, use the relevant standalone command.
+- `[ai.extract]` handles discovery, matching and team extraction. `[ai.brief]` handles outreach drafting. `[ai.autofill]` handles on-demand Chrome extension question drafting (default: `pi`, `openrouter/openai/gpt-6-luna`, `low`). `ai` defaults to `--stage both` (`extract` + `brief`); pass `--stage autofill` or `--stage all` to inspect, check, or save autofill settings. Switching harness clears omitted model and effort. Cursor effort requires a compatible model. To scope a one-off to one stage, use the relevant standalone command.
 - `ai --check` sends a synthetic prompt per selected stage and consumes provider quota. Combining `--check --save` writes only after successful checks. Report failures instead of silently switching provider.
 - The original defaults are `claude` with `claude-sonnet-5-5` and medium effort for extraction, high for briefs. To restore them on request, save each stage separately. For other config changes, preserve unrelated TOML settings, comments and secrets. Verify parsing with `ai`.
 

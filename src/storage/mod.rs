@@ -4,7 +4,8 @@ use crate::models::{Application, OutreachLead, Posting};
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const POSTINGS_FILE: &str = "postings.csv";
@@ -13,6 +14,34 @@ pub const APPLICATIONS_FILE: &str = "applications.csv";
 
 pub const PROFILE_FILE: &str = "profile.md";
 pub const OUTREACH_DIR: &str = "outreach";
+pub const AUTOFILL_PROFILE_FILE: &str = "autofill.json";
+pub const AUTOFILL_ANSWERS_FILE: &str = "autofill_answers.json";
+const LOCK_FILE: &str = ".job-hunt.lock";
+
+/// Process-wide advisory exclusive file lock on `<data_dir>/.job-hunt.lock`.
+/// Released automatically when dropped so `native-host`, `ui`, `populate`, and `import`
+/// can safely share `data_dir` without clobbering CSVs.
+pub struct DataDirLock {
+    _file: File,
+}
+
+impl DataDirLock {
+    pub fn acquire(data_dir: &Path) -> Result<Self> {
+        fs::create_dir_all(data_dir)
+            .with_context(|| format!("Failed to create data_dir {}", data_dir.display()))?;
+        let lock_path = data_dir.join(LOCK_FILE);
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)
+            .with_context(|| format!("Failed to open lock file {}", lock_path.display()))?;
+        file.lock()
+            .with_context(|| format!("Failed to acquire lock {}", lock_path.display()))?;
+        Ok(Self { _file: file })
+    }
+}
 
 /// Read a CSV file into a Vec<T>. Returns empty Vec if file doesn't exist or is empty.
 pub fn read_csv<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
@@ -50,16 +79,19 @@ pub fn write_csv_atomic<T: Serialize>(path: &Path, rows: &[T], empty_headers: &[
         .ok()
         .is_some_and(|b| b.windows(2).any(|w| w == b"\r\n"));
 
-    let tmp_path = path.with_extension("csv.tmp");
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)
+        .with_context(|| format!("Failed to create temp CSV in {}", parent.display()))?;
     {
         let mut builder = csv::WriterBuilder::new();
         builder.has_headers(true);
         if use_crlf {
             builder.terminator(csv::Terminator::CRLF);
         }
-        let mut wtr = builder
-            .from_path(&tmp_path)
-            .with_context(|| format!("Failed to create temp CSV {}", tmp_path.display()))?;
+        let mut wtr = builder.from_writer(tmp.as_file_mut());
 
         if rows.is_empty() {
             wtr.write_record(empty_headers)?;
@@ -70,9 +102,15 @@ pub fn write_csv_atomic<T: Serialize>(path: &Path, rows: &[T], empty_headers: &[
         }
         wtr.flush()?;
     }
+    tmp.as_file().sync_all()?;
 
-    fs::rename(&tmp_path, path)
-        .with_context(|| format!("Failed to atomically rename {} -> {}", tmp_path.display(), path.display()))?;
+    tmp.persist(path).map_err(|e| {
+        anyhow::anyhow!(
+            "Failed to atomically persist temp CSV -> {}: {}",
+            path.display(),
+            e.error
+        )
+    })?;
     Ok(())
 }
 
@@ -193,13 +231,35 @@ pub fn read_brief(data_dir: &Path, slug: &str) -> Result<Option<String>> {
 
 pub fn write_brief_atomic(data_dir: &Path, slug: &str, content: &str) -> Result<PathBuf> {
     let path = brief_file_path(data_dir, slug);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("md.tmp");
-    fs::write(&tmp, content)?;
-    fs::rename(&tmp, &path)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(content.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&path).map_err(|e| {
+        anyhow::anyhow!("Failed to persist brief {}: {}", path.display(), e.error)
+    })?;
     Ok(path)
+}
+
+pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let body = serde_json::to_vec_pretty(value)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(&body)?;
+    tmp.write_all(b"\n")?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|e| {
+        anyhow::anyhow!("Failed to persist JSON {}: {}", path.display(), e.error)
+    })?;
+    Ok(())
 }
 
 /// Convert any company name or slug into a safe lowercase filename slug (`[a-z0-9-]`).

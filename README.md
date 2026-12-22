@@ -180,7 +180,11 @@ On Linux, config, cache and state use `~/.config/job-hunt`, `~/.cache/job-hunt` 
 | `brief [company] [--force]` | Draft missing briefs. `--force` replaces existing drafts, including hand edits |
 | `ui [--no-open] [--port 7474]` | Open saved data on localhost |
 | `health --last 5` | Inspect recent source counts, failures and warnings |
-| `ai` | Inspect, test or save provider settings |
+| `ai` | Inspect, test or save provider settings (`--stage extract\|brief\|autofill\|both\|all`) |
+| `autofill init` | Seed `autofill.json` from `profile.md` and scan `~/Documents/resume` |
+| `autofill logs [--bugs]` | Inspect recent extension fill traces and captured bug snapshots |
+| `autofill prune-logs` | Enforce rolling TTL & file-count limits on extension logs |
+| `extension install` | Register Chrome/Chromium Native Messaging host (`com.job_hunt.native_host`) |
 
 Use `job-hunt <command> --help` for options. Both `populate` and `run` support `--skip-import`, `--skip-discover`, `--no-llm-dedupe` and `--no-ui`. Naming a company with `enrich` or `brief`, or using a single row action, directly selects that lead even without `go`. Existing drafts are reused unless explicitly replaced.
 
@@ -214,3 +218,19 @@ Optional live discovery evaluations use Claude and public fixtures. Run `cargo t
 - [Architecture and pipeline diagrams](ARCHITECTURE.md) document the code, file schemas, sources and failure handling.
 - [Discovery evaluations](tests/eval/README.md) explain the labeled test cases and measured precision and recall.
 - [Product requirements](PRD.md) explain filtering, ranking and design decisions.
+
+## Chrome autofill extension (`extension/`)
+
+A local-first Chrome Manifest V3 extension lives in [extension/](extension/) and talks directly to `job-hunt native-host` via Chrome Native Messaging (spawning per request under a shared OS file lock—never leaving `job-hunt ui` running in the background).
+
+```bash
+job-hunt autofill init                                        # seed autofill.json from profile.md + ~/Documents/resume
+job-hunt extension install --extension-dir ./extension        # register Chrome/Chromium Native Messaging host
+job-hunt ai --stage autofill --check                          # verify [ai.autofill] harness
+```
+
+Then open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select `extension/`. To run the automated Playwright extension test suite:
+
+```bash
+uv run --no-project --with playwright python3 extension/tests/e2e_fixtures.py
+```

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en" data-jh-fixture-ats="Greenhouse">
+<head>
+  <meta charset="UTF-8" />
+  <title>Software Engineer Intern at Acme AI</title>
+</head>
+<body>
+  <main id="content">
+    <span class="company-name">at Acme AI</span>
+    <h1 class="app-title">Software Engineer Intern (Summer 2027)</h1>
+    <div class="location">San Francisco, CA / Remote</div>
+    <div class="job-post-content">
+      Join Acme AI to build developer tools, Rust services, and multi-tenant AI workflows.
+    </div>
+
+    <!-- Trap: Autofill from resume parse input (extension must NOT attach here) -->
+    <div>
+      <label for="parse_resume">Autofill with Resume (parse)</label>
+      <input id="parse_resume" name="autofill_resume_parse" type="file" accept=".pdf" />
+    </div>
+
+    <form id="application_form" action="/submit" method="post">
+      <div><label for="first_name">First Name *</label><input id="first_name" type="text" required /></div>
+      <div><label for="last_name">Last Name *</label><input id="last_name" type="text" required /></div>
+      <div><label for="email">Email *</label><input id="email" type="email" required /></div>
+      <div><label for="phone">Phone *</label><input id="phone" type="tel" required /></div>
+
+      <!-- Qualifier traps: MUST stay empty -->
+      <div><label for="phone_ext">Phone Extension</label><input id="phone_ext" name="phone_extension" type="text" /></div>
+      <div><label for="emerg_name">Emergency Contact First Name</label><input id="emerg_name" name="emergency_first_name" type="text" /></div>
+      <div><label for="referred_by">If you were referred by a current employee, please list their full name</label><input id="referred_by" name="referral_name" type="text" /></div>
+      <div><label for="company_site">Company Website</label><input id="company_site" name="company_website" type="url" /></div>
+
+      <div><label for="linkedin_url">LinkedIn Profile</label><input id="linkedin_url" name="linkedin" type="url" /></div>
+      <div><label for="github_url">GitHub URL</label><input id="github_url" name="github" type="url" /></div>
+      <div><label for="portfolio_url">Portfolio Website</label><input id="portfolio_url" name="portfolio" type="url" /></div>
+
+      <!-- Real resume upload input -->
+      <div><label for="resume_file">Resume/CV *</label><input id="resume_file" name="resume" type="file" accept=".pdf" /></div>
+
+      <!-- React-Select style combobox for work authorization -->
+      <div class="field">
+        <label for="auth_combo">Are you legally authorized to work in the United States?</label>
+        <div class="select__control" id="auth_control">
+          <div class="select__value-container">
+            <span class="select__single-value" id="auth_display"></span>
+            <input id="auth_combo" role="combobox" aria-autocomplete="list" aria-controls="auth_listbox" />
+          </div>
+          <div class="select__indicators">▾</div>
+        </div>
+        <div id="auth_listbox" role="listbox" style="display:none">
+          <div role="option" class="select__option">Yes</div>
+          <div role="option" class="select__option">No</div>
+        </div>
+      </div>
+
+      <div>
+        <label for="sponsor_sel">Will you now or in the future require visa sponsorship?</label>
+        <select id="sponsor_sel">
+          <option value="">Select...</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+
+      <!-- EEO Hispanic + Race (without Hispanic option -> tests White fallback) -->
+      <div>
+        <label for="eeo_hisp">Are you Hispanic or Latino?</label>
+        <select id="eeo_hisp">
+          <option value="">Select...</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+          <option value="decline">Decline to self-identify</option>
+        </select>
+      </div>
+      <div>
+        <label for="eeo_race">Race</label>
+        <select id="eeo_race">
+          <option value="">Select...</option>
+          <option value="asian">Asian</option>
+          <option value="black">Black or African American</option>
+          <option value="white">White</option>
+          <option value="decline">Decline to self-identify</option>
+        </select>
+      </div>
+      <div>
+        <label for="eeo_gender">Gender</label>
+        <select id="eeo_gender">
+          <option value="">Select...</option>
+          <option value="female">Female</option>
+          <option value="male">Male</option>
+          <option value="decline">Decline to self-identify</option>
+        </select>
+      </div>
+
+      <!-- Custom screening question for Answer Memory test -->
+      <div>
+        <label for="custom_shift">Are you available for full-time 40 hours per week?</label>
+        <select id="custom_shift">
+          <option value="">Select...</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+
+      <!-- Open-ended questions for inline & top-right AI Draft -->
+      <div>
+        <label for="q_why">Why do you want to intern at Acme AI?</label>
+        <textarea id="q_why" maxlength="400" rows="4"></textarea>
+      </div>
+      <div>
+        <label for="q_project">Describe a challenging technical project you built.</label>
+        <textarea id="q_project" maxlength="500" rows="4"></textarea>
+      </div>
+
+      <button type="submit">Submit Application</button>
+    </form>
+  </main>
+
+  <script>
+    // Minimal React-Select interactive behavior for auth_combo
+    const ctrl = document.getElementById('auth_control');
+    const lb = document.getElementById('auth_listbox');
+    const disp = document.getElementById('auth_display');
+    const inp = document.getElementById('auth_combo');
+    ctrl.addEventListener('mousedown', () => { lb.style.display = 'block'; });
+    lb.querySelectorAll('[role="option"]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        disp.textContent = opt.textContent.trim();
+        inp.value = '';
+        lb.style.display = 'none';
+      });
+    });
+  </script>
+</body>
+</html>

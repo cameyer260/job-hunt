@@ -1,0 +1,247 @@
+// Generic ATS adapter — handles standard HTML/React forms, iCIMS (inside iframes),
+// Workable, SmartRecruiters, BambooHR, Jobvite, and custom company portals.
+(() => {
+  const JH = (window.JH = window.JH || {});
+  JH.adapters = JH.adapters || {};
+
+  function resolveValueForField(el, info, profile, answers, widgetKind = 'text', jobContext = null) {
+    const semanticKey = JH.mapSemanticKey(info);
+    if (semanticKey) {
+      if (
+        (widgetKind === 'radio' || widgetKind === 'checkbox' || widgetKind === 'yesno') &&
+        JH.TEXT_ONLY_KEYS?.has(semanticKey)
+      ) {
+        return null;
+      }
+      const val = JH.resolveSemanticValue(semanticKey, profile, jobContext);
+      if (val !== null && val !== '') {
+        return {
+          source: 'rule',
+          semanticKey,
+          value: String(val),
+          candidates: JH.resolveCandidateValues(semanticKey, val, profile),
+        };
+      }
+    }
+    const mem = JH.lookupAnswerMemory(info.rawLabel, answers);
+    if (mem) {
+      return {
+        source: 'memory',
+        semanticKey: `memory:${mem.key}`,
+        value: mem.value,
+        candidates: [mem.value],
+      };
+    }
+    return null;
+  }
+
+  function isComboboxInput(el) {
+    if (el.tagName !== 'INPUT') return false;
+    if (el.closest('.iti')) return false; // intl-tel-input country code picker manages itself
+    return (
+      el.getAttribute('role') === 'combobox' ||
+      el.getAttribute('aria-autocomplete') === 'list' ||
+      Boolean(el.closest('[class*="__control"], .select2-container'))
+    );
+  }
+
+  async function fillGenericForm(ctx) {
+    const { profile, answers, resumeVariantId, root = document, skipElements = new Set(), trace } = ctx;
+    const seenRadios = new Set();
+    const seenCheckboxGroups = new Set();
+    const filledRecords = [];
+
+    // 1. Native inputs, textareas, selects, and ARIA comboboxes
+    const controls = Array.from(
+      root.querySelectorAll('input, textarea, select')
+    ).filter((el) => {
+      if (skipElements.has(el)) return false;
+      if (el.disabled || el.readOnly) return false;
+      if (['hidden', 'submit', 'button', 'reset', 'image', 'file'].includes(el.type)) return false;
+      return JH.isVisible(el);
+    });
+
+    for (const el of controls) {
+      if (el.type === 'radio') {
+        const groupKey = el.name || JH.getRadioGroupQuestion(el) || el.id;
+        if (seenRadios.has(groupKey)) continue;
+        seenRadios.add(groupKey);
+        const radios = el.name
+          ? Array.from(root.querySelectorAll(`input[type="radio"][name="${CSS.escape(el.name)}"]`)).filter(JH.isVisible)
+          : [el];
+        if (radios.some((r) => r.checked)) continue;
+        const info = JH.buildFieldInfo(el);
+        const resolved = resolveValueForField(el, info, profile, answers, 'radio');
+        if (!resolved) {
+          trace.push({ label: info.rawLabel, widget: 'radio', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          continue;
+        }
+        const res = JH.setRadioGroup(radios, resolved.candidates, info.rawLabel);
+        trace.push({
+          label: info.rawLabel,
+          widget: 'radio',
+          semanticKey: resolved.semanticKey,
+          source: resolved.source,
+          status: res.ok ? 'filled' : 'failed',
+          reason: res.reason,
+          selected: res.selectedText,
+          selector: JH.describeElementSelector(el),
+        });
+        continue;
+      }
+
+      if (el.type === 'checkbox') {
+        const fs = el.closest('fieldset, [role="group"]');
+        const groupKey = fs ? JH.txt(fs.querySelector('legend')) || JH.getFieldLabel(el) : el.id || el.name || JH.getFieldLabel(el);
+        if (seenCheckboxGroups.has(groupKey)) continue;
+        seenCheckboxGroups.add(groupKey);
+        const cbs = fs
+          ? Array.from(fs.querySelectorAll('input[type="checkbox"]')).filter(JH.isVisible)
+          : [el];
+        if (cbs.some((c) => c.checked)) continue;
+        const info = JH.buildFieldInfo(el);
+        const resolved = resolveValueForField(el, info, profile, answers, 'checkbox');
+        if (!resolved) {
+          trace.push({ label: info.rawLabel, widget: 'checkbox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          continue;
+        }
+        const res = JH.setCheckboxGroup(cbs, resolved.candidates, info.rawLabel);
+        trace.push({
+          label: info.rawLabel,
+          widget: 'checkbox',
+          semanticKey: resolved.semanticKey,
+          source: resolved.source,
+          status: res.ok ? 'filled' : 'failed',
+          reason: res.reason,
+          selected: res.selectedText,
+          selector: JH.describeElementSelector(el),
+        });
+        continue;
+      }
+
+      if (el.tagName === 'SELECT') {
+        const currentText = el.options?.[el.selectedIndex]?.text || '';
+        if (el.value && !/^(select|choose|please|--|\s*$)/i.test(currentText.trim())) continue;
+        const info = JH.buildFieldInfo(el);
+        const resolved = resolveValueForField(el, info, profile, answers);
+        if (!resolved) {
+          trace.push({ label: info.rawLabel, widget: 'select', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          continue;
+        }
+        const res = JH.setNativeSelect(el, resolved.candidates, info.rawLabel);
+        const rec = {
+          el,
+          label: info.rawLabel,
+          widget: 'select',
+          semanticKey: resolved.semanticKey,
+          source: resolved.source,
+          expected: res.selectedText || resolved.value,
+          status: res.ok ? 'filled' : 'failed',
+          reason: res.reason,
+          selector: JH.describeElementSelector(el),
+        };
+        trace.push(rec);
+        if (res.ok) filledRecords.push(rec);
+        continue;
+      }
+
+      if (isComboboxInput(el)) {
+        const ctrl = el.closest('[class*="__control"]');
+        const already = ctrl?.querySelector('[class*="single-value"], [class*="multi-value__label"]')?.textContent?.trim();
+        if (already) continue;
+        const info = JH.buildFieldInfo(el);
+        const resolved = resolveValueForField(el, info, profile, answers);
+        if (!resolved) {
+          trace.push({ label: info.rawLabel, widget: 'combobox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          continue;
+        }
+        const res = await JH.setCombobox(el, resolved.candidates, info.rawLabel);
+        const rec = {
+          el,
+          label: info.rawLabel,
+          widget: 'combobox',
+          semanticKey: resolved.semanticKey,
+          source: resolved.source,
+          expected: res.selectedText || resolved.value,
+          status: res.ok ? 'filled' : 'failed',
+          reason: res.reason,
+          selector: JH.describeElementSelector(el),
+        };
+        trace.push(rec);
+        if (res.ok) filledRecords.push(rec);
+        continue;
+      }
+
+      // Standard text / email / tel / url / number / textarea
+      if (el.value && el.value.trim().length > 0) continue;
+      const info = JH.buildFieldInfo(el);
+      // Long-form textareas are open-ended essay prompts: only fill from Answer Memory (never short profile rules)
+      const resolved =
+        el.tagName === 'TEXTAREA'
+          ? (() => {
+              const mem = JH.lookupAnswerMemory(info.rawLabel, answers);
+              return mem
+                ? { source: 'memory', semanticKey: `memory:${mem.key}`, value: mem.value, candidates: [mem.value] }
+                : null;
+            })()
+          : resolveValueForField(el, info, profile, answers, 'text', ctx.jobContext || null);
+      if (!resolved) {
+        trace.push({
+          label: info.rawLabel,
+          widget: el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
+          status: 'skipped_unknown',
+          selector: JH.describeElementSelector(el),
+        });
+        continue;
+      }
+      JH.setTextValue(el, resolved.value);
+      const rec = {
+        el,
+        label: info.rawLabel,
+        widget: el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
+        semanticKey: resolved.semanticKey,
+        source: resolved.source,
+        expected: resolved.value,
+        status: 'filled',
+        selector: JH.describeElementSelector(el),
+      };
+      trace.push(rec);
+      filledRecords.push(rec);
+    }
+
+    // 2. Resume PDF upload (unless caller already attached it)
+    if (!ctx.skipResume) {
+      try {
+        const res = await JH.attachResumeToPage(resumeVariantId);
+        if (res.attached > 0) {
+          trace.push({
+            label: 'Resume Upload',
+            widget: 'file',
+            source: 'profile',
+            status: 'filled',
+            selected: `${res.filename} (${res.label || res.variantId})`,
+          });
+        }
+      } catch (err) {
+        trace.push({
+          label: 'Resume Upload',
+          widget: 'file',
+          status: 'error',
+          reason: String(err?.message || err),
+        });
+      }
+    }
+
+    return filledRecords;
+  }
+
+  JH.adapters.Generic = {
+    name: 'Generic',
+    fill: fillGenericForm,
+  };
+  JH.adapters.iCIMS = {
+    name: 'iCIMS',
+    fill: fillGenericForm,
+  };
+  JH.resolveValueForField = resolveValueForField;
+})();

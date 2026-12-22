@@ -11,6 +11,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 pub enum TaskKind {
     Extract,
     Brief,
+    Autofill,
 }
 
 #[derive(Debug, Clone)]
@@ -26,11 +27,12 @@ pub trait LlmRunner: Send + Sync {
     async fn run(&self, req: &LlmRequest, cfg: &AiStageConfig) -> Result<String>;
 }
 
-/// Pick the per-stage AI config (`[ai.extract]` vs `[ai.brief]`) for a task.
+/// Pick the per-stage AI config (`[ai.extract]`, `[ai.brief]`, or `[ai.autofill]`) for a task.
 pub fn stage_config_for(ai: &AiSettings, kind: TaskKind) -> &AiStageConfig {
     match kind {
         TaskKind::Extract => &ai.extract,
         TaskKind::Brief => &ai.brief,
+        TaskKind::Autofill => &ai.autofill,
     }
 }
 

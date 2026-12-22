@@ -70,6 +70,7 @@ pub fn import_simplify_bytes(
     source_label: &str,
     data_dir: &Path,
 ) -> Result<ImportSummary> {
+    let _lock = crate::storage::DataDirLock::acquire(data_dir)?;
     let rows = parse_simplify_rows(csv_bytes)
         .with_context(|| format!("Failed to parse Simplify export {source_label}"))?;
 
@@ -464,7 +465,7 @@ fn roles_compatible_same_day(a: &MatchKey, b: &MatchKey) -> bool {
 /// still rejecting `https://example.com/` and `N/A`) and/or normalized `(company, title)` with
 /// cleaned-name + same-day (±2d) reconciliation for manually tidied `applications.csv` entries.
 #[derive(Clone)]
-struct MatchKey {
+pub(crate) struct MatchKey {
     url: Option<String>,
     simplify_click: Option<String>,
     company: String,
@@ -477,7 +478,7 @@ struct MatchKey {
 }
 
 impl MatchKey {
-    fn new(company: &str, title: &str, url: &str, applied_date: &str) -> Self {
+    pub(crate) fn new(company: &str, title: &str, url: &str, applied_date: &str) -> Self {
         let core_joined = core_company_tokens(company).join("");
         let stripped_co = strip_parens(company);
         Self {
@@ -495,7 +496,7 @@ impl MatchKey {
 }
 
 #[derive(Default)]
-pub(super) struct MatchIndex {
+pub(crate) struct MatchIndex {
     urls: HashMap<String, usize>,
     simplify_clicks: HashMap<String, usize>,
     roles: HashMap<(String, String), usize>,
@@ -503,7 +504,7 @@ pub(super) struct MatchIndex {
 }
 
 impl MatchIndex {
-    pub(super) fn from_applications(apps: &[Application]) -> Self {
+    pub(crate) fn from_applications(apps: &[Application]) -> Self {
         let mut index = Self::default();
         for (idx, a) in apps.iter().enumerate() {
             index.insert(
@@ -514,7 +515,7 @@ impl MatchIndex {
         index
     }
 
-    pub(super) fn mark_applied(&self, postings: &mut [Posting]) -> usize {
+    pub(crate) fn mark_applied(&self, postings: &mut [Posting]) -> usize {
         let mut marked = 0;
         for p in postings {
             if crate::storage::merge::is_sticky_posting_status(&p.status) {
@@ -528,7 +529,7 @@ impl MatchIndex {
         marked
     }
 
-    fn insert(&mut self, idx: usize, key: MatchKey) {
+    pub(crate) fn insert(&mut self, idx: usize, key: MatchKey) {
         if let Some(u) = &key.url {
             self.urls.entry(u.clone()).or_insert(idx);
         }
@@ -543,7 +544,7 @@ impl MatchIndex {
         self.entries.push(key);
     }
 
-    fn find_match(&self, key: &MatchKey) -> Option<usize> {
+    pub(crate) fn find_match(&self, key: &MatchKey) -> Option<usize> {
         if let Some(idx) = key.url.as_ref().and_then(|u| self.urls.get(u)).copied() {
             return Some(idx);
         }
@@ -597,7 +598,7 @@ impl MatchIndex {
 
     /// Stricter matching when flipping `postings.csv` rows to `applied` (no date-based fuzzy
     /// merging since postings don't have an applied date).
-    fn matches_posting(&self, key: &MatchKey) -> bool {
+    pub(crate) fn matches_posting(&self, key: &MatchKey) -> bool {
         if key.url.as_ref().is_some_and(|u| self.urls.contains_key(u))
             || key
                 .simplify_click

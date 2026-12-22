@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Job Hunt Autofill</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hdr">
+    <div class="title-row">
+      <span class="brand">Job Hunt Autofill</span>
+      <span id="hostBadge" class="badge muted">Checking…</span>
+    </div>
+    <div id="hostMeta" class="sub">Connecting to local native host</div>
+  </header>
+
+  <section class="actions">
+    <button id="btnFill" class="btn primary">Autofill Current Page</button>
+    <button id="btnDraftAll" class="btn accent">✦ Draft All Open Questions</button>
+    <div class="row-2">
+      <button id="btnLogApp" class="btn">Log Applied</button>
+      <button id="btnCaptureBug" class="btn warn">Capture Bug</button>
+    </div>
+    <div id="actionStatus" class="status-msg"></div>
+  </section>
+
+  <section class="panel">
+    <h2>AI Draft Stage (<code>[ai.autofill]</code>)</h2>
+    <div class="form-grid">
+      <label>
+        <span>Harness</span>
+        <select id="aiHarness">
+          <option value="pi">pi (OpenRouter / multi)</option>
+          <option value="claude">claude</option>
+          <option value="codex">codex</option>
+          <option value="agy">agy</option>
+        </select>
+      </label>
+      <label>
+        <span>Effort</span>
+        <select id="aiEffort">
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+          <option value="">(default)</option>
+        </select>
+      </label>
+    </div>
+    <label class="full">
+      <span>Model ID</span>
+      <input id="aiModel" type="text" placeholder="e.g. openrouter/openai/gpt-6-luna" />
+    </label>
+    <div class="save-row">
+      <button id="btnSaveAi" class="btn small">Save AI Default</button>
+      <span id="aiStatus" class="tiny"></span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-hdr">
+      <h2>Saved Answers (<span id="answerCount">0</span>)</h2>
+    </div>
+    <div id="answerList" class="scroll-list empty">None yet</div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-hdr">
+      <h2>Recent Logs &amp; Bugs</h2>
+      <button id="btnRefreshLogs" class="link-btn">Refresh</button>
+    </div>
+    <div id="logList" class="scroll-list empty">No logs yet</div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

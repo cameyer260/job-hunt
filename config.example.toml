@@ -37,6 +37,12 @@ harness = "claude"
 model = "claude-sonnet-5-5"
 effort = "high"
 
+[ai.autofill]
+# Used by the Chrome autofill extension for on-demand open-ended application questions
+harness = "pi"
+model = "openrouter/openai/gpt-6-luna"
+effort = "low"
+
 [filters]
 # The target season is Summer/Fall 2027 in the source code.
 # Seasonless postings kept if posted on or after this date
@@ -86,3 +92,10 @@ github_token_env = "GITHUB_TOKEN"
 host = "127.0.0.1"
 port = 7474
 open_browser = true
+
+[autofill]
+# Automatic rolling retention for extension fill traces and captured bug DOM snapshots
+trace_ttl_days = 14
+bug_ttl_days = 30
+max_trace_files = 200
+max_bug_files = 100

@@ -22,8 +22,17 @@ pub async fn configure(
     );
     let mut selected = Vec::new();
     println!("Config {}", path.display());
-    for (name, stage) in [("extract", &settings.extract), ("brief", &settings.brief)] {
-        if args.stage != "both" && args.stage != name {
+    for (name, stage) in [
+        ("extract", &settings.extract),
+        ("brief", &settings.brief),
+        ("autofill", &settings.autofill),
+    ] {
+        let include = match args.stage.as_str() {
+            "all" => true,
+            "both" => name == "extract" || name == "brief",
+            other => other == name,
+        };
+        if !include {
             continue;
         }
         let cfg = stage.with_overrides(overrides);
@@ -66,7 +75,11 @@ async fn probe(name: &str, cfg: &AiStageConfig, runner: &dyn LlmRunner) -> Resul
         system_prompt: "This is a connectivity test. Use no tools. Return only the requested value.".into(),
         user_prompt: if extract { r#"Return exactly {"ok":true}"# } else { "Reply with exactly JOB_HUNT_OK" }.into(),
         json_schema: extract.then(|| r#"{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}"#.into()),
-        task_kind: if extract { TaskKind::Extract } else { TaskKind::Brief },
+        task_kind: match name {
+            "extract" => TaskKind::Extract,
+            "autofill" => TaskKind::Autofill,
+            _ => TaskKind::Brief,
+        },
     };
     let answer = runner.run(&req, cfg).await?;
     let ok = if extract {
@@ -91,6 +104,11 @@ fn table<'a>(
     entry
         .as_table_like_mut()
         .with_context(|| format!("Expected a config table for {key}"))
+}
+
+pub fn save_stage_config(path: &Path, name: &str, cfg: &AiStageConfig) -> Result<()> {
+    validate_stage(cfg)?;
+    save(path, &[(name, cfg.clone())])
 }
 
 fn save(path: &Path, selected: &[(&str, AiStageConfig)]) -> Result<()> {
@@ -131,10 +149,10 @@ fn save(path: &Path, selected: &[(&str, AiStageConfig)]) -> Result<()> {
     let updated = doc.to_string();
     let parsed: Config = toml::from_str(&updated)?;
     for (name, cfg) in selected {
-        let stage = if *name == "extract" {
-            &parsed.ai.extract
-        } else {
-            &parsed.ai.brief
+        let stage = match *name {
+            "extract" => &parsed.ai.extract,
+            "autofill" => &parsed.ai.autofill,
+            _ => &parsed.ai.brief,
         };
         if stage.harness != cfg.harness || stage.model != cfg.model || stage.effort != cfg.effort {
             bail!("Could not verify updated AI settings for {name}");

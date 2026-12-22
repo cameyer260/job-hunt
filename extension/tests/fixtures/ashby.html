@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en" data-jh-fixture-ats="Ashby">
+<head>
+  <meta charset="UTF-8" />
+  <title>Forward Deployed Engineer Intern at Palantir-Style Startup</title>
+</head>
+<body>
+  <main>
+    <h1 class="ashby-job-posting-heading">Forward Deployed Engineer Intern</h1>
+    <div class="ashby-job-posting-description">
+      Work directly with customers as a Forward Deployed Engineer building production AI systems.
+    </div>
+    <form>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_name">Name</label>
+        <input id="a_name" name="_systemfield_name" type="text" required />
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_email">Email</label>
+        <input id="a_email" name="_systemfield_email" type="email" required />
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_phone">Phone</label>
+        <input id="a_phone" name="_systemfield_phone" type="tel" />
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_resume">Resume</label>
+        <input id="a_resume" name="_systemfield_resume" type="file" accept=".pdf" />
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label>Are you legally authorized to work in the United States?</label>
+        <div class="ashby-application-form-input-yesno" id="yn_auth">
+          <button type="button" data-option="yes" aria-pressed="false">Yes</button>
+          <button type="button" data-option="no" aria-pressed="false">No</button>
+        </div>
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label>Will you require visa sponsorship now or in the future?</label>
+        <div class="ashby-application-form-input-yesno" id="yn_sponsor">
+          <button type="button" data-option="yes" aria-pressed="false">Yes</button>
+          <button type="button" data-option="no" aria-pressed="false">No</button>
+        </div>
+      </div>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_why">What excites you about working directly with customers?</label>
+        <textarea id="a_why" rows="3"></textarea>
+      </div>
+      <button type="submit">Submit Application</button>
+    </form>
+  </main>
+  <script>
+    document.querySelectorAll('.ashby-application-form-input-yesno').forEach((grp) => {
+      const btns = grp.querySelectorAll('button');
+      btns.forEach((b) => {
+        b.addEventListener('click', () => {
+          btns.forEach((x) => x.setAttribute('aria-pressed', 'false'));
+          b.setAttribute('aria-pressed', 'true');
+        });
+      });
+    });
+  </script>
+</body>
+</html>

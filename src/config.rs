@@ -24,6 +24,8 @@ pub struct Config {
     #[serde(default)]
     pub ui: UiConfig,
     #[serde(default)]
+    pub autofill: AutofillConfig,
+    #[serde(default)]
     pub rss_feeds: Vec<RssFeedConfig>,
 }
 
@@ -159,6 +161,8 @@ pub struct AiSettings {
     pub extract: AiStageConfig,
     #[serde(default = "default_ai_brief", deserialize_with = "read_brief")]
     pub brief: AiStageConfig,
+    #[serde(default = "default_ai_autofill", deserialize_with = "read_autofill")]
+    pub autofill: AiStageConfig,
 }
 
 fn default_ai_extract() -> AiStageConfig {
@@ -177,11 +181,20 @@ fn default_ai_brief() -> AiStageConfig {
     }
 }
 
+fn default_ai_autofill() -> AiStageConfig {
+    AiStageConfig {
+        harness: "pi".to_string(),
+        model: "openrouter/openai/gpt-6-luna".to_string(),
+        effort: "low".to_string(),
+    }
+}
+
 impl Default for AiSettings {
     fn default() -> Self {
         Self {
             extract: default_ai_extract(),
             brief: default_ai_brief(),
+            autofill: default_ai_autofill(),
         }
     }
 }
@@ -192,6 +205,10 @@ fn read_extract<'de, D: serde::Deserializer<'de>>(de: D) -> Result<AiStageConfig
 
 fn read_brief<'de, D: serde::Deserializer<'de>>(de: D) -> Result<AiStageConfig, D::Error> {
     Ok(default_ai_brief().with_overrides(&AiOverrides::deserialize(de)?))
+}
+
+fn read_autofill<'de, D: serde::Deserializer<'de>>(de: D) -> Result<AiStageConfig, D::Error> {
+    Ok(default_ai_autofill().with_overrides(&AiOverrides::deserialize(de)?))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -488,6 +505,42 @@ fn default_open_browser() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutofillConfig {
+    #[serde(default = "default_trace_ttl_days")]
+    pub trace_ttl_days: u64,
+    #[serde(default = "default_bug_ttl_days")]
+    pub bug_ttl_days: u64,
+    #[serde(default = "default_max_trace_files")]
+    pub max_trace_files: usize,
+    #[serde(default = "default_max_bug_files")]
+    pub max_bug_files: usize,
+}
+
+impl Default for AutofillConfig {
+    fn default() -> Self {
+        Self {
+            trace_ttl_days: default_trace_ttl_days(),
+            bug_ttl_days: default_bug_ttl_days(),
+            max_trace_files: default_max_trace_files(),
+            max_bug_files: default_max_bug_files(),
+        }
+    }
+}
+
+fn default_trace_ttl_days() -> u64 {
+    14
+}
+fn default_bug_ttl_days() -> u64 {
+    30
+}
+fn default_max_trace_files() -> usize {
+    200
+}
+fn default_max_bug_files() -> usize {
+    100
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -499,6 +552,7 @@ impl Default for Config {
             vc_boards: VcBoardsConfig::default(),
             contacts: ContactsConfig::default(),
             ui: UiConfig::default(),
+            autofill: AutofillConfig::default(),
             rss_feeds: default_rss_feeds(),
         }
     }

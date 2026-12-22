@@ -1,0 +1,449 @@
+// Isolated Shadow DOM top-right floating panel for Job Hunt Autofill.
+// Includes: ATS & tracker badge, multi-resume selector, "Autofill Page",
+// "✦ Draft All Open Questions", "Log Applied", "Capture Bug", trace peek,
+// Answer Memory quick-save bar, and post-submit confirmation toast.
+(() => {
+  const JH = (window.JH = window.JH || {});
+
+  const PANEL_CSS = `
+    :host {
+      all: initial;
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 2147483646;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      color: #e6edf3;
+    }
+    * { box-sizing: border-box; }
+    .panel {
+      width: 286px;
+      background: #0e1116;
+      border: 1px solid #2c3543;
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+      font-size: 12.5px;
+      line-height: 1.4;
+    }
+    .panel.collapsed {
+      width: auto;
+      border-radius: 999px;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 8px 10px;
+      background: #161b22;
+      border-bottom: 1px solid #2c3543;
+      user-select: none;
+    }
+    .panel.collapsed .hdr {
+      border-bottom: none;
+      padding: 6px 10px;
+    }
+    .hdr-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+    .logo {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      background: linear-gradient(135deg, #2563eb, #7c3aed);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .title {
+      font-weight: 700;
+      font-size: 12.5px;
+      color: #e6edf3;
+      white-space: nowrap;
+    }
+    .pill {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: #1d242e;
+      color: #9aa7b8;
+      white-space: nowrap;
+    }
+    .pill.applied { background: rgba(63, 185, 80, 0.2); color: #3fb950; }
+    .pill.tracked { background: rgba(88, 166, 255, 0.2); color: #58a6ff; }
+    .pill.warn { background: rgba(210, 153, 34, 0.2); color: #facc15; }
+    .icon-btn {
+      appearance: none;
+      background: transparent;
+      border: 1px solid #2c3543;
+      color: #9aa7b8;
+      border-radius: 6px;
+      width: 22px;
+      height: 22px;
+      cursor: pointer;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .icon-btn:hover { color: #e6edf3; border-color: #58a6ff; }
+
+    .body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .panel.collapsed .body { display: none; }
+
+    .field-row {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .field-label {
+      font-size: 10.5px;
+      color: #9aa7b8;
+      display: flex;
+      justify-content: space-between;
+    }
+    select {
+      width: 100%;
+      background: #161b22;
+      color: #e6edf3;
+      border: 1px solid #2c3543;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 12px;
+      font-family: inherit;
+    }
+    .btn {
+      appearance: none;
+      width: 100%;
+      border: 1px solid #2c3543;
+      background: #1d242e;
+      color: #e6edf3;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+      font-family: inherit;
+      text-align: center;
+    }
+    .btn:hover:not(:disabled) { border-color: #58a6ff; }
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+    .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn.ai { background: #6d28d9; border-color: #7c3aed; color: #fff; }
+    .btn.ai:hover:not(:disabled) { background: #5b21b6; }
+    .btn.ok { background: #15803d; border-color: #16a34a; color: #fff; }
+    .btn.warn { border-color: #854d0e; color: #facc15; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+
+    .status {
+      font-size: 11.5px;
+      color: #9aa7b8;
+      background: #161b22;
+      border: 1px solid #2c3543;
+      border-radius: 7px;
+      padding: 6px 8px;
+      word-break: break-word;
+    }
+    .status.ok { border-color: rgba(63, 185, 80, 0.45); color: #86efac; }
+    .status.err { border-color: rgba(248, 81, 73, 0.5); color: #fca5a5; }
+
+    .save-mem {
+      display: none;
+      background: rgba(88, 166, 255, 0.12);
+      border: 1px solid rgba(88, 166, 255, 0.35);
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 11px;
+      gap: 6px;
+      flex-direction: column;
+    }
+    .save-mem.show { display: flex; }
+    .save-mem-q { color: #e6edf3; font-weight: 600; }
+
+    .toast {
+      margin-top: 8px;
+      width: 286px;
+      background: #14532d;
+      border: 1px solid #22c55e;
+      border-radius: 10px;
+      padding: 10px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .toast.show { display: flex; }
+    .toast-title { font-weight: 700; font-size: 12.5px; color: #ffffff; }
+    .toast-sub { font-size: 11.5px; color: #dcfce7; }
+  `;
+
+  function createOverlay(handlers) {
+    if (document.getElementById('jh-autofill-root')) {
+      return window.__JH_OVERLAY__;
+    }
+
+    const host = document.createElement('div');
+    host.id = 'jh-autofill-root';
+    host.setAttribute('data-jh-ui', 'true');
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = PANEL_CSS;
+
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = `
+      <div class="panel" id="panel">
+        <div class="hdr">
+          <div class="hdr-left">
+            <span class="logo">JH</span>
+            <span class="title" id="atsTitle">Autofill</span>
+            <span class="pill" id="trackerPill">…</span>
+          </div>
+          <button class="icon-btn" id="btnToggle" title="Collapse / expand">−</button>
+        </div>
+        <div class="body">
+          <div class="field-row" id="resumeRow">
+            <div class="field-label">
+              <span>Resume</span>
+              <span id="resumeHint"></span>
+            </div>
+            <select id="resumeSelect"></select>
+          </div>
+          <button class="btn primary" id="btnFill">Autofill Page</button>
+          <button class="btn ai" id="btnDraftAll">✦ Draft All Open Questions</button>
+          <button class="btn" id="btnNextSkill" style="display:none">+ Next Skill</button>
+          <div class="row-2">
+            <button class="btn" id="btnLog">Log Applied</button>
+            <button class="btn warn" id="btnBug">Capture Bug</button>
+          </div>
+          <div class="save-mem" id="saveMemBox">
+            <div class="save-mem-q" id="saveMemText"></div>
+            <div class="row-2">
+              <button class="btn ok" id="btnSaveMem">Save Answer</button>
+              <button class="btn" id="btnDismissMem">Dismiss</button>
+            </div>
+          </div>
+          <div class="status" id="statusBox">Ready. Never submits automatically.</div>
+        </div>
+      </div>
+      <div class="toast" id="submitToast">
+        <div class="toast-title">Log as Applied in Job Hunt?</div>
+        <div class="toast-sub" id="toastMeta"></div>
+        <div class="row-2">
+          <button class="btn ok" id="btnToastLog">Log Applied</button>
+          <button class="btn" id="btnToastDismiss">Not yet</button>
+        </div>
+      </div>
+    `;
+
+    shadow.append(style, wrapper);
+    document.documentElement.appendChild(host);
+
+    const $ = (id) => shadow.getElementById(id);
+    const panel = $('panel');
+    const btnToggle = $('btnToggle');
+    const atsTitle = $('atsTitle');
+    const trackerPill = $('trackerPill');
+    const resumeSelect = $('resumeSelect');
+    const resumeHint = $('resumeHint');
+    const btnFill = $('btnFill');
+    const btnDraftAll = $('btnDraftAll');
+    const btnNextSkill = $('btnNextSkill');
+    const btnLog = $('btnLog');
+    const btnBug = $('btnBug');
+    const statusBox = $('statusBox');
+    const saveMemBox = $('saveMemBox');
+    const saveMemText = $('saveMemText');
+    const submitToast = $('submitToast');
+    const toastMeta = $('toastMeta');
+
+    let pendingMemory = null;
+
+    const collapsedKey = 'jh-autofill-collapsed';
+    if (sessionStorage.getItem(collapsedKey) === '1') {
+      panel.classList.add('collapsed');
+      btnToggle.textContent = '+';
+    }
+
+    btnToggle.addEventListener('click', () => {
+      const collapsed = panel.classList.toggle('collapsed');
+      btnToggle.textContent = collapsed ? '+' : '−';
+      sessionStorage.setItem(collapsedKey, collapsed ? '1' : '0');
+    });
+
+    btnFill.addEventListener('click', async () => {
+      btnFill.disabled = true;
+      setStatus('Filling form…');
+      try {
+        await handlers.onFill(resumeSelect.value);
+      } finally {
+        btnFill.disabled = false;
+      }
+    });
+
+    btnDraftAll.addEventListener('click', async () => {
+      btnDraftAll.disabled = true;
+      setStatus('Drafting all visible open questions with AI…');
+      try {
+        await handlers.onDraftAll();
+      } finally {
+        btnDraftAll.disabled = false;
+      }
+    });
+
+    btnNextSkill.addEventListener('click', async () => {
+      if (!handlers.onAddNextSkill) return;
+      btnNextSkill.disabled = true;
+      try {
+        await handlers.onAddNextSkill();
+      } finally {
+        btnNextSkill.disabled = false;
+      }
+    });
+
+    btnLog.addEventListener('click', async () => {
+      btnLog.disabled = true;
+      setStatus('Logging to applications.csv…');
+      try {
+        await handlers.onLogApplied();
+      } finally {
+        btnLog.disabled = false;
+      }
+    });
+
+    btnBug.addEventListener('click', async () => {
+      btnBug.disabled = true;
+      setStatus('Saving sanitized form snapshot…');
+      try {
+        await handlers.onCaptureBug();
+      } finally {
+        btnBug.disabled = false;
+      }
+    });
+
+    $('btnSaveMem').addEventListener('click', async () => {
+      if (!pendingMemory) return;
+      await handlers.onSaveMemory(pendingMemory);
+      pendingMemory = null;
+      saveMemBox.classList.remove('show');
+    });
+
+    $('btnDismissMem').addEventListener('click', () => {
+      pendingMemory = null;
+      saveMemBox.classList.remove('show');
+    });
+
+    $('btnToastLog').addEventListener('click', async () => {
+      submitToast.classList.remove('show');
+      await handlers.onLogApplied();
+    });
+
+    $('btnToastDismiss').addEventListener('click', () => {
+      submitToast.classList.remove('show');
+    });
+
+    function setStatus(text, tone = '') {
+      statusBox.textContent = text;
+      statusBox.className = `status ${tone}`.trim();
+    }
+
+    function setAts(atsName) {
+      atsTitle.textContent = atsName || 'Autofill';
+    }
+
+    function setTrackerStatus(lookup) {
+      if (!lookup) {
+        trackerPill.textContent = 'Offline';
+        trackerPill.className = 'pill warn';
+        return;
+      }
+      if (lookup.already_applied) {
+        trackerPill.textContent = 'Applied ✓';
+        trackerPill.className = 'pill applied';
+      } else if (lookup.matched_posting) {
+        trackerPill.textContent = 'In Tracker';
+        trackerPill.className = 'pill tracked';
+      } else {
+        trackerPill.textContent = 'Not Logged';
+        trackerPill.className = 'pill';
+      }
+    }
+
+    function setResumes(variants, selectedId, suggestedId) {
+      resumeSelect.innerHTML = '';
+      if (!variants || !variants.length) {
+        $('resumeRow').style.display = 'none';
+        return;
+      }
+      $('resumeRow').style.display = 'flex';
+      for (const v of variants) {
+        const opt = document.createElement('option');
+        opt.value = v.id;
+        opt.textContent = v.label || v.id;
+        resumeSelect.appendChild(opt);
+      }
+      if (selectedId) resumeSelect.value = selectedId;
+      resumeHint.textContent =
+        suggestedId && suggestedId !== variants[0]?.id ? 'auto-matched' : '';
+    }
+
+    function setOpenQuestionCount(count) {
+      btnDraftAll.textContent =
+        count > 0 ? `✦ Draft All Open Questions (${count})` : '✦ Draft All Open Questions';
+    }
+
+    function setNextSkill(skillName) {
+      if (skillName) {
+        btnNextSkill.style.display = 'block';
+        btnNextSkill.textContent = `+ Next Skill (${skillName})`;
+      } else {
+        btnNextSkill.style.display = 'none';
+      }
+    }
+
+    function offerSaveMemory(question, answer) {
+      pendingMemory = { question, answer };
+      saveMemText.textContent = `Remember "${answer.slice(0, 40)}" for "${question.slice(0, 52)}"?`;
+      saveMemBox.classList.add('show');
+    }
+
+    function showSubmitToast(company, role) {
+      toastMeta.textContent = [company, role].filter(Boolean).join(' — ') || location.hostname;
+      submitToast.classList.add('show');
+    }
+
+    const api = {
+      host,
+      shadow,
+      setStatus,
+      setAts,
+      setTrackerStatus,
+      setResumes,
+      setOpenQuestionCount,
+      setNextSkill,
+      offerSaveMemory,
+      showSubmitToast,
+      getSelectedResumeId: () => resumeSelect.value,
+    };
+    window.__JH_OVERLAY__ = api;
+    return api;
+  }
+
+  JH.createOverlay = createOverlay;
+})();

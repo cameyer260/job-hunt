@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""
+Tier 1 Playwright E2E test suite for the Job Hunt Autofill Chrome MV3 extension.
+Loads the REAL unpacked extension in Chromium + pipes requests to the REAL compiled
+`job-hunt native-host` Rust binary on a temporary data_dir with a stubbed AI CLI.
+
+Run:
+  uv run --no-project --with playwright python3 extension/tests/e2e_fixtures.py
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import shutil
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EXTENSION_DIR = REPO_ROOT / "extension"
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+EXPECTED_EXT_ID = "ababbdfkdogacjjdojdlkabcdfgfgojd"
+
+
+def find_job_hunt_bin() -> Path:
+    for cand in (
+        REPO_ROOT / "target" / "debug" / "job-hunt",
+        REPO_ROOT / "target" / "release" / "job-hunt",
+    ):
+        if cand.is_file():
+            return cand
+    raise RuntimeError("job-hunt binary not found; run `cargo build` first")
+
+
+def call_native_host(bin_path: Path, config_path: Path, env: dict[str, str], msg: dict) -> dict:
+    raw = json.dumps(msg).encode("utf-8")
+    frame = struct.pack("<I", len(raw)) + raw
+    proc = subprocess.run(
+        [str(bin_path), "--config", str(config_path), "native-host"],
+        input=frame,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        timeout=20,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"native-host exit {proc.returncode}: {proc.stderr.decode(errors='replace')}")
+    if len(proc.stdout) < 4:
+        raise RuntimeError("native-host produced empty stdout")
+    resp_len = struct.unpack("<I", proc.stdout[:4])[0]
+    return json.loads(proc.stdout[4 : 4 + resp_len].decode("utf-8"))
+
+
+def start_servers(bin_path: Path, config_path: Path, env: dict[str, str]):
+    class FixtureHandler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(FIXTURES_DIR), **kwargs)
+
+        def log_message(self, *_args):
+            pass
+
+    class BridgeHandler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            msg = json.loads(body.decode("utf-8"))
+            resp = call_native_host(bin_path, config_path, env, msg)
+            out = json.dumps(resp).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *_args):
+            pass
+
+    fixture_srv = socketserver.TCPServer(("127.0.0.1", 0), FixtureHandler)
+    bridge_srv = socketserver.TCPServer(("127.0.0.1", 0), BridgeHandler)
+    threading.Thread(target=fixture_srv.serve_forever, daemon=True).start()
+    threading.Thread(target=bridge_srv.serve_forever, daemon=True).start()
+    return fixture_srv, bridge_srv
+
+
+def setup_temp_env(tmp: Path):
+    data_dir = tmp / "data"
+    state_dir = tmp / "state"
+    resumes_dir = tmp / "resumes"
+    fake_bin = tmp / "bin"
+    for d in (data_dir, state_dir, resumes_dir, fake_bin, resumes_dir / "forward-deployed-engineer"):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # Create stub PDFs
+    generic_pdf = resumes_dir / "resume-v5.pdf"
+    fde_pdf = resumes_dir / "forward-deployed-engineer" / "Alex_Rivera_FDE.pdf"
+    generic_pdf.write_bytes(b"%PDF-1.4\n%Generic SWE Resume\n")
+    fde_pdf.write_bytes(b"%PDF-1.4\n%Forward Deployed Engineer Resume\n")
+
+    # Fake `pi` CLI that responds deterministically for both single and batch drafts
+    fake_pi = fake_bin / "pi"
+    fake_pi.write_text(
+        """#!/bin/sh
+args="$*"
+case "$args" in
+  *"QUESTIONS TO ANSWER"*)
+    python3 -c '
+import sys, re, json
+text = " ".join(sys.argv[1:])
+ids = re.findall(r"\\"id\\":\\s*\\"([^\\"]+)\\"", text)
+ans = {i: f"Grounded AI batch draft for {i} referencing ExampleTech and DemoApp." for i in ids}
+print(json.dumps({"answers": ans}))
+' "$@"
+    ;;
+  *"Rewrite the existing draft to be noticeably shorter"*)
+    echo "Built DemoApp and ExampleTech services end-to-end; excited for Acme AI."
+    ;;
+  *)
+    echo "At ExampleTech I shipped 50+ TypeScript features and extended an autonomous coding agent, which matches this role."
+    ;;
+esac
+""",
+        encoding="utf-8",
+    )
+    fake_pi.chmod(0o755)
+
+    (data_dir / "profile.md").write_text(
+        "# Candidate Profile — Alex Rivera\n"
+        "- **Name:** Alex Rivera\n"
+        "- **Email:** alex.rivera@example.test\n",
+        encoding="utf-8",
+    )
+
+    autofill_profile = {
+        "personal": {
+            "first_name": "Alex",
+            "last_name": "Rivera",
+            "preferred_name": "Alex",
+            "full_name": "Alex Rivera",
+            "email": "alex.rivera@example.test",
+            "phone": "555-234-5678",
+            "phone_device_type": "Mobile",
+            "address_line1": "123 Test Oak Ave",
+            "address_line2": "",
+            "city": "Springfield",
+            "county": "Sangamon County",
+            "state": "Illinois",
+            "state_abbr": "IL",
+            "postal_code": "62701",
+            "country": "United States",
+            "linkedin": "https://www.linkedin.com/in/alexrivera-test",
+            "github": "https://github.com/alexrivera-test",
+            "portfolio": "https://alexrivera.test",
+            "x_url": "https://x.com/alexrivera_test",
+        },
+        "work_authorization": {
+            "us_authorized": True,
+            "requires_sponsorship": False,
+            "us_citizen": True,
+            "over_18": True,
+            "citizenship_status": "US Citizen",
+        },
+        "education": [
+            {
+                "school": "State University Springfield",
+                "degree": "Bachelor of Science",
+                "degree_level": "Bachelor's",
+                "field_of_study": "Computer Science",
+                "minor": "Mathematics",
+                "gpa": "3.57",
+                "start_month": 8,
+                "start_year": 2024,
+                "end_month": 12,
+                "end_year": 2027,
+                "currently_attending": True,
+            }
+        ],
+        "experience": [
+            {
+                "title": "Software Engineer Intern",
+                "company": "ExampleTech",
+                "location": "Remote",
+                "start_month": 3,
+                "start_year": 2026,
+                "end_month": 8,
+                "end_year": 2026,
+                "currently_working": False,
+                "description": "Shipped 50+ full-stack TypeScript features.",
+            }
+        ],
+        "eeo": {
+            "hispanic_or_latino": "Yes",
+            "race": "Hispanic or Latino",
+            "race_fallback": "White",
+            "gender": "Male",
+            "sexual_orientation": "Heterosexual",
+            "transgender": "No",
+            "veteran_status": "I am not a protected veteran",
+            "disability_status": "No, I do not have a disability",
+        },
+        "defaults": {
+            "how_did_you_hear": "Job Board",
+            "willing_to_relocate": "Yes",
+            "previously_worked_here": "No",
+            "related_to_employee": "No",
+            "consent_sms": "No",
+            "target_season": "Summer 2027",
+        },
+        "skills": [
+            "TypeScript", "Python", "Rust", "Java", "C++", "SQL",
+            "React", "Next.js", "Node.js", "Flutter", "Git", "Docker", "Postgres"
+        ],
+        "resumes": {
+            "default": "generic-swe",
+            "variants": [
+                {
+                    "id": "generic-swe",
+                    "label": "Generic SWE (resume-v5.pdf)",
+                    "path": str(generic_pdf),
+                    "keywords": ["software", "backend"],
+                },
+                {
+                    "id": "forward-deployed-engineer",
+                    "label": "Forward Deployed Engineer",
+                    "path": str(fde_pdf),
+                    "keywords": ["forward deployed", "fde", "customer"],
+                },
+            ],
+        },
+    }
+    (data_dir / "autofill.json").write_text(json.dumps(autofill_profile, indent=2), encoding="utf-8")
+
+    # Pre-seed one saved Answer Memory entry
+    answers_mem = {
+        "answers": {
+            "are you available for full time 40 hours per week": {
+                "question": "Are you available for full-time 40 hours per week?",
+                "answer": "Yes",
+                "ats": "Greenhouse",
+                "updated_at": "2026-12-21T00:00:00Z",
+                "use_count": 1,
+            }
+        }
+    }
+    (data_dir / "autofill_answers.json").write_text(json.dumps(answers_mem, indent=2), encoding="utf-8")
+
+    # Pre-seed postings.csv with Acme AI row to verify Log Applied flips it to `applied`
+    (data_dir / "postings.csv").write_text(
+        "id,company,title,role_tier,role_track,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes\n"
+        "p-acme,Acme AI,Software Engineer Intern (Summer 2027),1,swe,Remote,1,true,Summer 2027,2026-12-15,2026-12-15,simplify,http://127.0.0.1/greenhouse.html,greenhouse,new,2026-12-15,\n",
+        encoding="utf-8",
+    )
+
+    config_path = tmp / "config.toml"
+    config_path.write_text(
+        f"[paths]\ndata_dir = {json.dumps(str(data_dir))}\nstate_dir = {json.dumps(str(state_dir))}\n"
+        f"[ai.autofill]\nharness = \"pi\"\nmodel = \"openrouter/openai/gpt-6-luna\"\neffort = \"low\"\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+    return data_dir, state_dir, config_path, env
+
+
+def click_overlay(page, btn_id: str):
+    page.evaluate(
+        """(id) => {
+            const root = document.getElementById('jh-autofill-root');
+            if (!root || !root.shadowRoot) throw new Error('Overlay missing');
+            const btn = root.shadowRoot.getElementById(id);
+            if (!btn) throw new Error('Overlay button missing: ' + id);
+            btn.click();
+        }""",
+        btn_id,
+    )
+
+
+def get_overlay_status(page) -> str:
+    return page.evaluate(
+        """() => {
+            const root = document.getElementById('jh-autofill-root');
+            return root?.shadowRoot?.getElementById('statusBox')?.textContent || '';
+        }"""
+    )
+
+
+def wait_overlay_ready(page):
+    page.wait_for_function("() => !!document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('btnFill')", timeout=8000)
+
+
+def main():
+    bin_path = find_job_hunt_bin()
+    tmp = Path(tempfile.mkdtemp(prefix="jh-ext-e2e-"))
+    fixture_srv = bridge_srv = None
+    try:
+        data_dir, state_dir, config_path, env = setup_temp_env(tmp)
+        fixture_srv, bridge_srv = start_servers(bin_path, config_path, env)
+        fixture_base = f"http://127.0.0.1:{fixture_srv.server_address[1]}"
+        bridge_url = f"http://127.0.0.1:{bridge_srv.server_address[1]}/"
+        user_data = tmp / "chrome-profile"
+
+        chromium_bin = shutil.which("chromium") or shutil.which("google-chrome-stable")
+        assert chromium_bin, "chromium binary not found"
+
+        with sync_playwright() as p:
+            ctx = p.chromium.launch_persistent_context(
+                str(user_data),
+                executable_path=chromium_bin,
+                headless=False,
+                args=[
+                    "--headless=new",
+                    f"--disable-extensions-except={EXTENSION_DIR}",
+                    f"--load-extension={EXTENSION_DIR}",
+                    "--no-sandbox",
+                ],
+            )
+            try:
+                # 1. Verify extension loaded with deterministic ID & set test bridge URL
+                sw = ctx.service_workers[0] if ctx.service_workers else ctx.wait_for_event("serviceworker", timeout=10000)
+                ext_id = sw.url.split("/")[2]
+                assert ext_id == EXPECTED_EXT_ID, f"Expected ext ID {EXPECTED_EXT_ID}, got {ext_id}"
+                sw.evaluate("(u) => chrome.storage.local.set({ jhTestBridgeUrl: u })", bridge_url)
+                print(f"[PASS] Extension loaded with deterministic ID: {ext_id}")
+
+                page = ctx.new_page()
+                # Hard safety block on any submit request
+                page.route("**/*", lambda route: route.abort() if route.request.method in ("POST", "PUT", "PATCH") and "127.0.0.1" not in route.request.url else route.continue_())
+
+                # ── TEST 1: Greenhouse fixture ──
+                page.goto(f"{fixture_base}/greenhouse.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                click_overlay(page, "btnFill")
+                page.wait_for_function("() => document.getElementById('first_name').value === 'Alex'", timeout=6000)
+                time.sleep(0.5)
+
+                assert page.input_value("#first_name") == "Alex"
+                assert page.input_value("#last_name") == "Rivera"
+                assert page.input_value("#email") == "alex.rivera@example.test"
+                assert page.input_value("#phone") == "555-234-5678"
+                assert page.input_value("#linkedin_url") == "https://www.linkedin.com/in/alexrivera-test"
+                assert page.input_value("#github_url") == "https://github.com/alexrivera-test"
+                assert page.input_value("#portfolio_url") == "https://alexrivera.test"
+                # Qualifier traps MUST remain untouched!
+                assert page.input_value("#phone_ext") == "", "Phone Extension trap was wrongly filled!"
+                assert page.input_value("#emerg_name") == "", "Emergency Contact trap was wrongly filled!"
+                assert page.input_value("#referred_by") == "", "Referral employee full name trap was wrongly filled!"
+                assert page.input_value("#company_site") == "", "Company Website trap was wrongly filled!"
+                # Resume PDF attached ONLY to real resume input, NOT parse input!
+                parse_count = page.eval_on_selector("#parse_resume", "el => el.files.length")
+                resume_name = page.eval_on_selector("#resume_file", "el => el.files[0]?.name || ''")
+                assert parse_count == 0, "Parse resume dropzone should NOT be auto-attached!"
+                assert resume_name == "resume-v5.pdf", f"Expected resume-v5.pdf, got {resume_name!r}"
+                # React-Select combobox + native selects + EEO Hispanic->White fallback + Answer Memory
+                assert page.text_content("#auth_display").strip() == "Yes"
+                assert page.input_value("#sponsor_sel") == "no"
+                assert page.input_value("#eeo_hisp") == "yes"
+                assert page.input_value("#eeo_race") == "white", f"Expected White fallback, got {page.input_value('#eeo_race')}"
+                assert page.input_value("#eeo_gender") == "male"
+                assert page.input_value("#custom_shift") == "yes", "Answer Memory did not fill custom_shift!"
+                print("[PASS] Greenhouse: fields, qualifier traps, React-Select, EEO Hispanic+White fallback, PDF upload, Answer Memory")
+
+                # Test inline ✦ Draft button + ↓ Shorter on q_why, then top-right ✦ Draft All Open Questions for q_project
+                inline_bars = page.locator('[data-jh-draft-bar]')
+                assert inline_bars.count() == 2, f"Expected 2 inline draft bars, found {inline_bars.count()}"
+                inline_bars.nth(0).locator("button", has_text="✦ Draft").click()
+                page.wait_for_function("() => document.getElementById('q_why').value.includes('ExampleTech')", timeout=8000)
+                inline_bars.nth(0).locator("button", has_text="↓ Shorter").click()
+                page.wait_for_function("() => document.getElementById('q_why').value.includes('excited for Acme AI')", timeout=8000)
+                # Top-right Draft All should fill the remaining empty open question (q_project)
+                click_overlay(page, "btnDraftAll")
+                page.wait_for_function("() => document.getElementById('q_project').value.includes('Grounded AI batch draft')", timeout=8000)
+                print("[PASS] Inline ✦ Draft, ↓ Shorter, and top-right ✦ Draft All Open Questions")
+
+                # Test Log Applied + Capture Bug
+                click_overlay(page, "btnLog")
+                time.sleep(0.6)
+                apps_csv = (data_dir / "applications.csv").read_text(encoding="utf-8")
+                postings_csv = (data_dir / "postings.csv").read_text(encoding="utf-8")
+                assert "Acme AI" in apps_csv, f"applications.csv missing Acme AI: {apps_csv}"
+                assert ",applied," in postings_csv, f"postings.csv not flipped to applied: {postings_csv}"
+
+                click_overlay(page, "btnBug")
+                time.sleep(0.6)
+                bug_htmls = list((state_dir / "autofill-logs" / "bugs").glob("*.html"))
+                assert len(bug_htmls) >= 1, "Capture Bug did not write sanitized HTML"
+                bug_html_text = bug_htmls[0].read_text(encoding="utf-8")
+                assert "alex.rivera@example.test" not in bug_html_text, "PII email leaked into bug snapshot!"
+                traces = list((state_dir / "autofill-logs").glob("*.json"))
+                assert len(traces) >= 1, "Routine trace log not saved"
+                print("[PASS] Log Applied (CSV + posting flip), Capture Bug (redacted HTML), and trace logging")
+
+                # ── TEST 2: Ashby fixture (Yes/No button groups + FDE multi-resume auto-match!) ──
+                page.goto(f"{fixture_base}/ashby.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                selected_resume = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root').shadowRoot.getElementById('resumeSelect').value"
+                )
+                assert selected_resume == "forward-deployed-engineer", f"Expected auto-matched FDE resume, got {selected_resume}"
+                click_overlay(page, "btnFill")
+                page.wait_for_function("() => document.getElementById('a_name').value === 'Alex Rivera'", timeout=6000)
+                time.sleep(0.4)
+                assert page.get_attribute('#yn_auth button[data-option="yes"]', "aria-pressed") == "true"
+                assert page.get_attribute('#yn_sponsor button[data-option="no"]', "aria-pressed") == "true"
+                fde_attached = page.eval_on_selector("#a_resume", "el => el.files[0]?.name || ''")
+                assert fde_attached == "Alex_Rivera_FDE.pdf", f"Expected FDE PDF, got {fde_attached!r}"
+                print("[PASS] Ashby: Yes/No button groups + auto-matched tailored FDE resume upload")
+
+                # ── TEST 3: Lever fixture ──
+                page.goto(f"{fixture_base}/lever.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                click_overlay(page, "btnFill")
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=10000,
+                )
+                assert page.input_value('input[name="urls[GitHub]"]') == "https://github.com/alexrivera-test"
+                assert page.is_checked('input[name="reloc"][value="Yes"]')
+                print("[PASS] Lever: canonical fields, URLs, radio group, PDF upload")
+
+                # ── TEST 4: Workday fixture (STRICT controlled React inputs + repeating panels + searchable typeahead!) ──
+                page.goto(f"{fixture_base}/workday.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                click_overlay(page, "btnFill")
+                # Wait for fill + 300ms read-back verification to finish cleanly
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=15000,
+                )
+                time.sleep(0.3)
+                assert page.input_value("#wd_fn") == "Alex", "Workday First Name reverted (MAIN-world React bridge failed!)"
+                assert page.input_value("#wd_ln") == "Rivera"
+                assert page.input_value("#wd_addr") == "123 Test Oak Ave"
+                assert page.input_value("#wd_city") == "Springfield"
+                assert page.input_value("#wd_zip") == "62701"
+                assert page.input_value("#wd_phone") == "555-234-5678"
+                assert page.text_content("#wd_state").strip() == "Illinois"
+                assert page.text_content("#wd_dev").strip() == "Mobile"
+                assert page.text_content("#wd_hisp").strip() == "Yes"
+                assert page.text_content("#wd_race").strip() == "White", f"Expected White fallback, got {page.text_content('#wd_race')}"
+                assert page.input_value('[data-automation-id="jobTitle"]') == "Software Engineer Intern"
+                assert page.input_value('[data-automation-id="company"]') == "ExampleTech"
+                assert page.input_value('[data-automation-id="formField-startDate"] [data-automation-id="dateSectionMonth-input"]') == "03"
+                assert page.input_value('[data-automation-id="formField-startDate"] [data-automation-id="dateSectionYear-input"]') == "2026"
+                school_chip = page.text_content('[data-automation-id="selectedItem"]')
+                assert school_chip and "State University Springfield" in school_chip, f"School search failed: {school_chip!r}"
+                assert page.text_content('[data-automation-id="degree"]').strip() == "Bachelor's Degree"
+                assert page.input_value('[data-automation-id="gpa"]') == "3.57"
+                skill_chips = page.eval_on_selector_all('#skills_chips [data-automation-id="selectedItem"]', "els => els.map(e => e.textContent)")
+                assert len(skill_chips) == 10, f"Expected max 10 skills, got {len(skill_chips)}: {skill_chips!r}"
+                assert "Docker" in skill_chips and "Postgres" in skill_chips, f"JD-matched Docker/Postgres should be prioritized: {skill_chips!r}"
+                # Click "+ Next Skill" in overlay to pull the next top unused skill from autofill.json
+                click_overlay(page, "btnNextSkill")
+                page.wait_for_function(
+                    "() => document.querySelectorAll('#skills_chips [data-automation-id=\"selectedItem\"]').length === 11",
+                    timeout=5000,
+                )
+                wd_resume = page.eval_on_selector("#wd_resume", "el => el.files[0]?.name || ''")
+                assert wd_resume == "resume-v5.pdf"
+                print("[PASS] Workday: MAIN-world React commits, prompt dropdowns, repeating Work/Edu panels, dates, searchable School, EEO fallback, PDF upload")
+
+                # ── TEST 5: iCIMS nested iframe fixture ──
+                page.goto(f"{fixture_base}/icims_host.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                click_overlay(page, "btnFill")
+                frame = page.frame_locator("#icims_content_iframe")
+                frame.locator("#ic_fn").wait_for(timeout=5000)
+                time.sleep(1.0)
+                assert frame.locator("#ic_fn").input_value() == "Alex", "iCIMS iframe First Name not filled!"
+                assert frame.locator("#ic_ln").input_value() == "Rivera"
+                assert frame.locator("#ic_em").input_value() == "alex.rivera@example.test"
+                print("[PASS] iCIMS: cross-frame iframe relay autofill")
+
+                print("\nALL TIER 1 E2E FIXTURE TESTS PASSED!")
+            finally:
+                ctx.close()
+    finally:
+        if fixture_srv:
+            fixture_srv.shutdown()
+        if bridge_srv:
+            bridge_srv.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

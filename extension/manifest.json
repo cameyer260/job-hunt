@@ -1,0 +1,71 @@
+{
+  "manifest_version": 3,
+  "name": "Job Hunt Autofill",
+  "version": "0.1.0",
+  "description": "Local-first job application autofill, inline AI question drafting, and direct tracker sync for job-hunt.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvlSQNmjORKrsN0RqSkxudJUVsZurJjrZbmRD8aZGPN5o534mU8OQTQO9QB14MsOnNT5imeouOammdOaimzsCrGgA5R1vzQxaPK/RdDMwpU73Hf9GtkFj3MIMp++3l/7SCTyXDRCTkTzNocebaUUH3ACPXa0ZWjUk1dgwBlXaOEkqB+Z1ISxWyUjP09mUNekyrA/R5WuZ2r37ns2gxazGMhDXtEwhEBhnf79kEafaX7Hqw/X5Ys2XVRGVUSfiXF+aRox8MM4PspRYdYcsgN4FSz5isz5EMNwTDzHq0996nI2IDHRPmqycfd5NXL6VFhNH1XPZspE1HSevV68fBvRT0QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup/popup.html",
+    "default_title": "Job Hunt Autofill",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "content/page-bridge.js"
+      ],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*/*",
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "content/utils.js",
+        "content/ats-detector.js",
+        "content/matcher.js",
+        "content/field-engine.js",
+        "content/adapters/workday.js",
+        "content/adapters/greenhouse.js",
+        "content/adapters/ashby.js",
+        "content/adapters/lever.js",
+        "content/adapters/generic.js",
+        "content/ai-drafter.js",
+        "content/ui-overlay.js",
+        "content/content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

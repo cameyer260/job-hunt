@@ -34,9 +34,23 @@ const OUTREACH_STATUSES: &[&str] = &[
 const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 const FOLLOW_UP_DAYS: i64 = 5;
 
-/// Serializes every read-modify-write of the data files so concurrent requests cannot lose
-/// each other's edits (or collide on the shared `.tmp` file). Never held across slow work.
+/// Serializes every read-modify-write of the data files across both async handlers in this
+/// process and external `job-hunt` processes (such as Chrome Native Messaging `native-host`).
 static WRITE_LOCK: Mutex<()> = Mutex::const_new(());
+
+struct DataWriteGuard<'a> {
+    _mem: tokio::sync::MutexGuard<'a, ()>,
+    _flock: storage::DataDirLock,
+}
+
+async fn lock_data_writes(data_dir: &std::path::Path) -> Result<DataWriteGuard<'static>, ApiError> {
+    let mem = WRITE_LOCK.lock().await;
+    let flock = storage::DataDirLock::acquire(data_dir)?;
+    Ok(DataWriteGuard {
+        _mem: mem,
+        _flock: flock,
+    })
+}
 
 type AppStateRef = State<Arc<AppState>>;
 type ApiResult<T> = Result<Json<T>, ApiError>;
@@ -201,8 +215,8 @@ async fn patch_posting(
         .map(|s| validate_status(s, POSTING_STATUSES))
         .transpose()?;
 
-    let _guard = WRITE_LOCK.lock().await;
     let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
     let mut postings = storage::read_postings(&data_dir)?;
     let posting = postings
         .iter_mut()
@@ -375,8 +389,8 @@ async fn create_outreach(
         notes: body.notes.trim().to_string(),
     };
 
-    let _guard = WRITE_LOCK.lock().await;
     let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
     let mut leads = storage::read_outreach(&data_dir)?;
     if leads.iter().any(|l| l.id == lead.id) {
         return Err(ApiError::conflict(format!(
@@ -458,8 +472,8 @@ async fn patch_outreach(
         .map(|s| validate_status(s, OUTREACH_STATUSES))
         .transpose()?;
 
-    let _guard = WRITE_LOCK.lock().await;
     let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
     let mut leads = storage::read_outreach(&data_dir)?;
     let lead = leads
         .iter_mut()
@@ -517,8 +531,8 @@ async fn persist_lead_changes(
     before: &OutreachLead,
     after: &OutreachLead,
 ) -> Result<OutreachLead, ApiError> {
-    let _guard = WRITE_LOCK.lock().await;
     let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
     let mut leads = storage::read_outreach(&data_dir)?;
     let current = leads
         .iter_mut()
@@ -656,8 +670,9 @@ async fn put_brief(
 ) -> ApiResult<Value> {
     let Json(body) = body?;
     let slug = storage::sanitize_slug(&slug);
-    let _guard = WRITE_LOCK.lock().await;
-    let path = storage::write_brief_atomic(&state.config.data_dir(), &slug, &body.content)?;
+    let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
+    let path = storage::write_brief_atomic(&data_dir, &slug, &body.content)?;
     Ok(Json(
         json!({ "slug": slug, "path": path.display().to_string(), "saved": true }),
     ))
@@ -700,8 +715,8 @@ async fn patch_application(
         .parse()
         .map_err(|_| ApiError::bad_request(format!("`{id}` is not a row index")))?;
 
-    let _guard = WRITE_LOCK.lock().await;
     let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
     let mut apps = storage::read_applications(&data_dir)?;
     let app = apps
         .get_mut(index)

@@ -1,4 +1,5 @@
 pub mod ai;
+pub mod autofill;
 pub mod brief;
 pub mod cli;
 pub mod config;

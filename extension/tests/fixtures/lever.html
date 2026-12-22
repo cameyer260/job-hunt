@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en" data-jh-fixture-ats="Lever">
+<head>
+  <meta charset="UTF-8" />
+  <title>Backend Engineer Intern - LeverCo</title>
+</head>
+<body>
+  <div class="posting-page">
+    <div class="posting-headline">
+      <h2>Backend Engineer Intern</h2>
+      <div class="posting-categories"><span class="location">New York, NY</span></div>
+    </div>
+    <form class="application-form posting-apply" action="/apply">
+      <div><label>Full name</label><input name="name" type="text" required /></div>
+      <div><label>Email</label><input name="email" type="email" required /></div>
+      <div><label>Phone</label><input name="phone" type="tel" /></div>
+      <div><label>Current company</label><input name="org" type="text" /></div>
+      <div><label>Current location</label><input name="location" class="location-input" type="text" /></div>
+      <div><label>LinkedIn URL</label><input name="urls[LinkedIn]" type="url" /></div>
+      <div><label>GitHub URL</label><input name="urls[GitHub]" type="url" /></div>
+      <div><label>Portfolio URL</label><input name="urls[Portfolio]" type="url" /></div>
+      <div><label>Resume/CV</label><input name="resume" type="file" accept=".pdf" /></div>
+      <li class="application-question">
+        <div class="application-label">Are you willing to relocate for this internship?</div>
+        <label><input type="radio" name="reloc" value="Yes" /> Yes</label>
+        <label><input type="radio" name="reloc" value="No" /> No</label>
+      </li>
+      <li class="application-question">
+        <div class="application-label">Why are you interested in backend systems at LeverCo?</div>
+        <textarea name="cards[0][field0]" rows="3"></textarea>
+      </li>
+      <button type="submit">Submit application</button>
+    </form>
+  </div>
+</body>
+</html>

@@ -73,6 +73,15 @@ pub enum Commands {
 
     /// Inspect recent run logs, source errors, and schema/0-result drift warnings
     Health(HealthArgs),
+
+    /// Chrome Native Messaging stdio host (invoked automatically by Chrome; exits on EOF)
+    NativeHost(NativeHostArgs),
+
+    /// Manage local autofill profile, answer memory, and trace/bug logs
+    Autofill(AutofillArgs),
+
+    /// Install or manage the companion Chrome autofill extension native messaging host
+    Extension(ExtensionArgs),
 }
 
 #[derive(Debug, Args)]
@@ -179,8 +188,64 @@ pub struct AiArgs {
     pub save: bool,
 
     /// Which AI settings to inspect, check or save
-    #[arg(long, default_value = "both", value_parser = ["extract", "brief", "both"])]
+    #[arg(long, default_value = "both", value_parser = ["extract", "brief", "autofill", "both", "all"])]
     pub stage: String,
+}
+
+#[derive(Debug, Args)]
+pub struct NativeHostArgs {
+    /// Trailing Chrome extension origin argument passed automatically by Chrome
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub _chrome_args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AutofillArgs {
+    #[command(subcommand)]
+    pub action: AutofillAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AutofillAction {
+    /// Initialize autofill.json from profile.md and scan your resume folder
+    Init {
+        /// Resume directory to scan (defaults to ~/Documents/resume)
+        #[arg(long)]
+        resume_dir: Option<PathBuf>,
+        /// Overwrite existing autofill.json
+        #[arg(long)]
+        force: bool,
+    },
+    /// Prune expired autofill trace logs and bug snapshots per configured TTL
+    PruneLogs,
+    /// List recent autofill trace logs and captured bug snapshots
+    Logs {
+        /// Show only captured bug reports
+        #[arg(long)]
+        bugs: bool,
+        /// Maximum entries to display
+        #[arg(long, default_value_t = 15)]
+        last: usize,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct ExtensionArgs {
+    #[command(subcommand)]
+    pub action: ExtensionAction,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ExtensionAction {
+    /// Register the Chrome/Chromium Native Messaging host manifest for this binary
+    Install {
+        /// Explicit 32-character Chrome extension ID (auto-derived from extension/manifest.json by default)
+        #[arg(long)]
+        extension_id: Option<String>,
+        /// Path to the unpacked extension directory (defaults to ./extension)
+        #[arg(long)]
+        extension_dir: Option<PathBuf>,
+    },
 }
 
 #[cfg(test)]

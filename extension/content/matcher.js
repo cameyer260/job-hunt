@@ -1,0 +1,346 @@
+// Qualifier-safe semantic field matcher, Answer Memory lookup, EEO Hispanic/White
+// resolver, and multi-resume job-title suggester.
+(() => {
+  const JH = (window.JH = window.JH || {});
+
+  const OTHER_PERSON =
+    /\b(emergency|reference|referee|referred|referral|referrer|recruiter|recommender|guarantor|guardian|spouse|beneficiary|relative|supervisor|manager|next of kin|parent)\b/;
+
+  // Text-only profile keys must NEVER match radio/checkbox/yesno choice widgets (e.g. "Preferred contact: Phone").
+  const TEXT_ONLY_KEYS = new Set([
+    'personal.first_name',
+    'personal.last_name',
+    'personal.preferred_name',
+    'personal.full_name',
+    'personal.email',
+    'personal.phone',
+    'personal.linkedin',
+    'personal.github',
+    'personal.portfolio',
+    'personal.x_url',
+    'personal.address_line1',
+    'personal.address_line2',
+    'personal.city',
+    'personal.county',
+    'personal.postal_code',
+    'personal.location_full',
+    'education.gpa',
+    'profile.skills_csv',
+  ]);
+
+  const SHORT_LABEL = (i) => (i.rawLabel || '').length <= 75;
+
+  // Ordered high-confidence semantic rules (returns null when ambiguous so we never fill wrong data).
+  const SEMANTIC_RULES = [
+    ['personal.first_name', (i) => SHORT_LABEL(i) && (i.ac === 'given-name' || /\b(first|given)[\s_-]?name\b|\bforename\b|\blegal first name\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay) && !/\bmiddle\b/.test(i.hay)],
+    ['personal.last_name', (i) => SHORT_LABEL(i) && (i.ac === 'family-name' || /\b(last|family)[\s_-]?name\b|\bsurname\b|\blegal last name\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay)],
+    ['personal.preferred_name', (i) => SHORT_LABEL(i) && /\bpreferred[\s_-]?(first[\s_-]?)?name\b|\bnickname\b/.test(i.hay) && !OTHER_PERSON.test(i.hay)],
+    ['personal.full_name', (i) => SHORT_LABEL(i) && (i.ac === 'name' || /\bfull[\s_-]?name\b|\blegal name\b/.test(i.hay) || i.label === 'name' || i.name === 'name' || /_systemfield_name/.test(i.name)) && !OTHER_PERSON.test(i.hay) && !/\b(company|school|university|first|last|middle|preferred|user)\b/.test(i.hay)],
+    ['personal.email', (i) => SHORT_LABEL(i) && (i.ac === 'email' || i.type === 'email' || /\be[\s_-]?mail\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay) && !/\b(confirm|verify)\b/.test(i.hay)],
+    ['personal.phone_device_type', (i) => SHORT_LABEL(i) && /\bphone\b.*\b(device|type)\b|\bdevice[\s_-]?type\b/.test(i.hay)],
+    ['personal.phone', (i) => SHORT_LABEL(i) && (i.ac === 'tel' || i.type === 'tel' || (/\b(phone|mobile|telephone|cell)\b/.test(i.hay) && !/\b(extension|ext|device|type|code|country|sms|text)\b/.test(i.hay))) && !OTHER_PERSON.test(i.hay)],
+    ['personal.linkedin', (i) => SHORT_LABEL(i) && /linkedin/.test(i.hay)],
+    ['personal.github', (i) => SHORT_LABEL(i) && /github/.test(i.hay)],
+    ['personal.x_url', (i) => SHORT_LABEL(i) && /\btwitter\b|\bx\.com\b|\bx\s+(url|profile|handle)\b/.test(i.hay)],
+    ['personal.portfolio', (i) => SHORT_LABEL(i) && (/\bportfolio\b|\bpersonal\s*(web)?site\b|\bwebsite\b|\bblog\b/.test(i.hay)) && !/\b(company|employer|linkedin|github|twitter)\b/.test(i.hay)],
+    ['personal.address_line1', (i) => SHORT_LABEL(i) && (i.ac === 'street-address' || i.ac === 'address-line1' || /\b(street\s*address|address\s*line\s*1|addressline1|mailing\s*address)\b/.test(i.hay) || i.label === 'address')],
+    ['personal.address_line2', (i) => SHORT_LABEL(i) && (i.ac === 'address-line2' || /\b(address\s*line\s*2|addressline2|apt|suite|unit)\b/.test(i.hay))],
+    ['personal.city', (i) => SHORT_LABEL(i) && (i.ac === 'address-level2' || (/\bcity\b/.test(i.hay) && !/\b(university|school|company)\b/.test(i.hay)))],
+    ['personal.county', (i) => SHORT_LABEL(i) && /\bcounty\b/.test(i.hay)],
+    ['personal.state', (i) => SHORT_LABEL(i) && (i.ac === 'address-level1' || /\b(state|province|region|countryregion)\b/.test(i.hay)) && !/\b(united states|please state|state whether|state your|export|itar|ear|compliance)\b/.test(i.hay)],
+    ['personal.postal_code', (i) => SHORT_LABEL(i) && (i.ac === 'postal-code' || /\b(postal|zip)[\s_-]?code\b|\bzip\b|\bpostcode\b/.test(i.hay))],
+    ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\b/.test(i.hay)) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export)\b/.test(i.hay)],
+    ['personal.location_full', (i) => SHORT_LABEL(i) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
+
+    // Work authorization & sponsorship
+    ['work_auth.us_authorized', (i) => /\b(authoriz\w*|eligib\w*|legally|right)\b.{0,45}\bwork\b|\bwork\b.{0,45}\b(authoriz\w*|eligib\w*|permit)\b/.test(i.hay) && !/\bsponsor\w*\b/.test(i.hay)],
+    ['work_auth.requires_sponsorship', (i) => /\bsponsor\w*\b|\brequire.{0,30}\bvisa\b|\bvisa\s+status\b/.test(i.hay)],
+    ['work_auth.us_citizen', (i) => /\bu\.?s\.?\s*citizen\b|\bcitizen\s+of\s+the\s+united\s+states\b/.test(i.hay) && !/\b(export|sanction|embargo|cuba|iran|north korea|syria|russia|crimea|most recent country)\b/.test(i.hay)],
+    ['work_auth.over_18', (i) => /\b18\s*(years|or older|\+)\b|\bat least 18\b|\blegal working age\b/.test(i.hay)],
+
+    // Education (top-level flat forms; Workday repeating panels handled explicitly)
+    ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad|gpa|degree|major|project|impressive|describe)\b/.test(i.hay)],
+    ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month)\b/.test(i.hay)],
+    ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
+    ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s+point\b/.test(i.hay)],
+    ['education.grad_year', (i) => SHORT_LABEL(i) && /\b(expected\s+)?grad(uation)?\s*(year|date)\b/.test(i.hay) && !/\bmonth\b/.test(i.hay)],
+    ['education.grad_month', (i) => SHORT_LABEL(i) && /\bgrad(uation)?\s*month\b/.test(i.hay)],
+
+    // EEO / Voluntary disclosures
+    ['eeo.hispanic_or_latino', (i) => /\bhispanic\b|\blatin[oxae]\b/.test(i.hay) && !/\brace\b/.test(i.hay)],
+    ['eeo.race', (i) => /\b(race|ethnicit\w*)\b/.test(i.hay)],
+    ['eeo.gender', (i) => /\bgender\b|\bsex\b/.test(i.hay) && !/\bsexual\s+orientation\b|\btransgender\b/.test(i.hay)],
+    ['eeo.sexual_orientation', (i) => /\bsexual\s+orientation\b|\blgbtq/.test(i.hay)],
+    ['eeo.transgender', (i) => /\btransgender\b/.test(i.hay)],
+    ['eeo.veteran_status', (i) => /\bveteran\b|\bmilitary\b/.test(i.hay)],
+    ['eeo.disability_status', (i) => /\bdisabilit\w*\b/.test(i.hay)],
+
+    // Common screening defaults
+    ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourceSection/.test(i.hay)],
+    ['defaults.willing_to_relocate', (i) => /\brelocat\w*\b|willing to (move|relocate)/.test(i.hay)],
+    ['defaults.previously_worked_here', (i) => /\bpreviously\b.{0,35}\b(work|employ)|\bformer\w*\s+employ|\bever\b.{0,35}\b(work|employ)\b.{0,25}\b(here|us|company|for)\b|candidateIsPreviousWorker/.test(i.hay)],
+    ['defaults.related_to_employee', (i) => /related to\b.{0,35}\b(employee|someone|anyone)|family member.{0,30}(work|employ)/.test(i.hay)],
+    ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
+    ['profile.skills_csv', (i) => SHORT_LABEL(i) && /\b(technical\s+)?skills\b/.test(i.hay) && !/\b(years|experience|level|rate|proficiency)\b/.test(i.hay)],
+  ];
+
+  function buildFieldInfo(el, explicitLabel = '') {
+    const label = (explicitLabel || JH.getFieldLabel(el) || '').trim();
+    const ac = (el?.getAttribute?.('autocomplete') || '').toLowerCase();
+    const name = (el?.getAttribute?.('name') || '').toLowerCase();
+    const id = (el?.id || '').toLowerCase();
+    const daid = (el?.getAttribute?.('data-automation-id') || '').toLowerCase();
+    const aria = (el?.getAttribute?.('aria-label') || '').toLowerCase();
+    const placeholder = (el?.placeholder || '').toLowerCase();
+    const type = (el?.type || '').toLowerCase();
+    const hay = `${label} ${name} ${id} ${daid} ${aria} ${ac} ${placeholder}`.toLowerCase();
+    return {
+      label: label.toLowerCase(),
+      rawLabel: label,
+      ac,
+      name,
+      id,
+      daid,
+      aria,
+      placeholder,
+      type,
+      hay,
+    };
+  }
+
+  function mapSemanticKey(info) {
+    for (const [key, pred] of SEMANTIC_RULES) {
+      try {
+        if (pred(info)) return key;
+      } catch {
+        /* ignore */
+      }
+    }
+    return null;
+  }
+
+  function resolveSemanticValue(semanticKey, profile, jobContext = null) {
+    if (!semanticKey || !profile) return null;
+    const P = profile.personal || {};
+    const W = profile.work_authorization || {};
+    const E = (profile.education && profile.education[0]) || {};
+    const EEO = profile.eeo || {};
+    const D = profile.defaults || {};
+
+    switch (semanticKey) {
+      case 'personal.first_name': return P.first_name || (P.full_name || '').split(/\s+/)[0] || null;
+      case 'personal.last_name': return P.last_name || (P.full_name || '').split(/\s+/).slice(1).join(' ') || null;
+      case 'personal.preferred_name': return P.preferred_name || P.first_name || null;
+      case 'personal.full_name': return P.full_name || [P.first_name, P.last_name].filter(Boolean).join(' ') || null;
+      case 'personal.email': return P.email || null;
+      case 'personal.phone': return P.phone || null;
+      case 'personal.phone_device_type': return P.phone_device_type || 'Mobile';
+      case 'personal.linkedin': return P.linkedin || null;
+      case 'personal.github': return P.github || null;
+      case 'personal.portfolio': return P.portfolio || null;
+      case 'personal.x_url': return P.x_url || null;
+      case 'personal.address_line1': return P.address_line1 || null;
+      case 'personal.address_line2': return P.address_line2 || null;
+      case 'personal.city': return P.city || null;
+      case 'personal.county': return P.county || null;
+      case 'personal.state': return P.state || P.state_abbr || null;
+      case 'personal.postal_code': return P.postal_code || null;
+      case 'personal.country': return P.country || 'United States';
+      case 'personal.location_full':
+        return [P.city, P.state_abbr || P.state, P.country].filter(Boolean).join(', ') || null;
+
+      case 'work_auth.us_authorized': return W.us_authorized ? 'Yes' : 'No';
+      case 'work_auth.requires_sponsorship': return W.requires_sponsorship ? 'Yes' : 'No';
+      case 'work_auth.us_citizen': return W.us_citizen ? 'Yes' : 'No';
+      case 'work_auth.over_18': return W.over_18 ? 'Yes' : 'No';
+
+      case 'education.school': return E.school || null;
+      case 'education.degree': return E.degree || E.degree_level || null;
+      case 'education.field_of_study': return E.field_of_study || null;
+      case 'education.gpa': return E.gpa || null;
+      case 'education.grad_year': return E.end_year ? String(E.end_year) : null;
+      case 'education.grad_month': return E.end_month ? JH.MONTHS[E.end_month] : null;
+
+      case 'eeo.hispanic_or_latino': return EEO.hispanic_or_latino || null;
+      case 'eeo.race': return EEO.race || null;
+      case 'eeo.gender': return EEO.gender || null;
+      case 'eeo.sexual_orientation': return EEO.sexual_orientation || null;
+      case 'eeo.transgender': return EEO.transgender || null;
+      case 'eeo.veteran_status': return EEO.veteran_status || null;
+      case 'eeo.disability_status': return EEO.disability_status || null;
+
+      case 'defaults.how_did_you_hear': return D.how_did_you_hear || null;
+      case 'defaults.willing_to_relocate': return D.willing_to_relocate || null;
+      case 'defaults.previously_worked_here': return D.previously_worked_here || null;
+      case 'defaults.related_to_employee': return D.related_to_employee || null;
+      case 'defaults.consent_sms': return D.consent_sms || null;
+      case 'profile.skills_csv': {
+        const picked = selectTailoredSkills(profile, jobContext, 10);
+        return picked.selected.length ? picked.selected.join(', ') : null;
+      }
+      default: return null;
+    }
+  }
+
+  // Build ordered list of candidate values for dropdowns (handles e.g. Race: Hispanic -> fallback White, State: Illinois -> IL)
+  function resolveCandidateValues(semanticKey, primaryValue, profile) {
+    const out = [];
+    const push = (v) => {
+      if (v && !out.includes(v)) out.push(String(v));
+    };
+    push(primaryValue);
+    if (!profile) return out;
+    if (semanticKey === 'eeo.race') {
+      push(profile.eeo?.race);
+      push(profile.eeo?.race_fallback);
+    } else if (semanticKey === 'personal.state') {
+      push(profile.personal?.state);
+      push(profile.personal?.state_abbr);
+    } else if (semanticKey === 'personal.country') {
+      push('United States of America');
+      push('United States');
+      push('USA');
+    } else if (semanticKey === 'education.degree') {
+      const e = profile.education?.[0];
+      push(e?.degree);
+      push(e?.degree_level);
+      push("Bachelor's Degree");
+      push('Bachelor of Science');
+      push('BS');
+    } else if (semanticKey === 'eeo.gender') {
+      const v = String(primaryValue || '').toLowerCase();
+      if (v === 'male' || v === 'man') {
+        push('Male');
+        push('Man');
+      } else if (v === 'female' || v === 'woman') {
+        push('Female');
+        push('Woman');
+      }
+    } else if (semanticKey === 'eeo.sexual_orientation') {
+      const v = String(primaryValue || '').toLowerCase();
+      if (/hetero|straight/.test(v)) {
+        push('Heterosexual');
+        push('Straight');
+        push('Heterosexual / Straight');
+      }
+    } else if (semanticKey === 'eeo.veteran_status') {
+      push('I am not a protected veteran');
+      push('Not a veteran');
+      push('No');
+    } else if (semanticKey === 'eeo.disability_status') {
+      push('No, I do not have a disability');
+      push('No, I do not have a disability and have not had one in the past');
+      push('No');
+    }
+    return out;
+  }
+
+  function lookupAnswerMemory(label, answersMap) {
+    if (!label || !answersMap) return null;
+    const norm = JH.normalizeText(label);
+    if (!norm || norm.length < 4) return null;
+    if (answersMap[norm]?.answer) {
+      return { key: norm, value: answersMap[norm].answer };
+    }
+    // Check high-overlap match (exact normalized containment for slightly reworded questions)
+    for (const [k, entry] of Object.entries(answersMap)) {
+      if (!entry?.answer || k.length < 12) continue;
+      if (norm === k || (norm.length >= 16 && (norm.includes(k) || k.includes(norm)))) {
+        return { key: k, value: entry.answer };
+      }
+    }
+    return null;
+  }
+
+  // Suggest best resume variant based on role title keywords (only overrides default on strong title match)
+  function suggestResumeVariant(profile, jobContext) {
+    const resumes = profile?.resumes;
+    if (!resumes?.variants?.length) return null;
+    const roleLower = (jobContext?.role || '').toLowerCase();
+    let bestId = resumes.default || resumes.variants[0].id;
+    let bestScore = 0;
+
+    for (const v of resumes.variants) {
+      if (v.id === resumes.default) continue;
+      let score = 0;
+      for (const kw of v.keywords || []) {
+        const k = String(kw).toLowerCase().trim();
+        if (k.length >= 2 && roleLower.includes(k)) {
+          score += 3;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = v.id;
+      }
+    }
+    return bestId;
+  }
+
+  // Alias table for matching user skills against job descriptions cleanly
+  const SKILL_ALIASES = {
+    postgres: ['postgres', 'postgresql', 'psql'],
+    'next.js': ['next.js', 'nextjs'],
+    'node.js': ['node.js', 'nodejs'],
+    'html/css': ['html/css', 'html', 'css'],
+    'linux/unix': ['linux/unix', 'linux', 'unix'],
+    'ci/cd': ['ci/cd', 'cicd', 'continuous integration'],
+    'c++': ['c++', 'cpp'],
+    typescript: ['typescript', 'ts'],
+    react: ['react', 'reactjs', 'react.js'],
+    rag: ['rag', 'retrieval augmented generation', 'retrieval-augmented'],
+  };
+
+  function skillMatchesText(skill, textLower) {
+    if (!textLower) return false;
+    const key = String(skill || '').trim().toLowerCase();
+    if (!key) return false;
+    const variants = SKILL_ALIASES[key] || [key];
+    for (const v of variants) {
+      if (v.length <= 2 && v !== 'ts' && v !== 'go') continue;
+      // Use boundary-aware regex that handles symbols like C++, CI/CD, Next.js
+      const escaped = JH.escapeRegex(v);
+      const re = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+      if (re.test(textLower)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Pick up to `maxCount` (default 10) tailored skills from `profile.skills`:
+   *   1. Skills mentioned in the job title / job description first (in profile priority order)
+   *   2. Remaining slots padded with top default skills from `profile.skills`
+   * Also returns `remaining` so the user can 1-click swap in the next top skill.
+   */
+  function selectTailoredSkills(profile, jobContext, maxCount = 10, excludeSet = new Set()) {
+    const pool = Array.isArray(profile?.skills)
+      ? profile.skills.map((s) => String(s || '').trim()).filter(Boolean)
+      : [];
+    const hay = `${jobContext?.role || ''}\n${jobContext?.jobDescription || ''}`.toLowerCase();
+    const matched = [];
+    const fallback = [];
+
+    for (const s of pool) {
+      if (excludeSet.has(JH.normalizeText(s))) continue;
+      if (skillMatchesText(s, hay)) matched.push(s);
+      else fallback.push(s);
+    }
+
+    const ordered = matched.concat(fallback);
+    return {
+      selected: ordered.slice(0, maxCount),
+      matched: matched.slice(0, maxCount),
+      remaining: ordered.slice(maxCount),
+      allOrdered: ordered,
+    };
+  }
+
+  JH.TEXT_ONLY_KEYS = TEXT_ONLY_KEYS;
+  JH.buildFieldInfo = buildFieldInfo;
+  JH.mapSemanticKey = mapSemanticKey;
+  JH.resolveSemanticValue = resolveSemanticValue;
+  JH.resolveCandidateValues = resolveCandidateValues;
+  JH.lookupAnswerMemory = lookupAnswerMemory;
+  JH.suggestResumeVariant = suggestResumeVariant;
+  JH.selectTailoredSkills = selectTailoredSkills;
+})();

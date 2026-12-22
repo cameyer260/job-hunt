@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en" data-jh-fixture-ats="Workday">
+<head>
+  <meta charset="UTF-8" />
+  <title>Software Engineer Intern - WorkdayCorp</title>
+</head>
+<body>
+  <div data-automation-id="applyFlowPage">
+    <header>
+      <div data-automation-id="companyLogo"><img alt="WorkdayCorp" /></div>
+      <h1 data-automation-id="jobPostingHeader">Software Engineer Intern</h1>
+      <div data-automation-id="progressBarActiveStep">My Information &amp; Experience</div>
+      <div data-automation-id="jobPostingDescription">
+        Build cloud services and developer tooling with Docker, PostgreSQL, and scalable distributed backend systems.
+      </div>
+    </header>
+
+    <form id="wd_form">
+      <!-- Controlled React inputs that REVERT unless __reactProps$test.onChange commits! -->
+      <div><label for="wd_fn">First Name</label><input id="wd_fn" data-automation-id="legalNameSection_firstName" type="text" /></div>
+      <div><label for="wd_ln">Last Name</label><input id="wd_ln" data-automation-id="legalNameSection_lastName" type="text" /></div>
+      <div><label for="wd_addr">Address Line 1</label><input id="wd_addr" data-automation-id="addressSection_addressLine1" type="text" /></div>
+      <div><label for="wd_city">City</label><input id="wd_city" data-automation-id="addressSection_city" type="text" /></div>
+      <div><label for="wd_zip">Postal Code</label><input id="wd_zip" data-automation-id="addressSection_postalCode" type="text" /></div>
+      <div><label for="wd_phone">Phone Number</label><input id="wd_phone" data-automation-id="phone-number" type="tel" /></div>
+
+      <!-- Prompt dropdowns (State + Phone Device Type) -->
+      <div data-automation-id="formField-countryRegion">
+        <label for="wd_state">State</label>
+        <button id="wd_state" type="button" aria-haspopup="listbox" data-automation-id="addressSection_countryRegion">Select One</button>
+      </div>
+      <div data-automation-id="formField-phoneDeviceType">
+        <label for="wd_dev">Phone Device Type</label>
+        <button id="wd_dev" type="button" aria-haspopup="listbox" data-automation-id="phone-device-type">Select One</button>
+      </div>
+
+      <!-- Repeating Work Experience Section -->
+      <section data-automation-id="workExperienceSection">
+        <h3>Work Experience</h3>
+        <div id="work_panels"></div>
+        <button type="button" data-automation-id="add-button" id="add_work">Add</button>
+      </section>
+
+      <!-- Repeating Education Section with Searchable School Typeahead -->
+      <section data-automation-id="educationSection">
+        <h3>Education</h3>
+        <div id="edu_panels"></div>
+        <button type="button" data-automation-id="add-button" id="add_edu">Add</button>
+      </section>
+
+      <!-- Workday Skills Multi-Select Section -->
+      <section data-automation-id="skillsSection">
+        <h3>Skills</h3>
+        <div data-automation-id="multiSelectContainer">
+          <div id="skills_chips"></div>
+          <input id="wd_skills" data-automation-id="searchBox" placeholder="Type to add skills" />
+        </div>
+      </section>
+
+      <!-- Voluntary Disclosures: Hispanic/Latino + Race (tests fallback to White when Hispanic isn't in Race) -->
+      <div data-automation-id="formField-hispanic">
+        <label for="wd_hisp">Are you Hispanic or Latino?</label>
+        <button id="wd_hisp" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
+      <div data-automation-id="formField-ethnicity">
+        <label for="wd_race">Race / Ethnicity</label>
+        <button id="wd_race" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
+
+      <!-- Resume PDF upload -->
+      <div>
+        <label for="wd_resume">Upload Resume</label>
+        <input id="wd_resume" data-automation-id="file-upload-input-ref" type="file" accept=".pdf" />
+      </div>
+
+      <!-- Open-ended question -->
+      <div data-automation-id="formField-customQ">
+        <label for="wd_why">Why are you interested in this internship at WorkdayCorp?</label>
+        <textarea id="wd_why" rows="3"></textarea>
+      </div>
+
+      <!-- Popup listbox container (rendered dynamically like Workday's portal) -->
+      <div id="wd_popup" style="display:none; border:1px solid #ccc; padding:6px;"></div>
+
+      <button type="button" data-automation-id="bottom-navigation-next-button">Save and Continue</button>
+    </form>
+  </div>
+
+  <script>
+    // Simulate Workday's strict React controlled inputs: if someone writes el.value WITHOUT
+    // calling __reactProps$test.onChange, a 120ms timer reverts el.value back to committed state!
+    function makeStrictControlled(el) {
+      let committed = '';
+      el.__reactProps$test = {
+        get value() { return committed; },
+        onChange(ev) { committed = String(ev?.target?.value ?? el.value); },
+        onBlur() { el.value = committed; },
+      };
+      setInterval(() => {
+        if (document.activeElement !== el && el.value !== committed) {
+          el.value = committed;
+        }
+      }, 100);
+    }
+
+    document.querySelectorAll('#wd_form input[type="text"], #wd_form input[type="tel"], #wd_form textarea').forEach(makeStrictControlled);
+
+    const popup = document.getElementById('wd_popup');
+    function bindPrompt(btnId, options) {
+      const btn = document.getElementById(btnId);
+      btn.addEventListener('click', () => {
+        popup.innerHTML = '';
+        popup.style.display = 'block';
+        options.forEach((optText) => {
+          const d = document.createElement('div');
+          d.setAttribute('data-automation-id', 'promptOption');
+          d.setAttribute('role', 'option');
+          d.textContent = optText;
+          d.addEventListener('click', () => {
+            btn.textContent = optText;
+            popup.style.display = 'none';
+          });
+          popup.appendChild(d);
+        });
+      });
+    }
+
+    bindPrompt('wd_state', ['California', 'Illinois', 'New York', 'Texas']);
+    bindPrompt('wd_dev', ['Home', 'Mobile', 'Work']);
+    bindPrompt('wd_hisp', ['Yes', 'No', 'Decline to Self Identify']);
+    bindPrompt('wd_race', ['Asian', 'Black or African American', 'White', 'Decline to Self Identify']);
+
+    // Repeating Work Experience Add handler
+    let workCount = 0;
+    document.getElementById('add_work').addEventListener('click', () => {
+      workCount++;
+      const div = document.createElement('div');
+      div.setAttribute('data-automation-id', `workExperience-${workCount}`);
+      div.innerHTML = `
+        <input data-automation-id="jobTitle" placeholder="Job Title" />
+        <input data-automation-id="company" placeholder="Company" />
+        <input data-automation-id="location" placeholder="Location" />
+        <input data-automation-id="currentlyWorkHere" type="checkbox" />
+        <div data-automation-id="formField-startDate">
+          <input data-automation-id="dateSectionMonth-input" placeholder="MM" />
+          <input data-automation-id="dateSectionYear-input" placeholder="YYYY" />
+        </div>
+        <div data-automation-id="formField-endDate">
+          <input data-automation-id="dateSectionMonth-input" placeholder="MM" />
+          <input data-automation-id="dateSectionYear-input" placeholder="YYYY" />
+        </div>
+        <textarea data-automation-id="description"></textarea>
+      `;
+      div.querySelectorAll('input:not([type="checkbox"]), textarea').forEach(makeStrictControlled);
+      document.getElementById('work_panels').appendChild(div);
+    });
+
+    // Repeating Education Add handler with searchable School typeahead (only opens on fiber onKeyDown!)
+    let eduCount = 0;
+    document.getElementById('add_edu').addEventListener('click', () => {
+      eduCount++;
+      const div = document.createElement('div');
+      div.setAttribute('data-automation-id', `education-${eduCount}`);
+      div.innerHTML = `
+        <div data-automation-id="formField-school">
+          <div data-automation-id="multiSelectContainer">
+            <span class="school-selected"></span>
+            <input data-automation-id="searchBox" placeholder="School or University" />
+          </div>
+        </div>
+        <button type="button" aria-haspopup="listbox" data-automation-id="degree" id="edu_deg_${eduCount}">Select One</button>
+        <input data-automation-id="gpa" placeholder="GPA" />
+      `;
+      const schoolInput = div.querySelector('[data-automation-id="searchBox"]');
+      const schoolSelected = div.querySelector('.school-selected');
+      schoolInput.__reactProps$test = {
+        onChange() {},
+        onKeyDown(ev) {
+          const q = String(ev?.target?.value || schoolInput.value || '').toLowerCase();
+          if (q.includes('illinois') || q.includes('springfield') || q.includes('state') || q.includes('test')) {
+            popup.innerHTML = '';
+            popup.style.display = 'block';
+            ['State University Springfield', 'Midwest Institute of Technology'].forEach((name) => {
+              const o = document.createElement('div');
+              o.setAttribute('data-automation-id', 'promptOption');
+              o.textContent = name;
+              o.addEventListener('click', () => {
+                schoolSelected.setAttribute('data-automation-id', 'selectedItem');
+                schoolSelected.textContent = name;
+                schoolInput.value = '';
+                popup.style.display = 'none';
+              });
+              popup.appendChild(o);
+            });
+          }
+        },
+      };
+      makeStrictControlled(div.querySelector('[data-automation-id="gpa"]'));
+      document.getElementById('edu_panels').appendChild(div);
+      bindPrompt(`edu_deg_${eduCount}`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
+    });
+
+    // Workday Skills searchable typeahead
+    const skillInput = document.getElementById('wd_skills');
+    const skillChips = document.getElementById('skills_chips');
+    const skillCatalog = [
+      'TypeScript', 'Python', 'Rust', 'Java', 'C++', 'SQL',
+      'React', 'Next.js', 'Node.js', 'Flutter', 'Git', 'Docker', 'Postgres', 'Playwright'
+    ];
+    skillInput.__reactProps$test = {
+      onChange() {},
+      onKeyDown(ev) {
+        const q = String(ev?.target?.value || skillInput.value || '').toLowerCase();
+        const matches = skillCatalog.filter((s) => s.toLowerCase().includes(q));
+        if (matches.length) {
+          popup.innerHTML = '';
+          popup.style.display = 'block';
+          matches.forEach((name) => {
+            const o = document.createElement('div');
+            o.setAttribute('data-automation-id', 'promptOption');
+            o.textContent = name;
+            o.addEventListener('click', () => {
+              const chip = document.createElement('span');
+              chip.setAttribute('data-automation-id', 'selectedItem');
+              chip.textContent = name;
+              skillChips.appendChild(chip);
+              skillInput.value = '';
+              popup.style.display = 'none';
+            });
+            popup.appendChild(o);
+          });
+        }
+      },
+    };
+  </script>
+</body>
+</html>

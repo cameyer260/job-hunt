@@ -1,0 +1,299 @@
+// Shared utilities and namespace (`window.JH`) for Job Hunt Autofill content scripts.
+(() => {
+  const JH = (window.JH = window.JH || {});
+
+  const US_STATES = {
+    al: 'alabama', ak: 'alaska', az: 'arizona', ar: 'arkansas', ca: 'california',
+    co: 'colorado', ct: 'connecticut', de: 'delaware', dc: 'district of columbia',
+    fl: 'florida', ga: 'georgia', hi: 'hawaii', id: 'idaho', il: 'illinois',
+    in: 'indiana', ia: 'iowa', ks: 'kansas', ky: 'kentucky', la: 'louisiana',
+    me: 'maine', md: 'maryland', ma: 'massachusetts', mi: 'michigan', mn: 'minnesota',
+    ms: 'mississippi', mo: 'missouri', mt: 'montana', ne: 'nebraska', nv: 'nevada',
+    nh: 'new hampshire', nj: 'new jersey', nm: 'new mexico', ny: 'new york',
+    nc: 'north carolina', nd: 'north dakota', oh: 'ohio', ok: 'oklahoma', or: 'oregon',
+    pa: 'pennsylvania', ri: 'rhode island', sc: 'south carolina', sd: 'south dakota',
+    tn: 'tennessee', tx: 'texas', ut: 'utah', vt: 'vermont', va: 'virginia',
+    wa: 'washington', wv: 'west virginia', wi: 'wisconsin', wy: 'wyoming',
+  };
+
+  const MONTHS = [
+    '', 'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+
+  // Collect recent runtime/console errors on the page for bug captures
+  const recentErrors = [];
+  window.addEventListener('error', (ev) => {
+    recentErrors.push({
+      kind: 'error',
+      ts: new Date().toISOString(),
+      message: String(ev.message || '').slice(0, 300),
+      source: String(ev.filename || '').slice(0, 160),
+    });
+    if (recentErrors.length > 30) recentErrors.shift();
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    recentErrors.push({
+      kind: 'unhandledrejection',
+      ts: new Date().toISOString(),
+      message: String(ev.reason?.message || ev.reason || '').slice(0, 300),
+    });
+    if (recentErrors.length > 30) recentErrors.shift();
+  });
+
+  JH.US_STATES = US_STATES;
+  JH.MONTHS = MONTHS;
+  JH.getRecentErrors = () => recentErrors.slice();
+
+  JH.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  JH.txt = (el) => String(el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
+
+  JH.isVisible = (el) => {
+    if (!el || !el.isConnected) return false;
+    if (el.closest('#jh-autofill-root, [data-jh-ui="true"]')) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+      return false;
+    }
+    if (el.offsetParent !== null) return true;
+    const rects = el.getClientRects();
+    return rects.length > 0 && rects[0].width > 0 && rects[0].height > 0;
+  };
+
+  JH.normalizeText = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  JH.expandPlaceWords = (text) =>
+    JH.normalizeText(text)
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => {
+        if (US_STATES[w]) return US_STATES[w];
+        if (w === 'us' || w === 'usa') return 'united states';
+        if (w === 'uk') return 'united kingdom';
+        return w;
+      })
+      .join(' ');
+
+  JH.matchesDomain = (host, domain) => {
+    const h = String(host || '').toLowerCase();
+    const d = String(domain || '').toLowerCase();
+    return h === d || h.endsWith(`.${d}`);
+  };
+
+  JH.escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  JH.hostCall = (action, payload = {}) =>
+    new Promise((resolve, reject) => {
+      chrome.runtime.sendMessage({ type: 'JH_HOST_CALL', action, payload }, (res) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+        if (!res || !res.ok) {
+          reject(new Error(res?.error || `Native host call failed: ${action}`));
+          return;
+        }
+        resolve(res.data);
+      });
+    });
+
+  // Synchronous bridge call into `content/page-bridge.js` (MAIN world) for React fiber handlers.
+  let bridgeSeq = 0;
+  JH.bridgeCall = (el, op, extra = {}) => {
+    if (!el || !el.isConnected) return { ok: false, reason: 'disconnected' };
+    const bridgeId = `jh-b-${++bridgeSeq}`;
+    const reqId = `jh-r-${bridgeSeq}`;
+    el.setAttribute('data-jh-bridge-id', bridgeId);
+    let response = null;
+    const onResp = (ev) => {
+      if (ev.detail?.reqId === reqId) {
+        response = ev.detail.result;
+      }
+    };
+    window.addEventListener('jh-bridge-response', onResp);
+    try {
+      window.dispatchEvent(
+        new CustomEvent('jh-bridge-request', {
+          detail: { reqId, bridgeId, op, ...extra },
+        })
+      );
+    } finally {
+      window.removeEventListener('jh-bridge-response', onResp);
+      el.removeAttribute('data-jh-bridge-id');
+    }
+    return response || { ok: false, reason: 'bridge-no-response' };
+  };
+
+  // Extract question text for a radio/checkbox group (not the individual "Yes"/"No" option label)
+  JH.getRadioGroupQuestion = (el) => {
+    let box = el.closest('fieldset, [role="radiogroup"], [role="group"], .application-question, .ashby-application-form-field-entry, [data-automation-id*="formField"]');
+    if (!box) {
+      let p = el.parentElement;
+      for (let k = 0; k < 6 && p; k++) {
+        if (p.querySelectorAll('input[type="radio"], input[type="checkbox"]').length >= 2) {
+          box = p;
+          break;
+        }
+        p = p.parentElement;
+      }
+    }
+    if (!box) return '';
+    const legend = box.querySelector('legend');
+    if (legend && JH.txt(legend)) return JH.txt(legend);
+    const optionLabels = Array.from(box.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
+      .map((i) => i.closest('label') || (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)))
+      .filter(Boolean);
+    const isOpt = (node) => optionLabels.some((o) => o === node || o.contains(node) || node.contains(o));
+    const cand = Array.from(
+      box.querySelectorAll('.application-label, [data-automation-id*="label"], [class*="label"], label, h2, h3, h4, p, span, div')
+    ).find((n) => {
+      if (n.closest('[data-jh-ui="true"]')) return false;
+      const t = JH.txt(n);
+      return t && t.length > 4 && t.length < 260 && !isOpt(n) && !n.querySelector('input, select, textarea');
+    });
+    return cand ? JH.txt(cand) : '';
+  };
+
+  JH.getFieldLabel = (el) => {
+    if (!el) return '';
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      const gq = JH.getRadioGroupQuestion(el);
+      if (gq) return gq.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    }
+
+    // 1. Explicit aria-labelledby
+    const labelledBy = el.getAttribute('aria-labelledby');
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\s+/)
+        .map((id) => document.getElementById(id))
+        .filter(Boolean)
+        .map((n) => JH.txt(n))
+        .filter(Boolean);
+      if (parts.length) return parts.join(' ').replace(/\*/g, '').trim();
+    }
+
+    // 2. Explicit <label for="...">
+    if (el.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (lbl && JH.txt(lbl)) return JH.txt(lbl).replace(/\*/g, '').trim();
+    }
+
+    // 3. aria-label
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) return aria.replace(/\*/g, '').trim();
+
+    // 4. ATS dedicated question labels (Lever, Ashby, Workday)
+    const atsBox = el.closest(
+      '.application-question, [class*="application-question"], .ashby-application-form-field-entry, [data-automation-id^="formField-"]'
+    );
+    if (atsBox) {
+      const dedicated = atsBox.querySelector('.application-label, label, legend, [data-automation-id*="label"]');
+      if (dedicated && JH.txt(dedicated) && !dedicated.contains(el)) {
+        return JH.txt(dedicated).replace(/\*/g, '').trim();
+      }
+    }
+
+    // 5. Wrapping <label>
+    const wrapLabel = el.closest('label');
+    if (wrapLabel) {
+      const clone = wrapLabel.cloneNode(true);
+      clone.querySelectorAll('input, select, textarea, [data-jh-ui="true"]').forEach((n) => n.remove());
+      const t = JH.txt(clone);
+      if (t) return t.replace(/\*/g, '').trim();
+    }
+
+    // 6. Placeholder
+    if (el.placeholder && el.placeholder.trim()) {
+      return el.placeholder.replace(/\*/g, '').trim();
+    }
+
+    // 7. Nearest fieldset legend or ancestor label (bounded walk)
+    const fs = el.closest('fieldset');
+    if (fs) {
+      const leg = fs.querySelector('legend');
+      if (leg && JH.txt(leg)) return JH.txt(leg).replace(/\*/g, '').trim();
+    }
+
+    let parent = el.parentElement;
+    for (let depth = 0; depth < 5 && parent; depth++) {
+      const lbl = parent.querySelector(':scope > label, :scope > .label, :scope > legend, :scope > div > label');
+      if (lbl && !lbl.closest('[data-jh-ui="true"]') && JH.txt(lbl)) {
+        return JH.txt(lbl).replace(/\*/g, '').trim();
+      }
+      parent = parent.parentElement;
+    }
+
+    return (el.getAttribute('data-automation-id') || el.name || el.id || '').replace(/[_-]+/g, ' ').trim();
+  };
+
+  JH.getOptionLabel = (inputEl) => {
+    if (!inputEl) return '';
+    if (inputEl.id) {
+      const lbl = document.querySelector(`label[for="${CSS.escape(inputEl.id)}"]`);
+      if (lbl && JH.txt(lbl)) return JH.txt(lbl);
+    }
+    const wrap = inputEl.closest('label');
+    if (wrap) {
+      const clone = wrap.cloneNode(true);
+      clone.querySelectorAll('input').forEach((n) => n.remove());
+      const t = JH.txt(clone);
+      if (t) return t;
+    }
+    return String(inputEl.getAttribute('aria-label') || inputEl.value || '').trim();
+  };
+
+  JH.describeElementSelector = (el) => {
+    if (!el) return '';
+    const bits = [el.tagName.toLowerCase()];
+    const daid = el.getAttribute('data-automation-id');
+    if (daid) bits.push(`[data-automation-id="${daid}"]`);
+    if (el.id) bits.push(`#${el.id}`);
+    if (el.name) bits.push(`[name="${el.name}"]`);
+    if (el.type && el.tagName === 'INPUT') bits.push(`[type="${el.type}"]`);
+    return bits.join('');
+  };
+
+  // Sanitize form DOM for "Capture Bug" snapshots: removes scripts, extension UI, and redacts personal values
+  JH.captureSanitizedFormHtml = () => {
+    const formRoot =
+      document.querySelector('[data-automation-id="applyFlowPage"], #application_form, form[action*="apply"], .application-form, main form, form') ||
+      document.querySelector('main, [role="main"]') ||
+      document.body;
+    if (!formRoot) return '';
+
+    const clone = formRoot.cloneNode(true);
+    clone
+      .querySelectorAll('script, style, noscript, svg, iframe, #jh-autofill-root, [data-jh-ui="true"]')
+      .forEach((n) => n.remove());
+
+    clone.querySelectorAll('input, textarea').forEach((el) => {
+      const t = (el.getAttribute('type') || 'text').toLowerCase();
+      if (['radio', 'checkbox', 'submit', 'button', 'hidden'].includes(t)) return;
+      if (el.tagName === 'TEXTAREA') {
+        if (el.textContent && el.textContent.trim()) {
+          el.textContent = `[REDACTED:${el.textContent.trim().length}chars]`;
+        }
+      } else if (el.getAttribute('value')) {
+        el.setAttribute('value', '[REDACTED]');
+      }
+      el.removeAttribute('data-jh-bridge-id');
+    });
+
+    // Cap snapshot at 250 KB so native messaging stays well under 1 MiB
+    return clone.outerHTML.slice(0, 250_000);
+  };
+
+  JH.parseYesNo = (val) => {
+    const t = JH.normalizeText(val);
+    if (!t || /^(decline|prefer not|n a|none|unknown)$/.test(t)) return null;
+    if (/^(yes|y|true|authorized|citizen)\b/.test(t)) return 'yes';
+    if (/^(no|n|false)\b/.test(t)) return 'no';
+    return null;
+  };
+})();

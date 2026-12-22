@@ -12,5 +12,7 @@ __pycache__/
 /postings.csv
 /outreach.csv
 /applications.csv
+/autofill.json
+/autofill_answers.json
 /outreach/
 /Simplify_Tracked_Jobs_*.csv
