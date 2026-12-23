@@ -137,17 +137,36 @@ pub fn record_application(
     let mut role = req.role.trim().to_string();
     let mut location = req.location.trim().to_string();
 
-    if !postings.is_empty() && (company.is_empty() || role.is_empty() || location.is_empty()) {
+    let role_looks_like_confirmation = {
+        let rl = role.to_ascii_lowercase();
+        rl.is_empty()
+            || rl.starts_with("thank you")
+            || rl.contains("application submitted")
+            || rl.contains("application received")
+            || rl == "confirmation"
+    };
+
+    if !postings.is_empty()
+        && (company.is_empty() || role_looks_like_confirmation || location.is_empty())
+    {
         let mut probe = MatchIndex::default();
-        probe.insert(0, MatchKey::new(&company, &role, &final_url, &date_applied));
+        probe.insert(
+            0,
+            MatchKey::new(
+                &company,
+                if role_looks_like_confirmation { "" } else { &role },
+                &final_url,
+                &date_applied,
+            ),
+        );
         if let Some(p) = postings
             .iter()
             .find(|p| probe.matches_posting(&MatchKey::new(&p.company, &p.title, &p.url, "")))
         {
-            if company.is_empty() {
+            if company.is_empty() || role_looks_like_confirmation {
                 company = p.company.clone();
             }
-            if role.is_empty() {
+            if role_looks_like_confirmation {
                 role = p.title.clone();
             }
             if location.is_empty() {

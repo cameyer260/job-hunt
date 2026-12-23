@@ -141,6 +141,9 @@
     return '';
   }
 
+  const CONFIRMATION_ROLE_RE =
+    /^(apply|my information|my experience|application|thank you.*|application\s+(submitted|received|complete).*|confirmation|congratulations.*|success!?)$/i;
+
   function extractRole(ats) {
     const selectors = [
       '[data-automation-id="jobPostingHeader"]',
@@ -154,13 +157,14 @@
       const el = document.querySelector(sel);
       if (el && JH.isVisible(el)) {
         const text = JH.txt(el);
-        if (text && text.length >= 3 && text.length <= 160 && !/^(apply|my information|my experience|application)$/i.test(text)) {
+        if (text && text.length >= 3 && text.length <= 160 && !CONFIRMATION_ROLE_RE.test(text)) {
           return text;
         }
       }
     }
     const title = (document.title || '').split(/\s*[|–—]\s*/)[0] || '';
-    return title.replace(/^Job Application for\s+/i, '').replace(/\s+at\s+.+$/i, '').trim();
+    const cleaned = title.replace(/^Job Application for\s+/i, '').replace(/\s+at\s+.+$/i, '').trim();
+    return CONFIRMATION_ROLE_RE.test(cleaned) ? '' : cleaned;
   }
 
   function extractLocation() {
@@ -214,19 +218,30 @@
     let jobDescription = extractJobDescription();
 
     // Persist JD & metadata per-origin in sessionStorage so multi-step flows (Workday Steps 2-3)
-    // keep the job description for tailored skill matching and AI drafting.
+    // and post-submit confirmation screens keep company, role, and job description.
     const cacheKey = `jh-job-ctx:${location.hostname}`;
+    let finalCompany = company;
+    let finalRole = role;
+    let finalLoc = loc;
     try {
-      if (jobDescription && jobDescription.length >= 120) {
+      const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
+      const freshCache = cached && Date.now() - (cached.ts || 0) < 3 * 3600 * 1000 ? cached : null;
+      if (!finalRole && freshCache?.role) finalRole = freshCache.role;
+      if (!finalCompany && freshCache?.company) finalCompany = freshCache.company;
+      if (!finalLoc && freshCache?.location) finalLoc = freshCache.location;
+      if (!jobDescription && freshCache?.jobDescription) jobDescription = freshCache.jobDescription;
+
+      if (finalRole || (jobDescription && jobDescription.length >= 25)) {
         sessionStorage.setItem(
           cacheKey,
-          JSON.stringify({ company, role, location: loc, jobDescription, ts: Date.now() })
+          JSON.stringify({
+            company: finalCompany || freshCache?.company || '',
+            role: finalRole || freshCache?.role || '',
+            location: finalLoc || freshCache?.location || '',
+            jobDescription: jobDescription || freshCache?.jobDescription || '',
+            ts: Date.now(),
+          })
         );
-      } else {
-        const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-        if (cached && Date.now() - (cached.ts || 0) < 3 * 3600 * 1000) {
-          if (!jobDescription && cached.jobDescription) jobDescription = cached.jobDescription;
-        }
       }
     } catch {
       /* ignore storage errors */
@@ -235,9 +250,9 @@
     return {
       ats,
       url: location.href,
-      company,
-      role,
-      location: loc,
+      company: finalCompany,
+      role: finalRole,
+      location: finalLoc,
       jobDescription,
     };
   }

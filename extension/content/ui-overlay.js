@@ -160,8 +160,24 @@
       padding: 6px 8px;
       word-break: break-word;
     }
+    .status.clickable { cursor: pointer; }
     .status.ok { border-color: rgba(63, 185, 80, 0.45); color: #86efac; }
     .status.err { border-color: rgba(248, 81, 73, 0.5); color: #fca5a5; }
+    .trace-details {
+      display: none;
+      max-height: 140px;
+      overflow-y: auto;
+      background: #161b22;
+      border: 1px solid #2c3543;
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 11px;
+      color: #9aa7b8;
+    }
+    .trace-details.show { display: block; }
+    .trace-line { margin: 2px 0; }
+    .trace-line.fail { color: #fca5a5; }
+    .trace-line.skip { color: #cbd5e1; }
 
     .save-mem {
       display: none;
@@ -240,6 +256,7 @@
             </div>
           </div>
           <div class="status" id="statusBox">Ready. Never submits automatically.</div>
+          <div class="trace-details" id="traceDetails"></div>
         </div>
       </div>
       <div class="toast" id="submitToast">
@@ -268,6 +285,7 @@
     const btnLog = $('btnLog');
     const btnBug = $('btnBug');
     const statusBox = $('statusBox');
+    const traceDetails = $('traceDetails');
     const saveMemBox = $('saveMemBox');
     const saveMemText = $('saveMemText');
     const submitToast = $('submitToast');
@@ -358,9 +376,44 @@
       submitToast.classList.remove('show');
     });
 
+    statusBox.addEventListener('click', () => {
+      if (traceDetails.childElementCount > 0) {
+        traceDetails.classList.toggle('show');
+      }
+    });
+
     function setStatus(text, tone = '') {
       statusBox.textContent = text;
-      statusBox.className = `status ${tone}`.trim();
+      statusBox.className = `status ${tone}${traceDetails.childElementCount > 0 ? ' clickable' : ''}`.trim();
+    }
+
+    function setTraceDetails(fields) {
+      traceDetails.innerHTML = '';
+      const failed = (fields || []).filter((f) => ['failed', 'failed_to_stick', 'error'].includes(f.status));
+      const skipped = (fields || []).filter((f) => f.status === 'skipped_unknown');
+      for (const f of failed) {
+        const div = document.createElement('div');
+        div.className = 'trace-line fail';
+        div.textContent = `✕ ${f.label || f.selector || 'field'}${f.reason ? ` (${f.reason})` : ''}`;
+        traceDetails.appendChild(div);
+      }
+      for (const f of skipped.slice(0, 8)) {
+        const div = document.createElement('div');
+        div.className = 'trace-line skip';
+        div.textContent = `· Skipped: ${f.label || f.widget}`;
+        traceDetails.appendChild(div);
+      }
+      if (failed.length > 0) {
+        traceDetails.classList.add('show');
+        statusBox.classList.add('clickable');
+        statusBox.title = 'Click to toggle field details';
+      } else {
+        traceDetails.classList.remove('show');
+        if (traceDetails.childElementCount > 0) {
+          statusBox.classList.add('clickable');
+          statusBox.title = 'Click to view skipped fields';
+        }
+      }
     }
 
     function setAts(atsName) {
@@ -432,6 +485,7 @@
       host,
       shadow,
       setStatus,
+      setTraceDetails,
       setAts,
       setTrackerStatus,
       setResumes,

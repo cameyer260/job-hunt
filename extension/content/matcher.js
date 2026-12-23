@@ -25,6 +25,7 @@
     'personal.postal_code',
     'personal.location_full',
     'education.gpa',
+    'defaults.earliest_start_date',
     'profile.skills_csv',
   ]);
 
@@ -40,7 +41,7 @@
     ['personal.phone_device_type', (i) => SHORT_LABEL(i) && /\bphone\b.*\b(device|type)\b|\bdevice[\s_-]?type\b/.test(i.hay)],
     ['personal.phone', (i) => SHORT_LABEL(i) && (i.ac === 'tel' || i.type === 'tel' || (/\b(phone|mobile|telephone|cell)\b/.test(i.hay) && !/\b(extension|ext|device|type|code|country|sms|text)\b/.test(i.hay))) && !OTHER_PERSON.test(i.hay)],
     ['personal.linkedin', (i) => SHORT_LABEL(i) && /linkedin/.test(i.hay)],
-    ['personal.github', (i) => SHORT_LABEL(i) && /github/.test(i.hay)],
+    ['personal.github', (i) => SHORT_LABEL(i) && (/github/.test(i.hay) || /^additional\s+link$/.test(i.label))],
     ['personal.x_url', (i) => SHORT_LABEL(i) && /\btwitter\b|\bx\.com\b|\bx\s+(url|profile|handle)\b/.test(i.hay)],
     ['personal.portfolio', (i) => SHORT_LABEL(i) && (/\bportfolio\b|\bpersonal\s*(web)?site\b|\bwebsite\b|\bblog\b/.test(i.hay)) && !/\b(company|employer|linkedin|github|twitter)\b/.test(i.hay)],
     ['personal.address_line1', (i) => SHORT_LABEL(i) && (i.ac === 'street-address' || i.ac === 'address-line1' || /\b(street\s*address|address\s*line\s*1|addressline1|mailing\s*address)\b/.test(i.hay) || i.label === 'address')],
@@ -63,8 +64,12 @@
     ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month)\b/.test(i.hay)],
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
     ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s+point\b/.test(i.hay)],
-    ['education.grad_year', (i) => SHORT_LABEL(i) && /\b(expected\s+)?grad(uation)?\s*(year|date)\b/.test(i.hay) && !/\bmonth\b/.test(i.hay)],
-    ['education.grad_month', (i) => SHORT_LABEL(i) && /\bgrad(uation)?\s*month\b/.test(i.hay)],
+    ['education.grad_year', (i) => SHORT_LABEL(i) && (/\b(expected\s+)?grad(uation)?\s*(year|date)\b|\bwhat\s+year\s+(will|do)\s+you\s+graduat|\bend\s+date\s+year\b/.test(i.hay)) && !/\bmonth\b/.test(i.hay)],
+    ['education.grad_month', (i) => SHORT_LABEL(i) && (/\bgrad(uation)?\s*month\b|\bend\s+date\s+month\b/.test(i.hay))],
+    ['education.start_year', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+year\b/.test(i.hay)],
+    ['education.start_month', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+month\b/.test(i.hay)],
+    ['education.currently_attending', (i) => /\bcurrently\s+(enrolled|attending|pursuing)\b|\breturning\s+to\s+(school|university|college)\b/.test(i.hay) && !/\b(which|what)\s+(school|university|college|degree|major)\b/.test(i.hay)],
+    ['experience.has_prior_internship', (i) => /\b(prior|previous|past)\b.{0,25}\b(intern(ship)?|co-?op)\b|\bcompleted\s+(an?|any)\s+(prior\s+|previous\s+)?(intern(ship)?|co-?op)\b/.test(i.hay) && !/\b(at|with)\s+[a-z]+\s*\??$/.test(i.hay)],
 
     // EEO / Voluntary disclosures
     ['eeo.hispanic_or_latino', (i) => /\bhispanic\b|\blatin[oxae]\b/.test(i.hay) && !/\brace\b/.test(i.hay)],
@@ -81,6 +86,8 @@
     ['defaults.previously_worked_here', (i) => /\bpreviously\b.{0,35}\b(work|employ)|\bformer\w*\s+employ|\bever\b.{0,35}\b(work|employ)\b.{0,25}\b(here|us|company|for)\b|candidateIsPreviousWorker/.test(i.hay)],
     ['defaults.related_to_employee', (i) => /related to\b.{0,35}\b(employee|someone|anyone)|family member.{0,30}(work|employ)/.test(i.hay)],
     ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
+    ['defaults.target_season', (i) => SHORT_LABEL(i) && /\b(intern(ship)?\s+season|preferred\s+season|which\s+season|target\s+season|term\s+are\s+you\s+interested)\b/.test(i.hay)],
+    ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred)\s+start\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join)\b/.test(i.hay)],
     ['profile.skills_csv', (i) => SHORT_LABEL(i) && /\b(technical\s+)?skills\b/.test(i.hay) && !/\b(years|experience|level|rate|proficiency)\b/.test(i.hay)],
   ];
 
@@ -160,6 +167,17 @@
       case 'education.gpa': return E.gpa || null;
       case 'education.grad_year': return E.end_year ? String(E.end_year) : null;
       case 'education.grad_month': return E.end_month ? JH.MONTHS[E.end_month] : null;
+      case 'education.start_year': return E.start_year ? String(E.start_year) : null;
+      case 'education.start_month': return E.start_month ? JH.MONTHS[E.start_month] : null;
+      case 'education.currently_attending':
+        return typeof E.currently_attending === 'boolean'
+          ? (E.currently_attending ? 'Yes' : 'No')
+          : null;
+      case 'experience.has_prior_internship': {
+        const exps = Array.isArray(profile.experience) ? profile.experience : [];
+        if (!exps.length) return null;
+        return exps.some((e) => /\b(intern|co-?op)\b/i.test(e.title || '')) ? 'Yes' : 'No';
+      }
 
       case 'eeo.hispanic_or_latino': return EEO.hispanic_or_latino || null;
       case 'eeo.race': return EEO.race || null;
@@ -174,6 +192,8 @@
       case 'defaults.previously_worked_here': return D.previously_worked_here || null;
       case 'defaults.related_to_employee': return D.related_to_employee || null;
       case 'defaults.consent_sms': return D.consent_sms || null;
+      case 'defaults.target_season': return D.target_season || null;
+      case 'defaults.earliest_start_date': return D.earliest_start_date || null;
       case 'profile.skills_csv': {
         const picked = selectTailoredSkills(profile, jobContext, 10);
         return picked.selected.length ? picked.selected.join(', ') : null;
@@ -231,6 +251,20 @@
       push('No, I do not have a disability');
       push('No, I do not have a disability and have not had one in the past');
       push('No');
+    } else if (semanticKey === 'defaults.how_did_you_hear') {
+      push('LinkedIn');
+      push('Job Board');
+      push('Online Job Board');
+      push('Website');
+      push('Company Website');
+      push('Career Site');
+      push('Careers Page');
+      push('Online');
+      push('Other');
+    } else if (semanticKey === 'defaults.target_season') {
+      push(profile.defaults?.target_season);
+      push('Summer 2027');
+      push('Summer');
     }
     return out;
   }

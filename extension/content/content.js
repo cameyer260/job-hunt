@@ -96,6 +96,7 @@
     const summaryText = `Filled ${filledCount} · Skipped ${skippedCount} · Failed ${failedCount}${
       openQs.length ? ` · ${openQs.length} open Q${openQs.length === 1 ? '' : 's'}` : ''
     }`;
+    overlay?.setTraceDetails?.(serializableTrace);
     overlay?.setStatus(summaryText, failedCount > 0 ? 'err' : 'ok');
     return { ok: true, summaryText, trace: tracePayload };
   }

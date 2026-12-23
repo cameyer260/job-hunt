@@ -756,54 +756,7 @@ pub fn discover_resumes(resume_dir: &Path) -> ResumeCollection {
     let mut variants = Vec::new();
     let mut default_id = String::new();
 
-    // Find newest top-level resume-v*.pdf (or any top-level *.pdf) as generic default
-    let mut top_pdfs: Vec<PathBuf> = fs::read_dir(resume_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
-        })
-        .collect();
-    top_pdfs.sort();
-
-    // Prefer highest `resume-vN.pdf` without extra suffix if present
-    let primary_top = top_pdfs
-        .iter()
-        .rev()
-        .find(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| Regex::new(r"^resume-v\d+\.pdf$").unwrap().is_match(n))
-        })
-        .or_else(|| top_pdfs.last());
-
-    if let Some(p) = primary_top {
-        default_id = "generic-swe".to_string();
-        variants.push(ResumeVariant {
-            id: default_id.clone(),
-            label: format!(
-                "Generic SWE ({})",
-                p.file_name().and_then(|n| n.to_str()).unwrap_or("resume.pdf")
-            ),
-            path: p.display().to_string(),
-            keywords: vec![
-                "software".into(),
-                "full stack".into(),
-                "fullstack".into(),
-                "backend".into(),
-                "frontend".into(),
-                "ai".into(),
-            ],
-        });
-    }
-
-    // Scan immediate subdirectories for role-tailored PDFs
+    // Scan immediate subdirectories first for named role-tailored PDFs (e.g. traditional-swe-intern/)
     let mut subdirs: Vec<PathBuf> = fs::read_dir(resume_dir)
         .ok()
         .into_iter()
@@ -852,7 +805,7 @@ pub fn discover_resumes(resume_dir: &Path) -> ResumeCollection {
             .collect::<Vec<_>>()
             .join(" ");
         let keywords = keywords_for_resume_slug(&id);
-        if default_id.is_empty() {
+        if id == "traditional-swe-intern" || id.starts_with("general-swe") {
             default_id = id.clone();
         }
         variants.push(ResumeVariant {
@@ -861,6 +814,39 @@ pub fn discover_resumes(resume_dir: &Path) -> ResumeCollection {
             path: pdf_path.display().to_string(),
             keywords,
         });
+    }
+
+    // Fall back to newest top-level PDF only if no role subfolders were found
+    if variants.is_empty() {
+        let mut top_pdfs: Vec<PathBuf> = fs::read_dir(resume_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            })
+            .collect();
+        top_pdfs.sort();
+        if let Some(p) = top_pdfs.last() {
+            default_id = "default".to_string();
+            variants.push(ResumeVariant {
+                id: default_id.clone(),
+                label: p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("resume.pdf")
+                    .to_string(),
+                path: p.display().to_string(),
+                keywords: vec!["software".into(), "backend".into(), "frontend".into()],
+            });
+        }
+    } else if default_id.is_empty() {
+        default_id = variants[0].id.clone();
     }
 
     ResumeCollection {
