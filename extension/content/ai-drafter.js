@@ -10,6 +10,7 @@
   function isOpenEndedField(el) {
     if (!el || !JH.isVisible(el) || el.disabled || el.readOnly) return false;
     if (el.closest('#jh-autofill-root, [data-jh-ui="true"]')) return false;
+    if (JH.isSearchControl?.(el)) return false;
 
     const daid = el.getAttribute('data-automation-id') || '';
     if (daid && SKIP_DAID_RE.test(daid)) return false;

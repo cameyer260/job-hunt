@@ -50,6 +50,12 @@
       gap: 6px;
       min-width: 0;
     }
+    .hdr-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
     .logo {
       width: 18px;
       height: 18px;
@@ -97,6 +103,7 @@
       padding: 0;
     }
     .icon-btn:hover { color: #e6edf3; border-color: #58a6ff; }
+    .icon-btn.close:hover { color: #fca5a5; border-color: #f85149; }
 
     .body {
       padding: 10px;
@@ -231,7 +238,10 @@
             <span class="title" id="atsTitle">Autofill</span>
             <span class="pill" id="trackerPill">…</span>
           </div>
-          <button class="icon-btn" id="btnToggle" title="Collapse / expand">−</button>
+          <div class="hdr-actions">
+            <button class="icon-btn" id="btnToggle" title="Collapse / expand">−</button>
+            <button class="icon-btn close" id="btnClose" title="Close overlay">×</button>
+          </div>
         </div>
         <div class="body">
           <div class="field-row" id="resumeRow">
@@ -275,6 +285,7 @@
     const $ = (id) => shadow.getElementById(id);
     const panel = $('panel');
     const btnToggle = $('btnToggle');
+    const btnClose = $('btnClose');
     const atsTitle = $('atsTitle');
     const trackerPill = $('trackerPill');
     const resumeSelect = $('resumeSelect');
@@ -303,6 +314,18 @@
       const collapsed = panel.classList.toggle('collapsed');
       btnToggle.textContent = collapsed ? '+' : '−';
       sessionStorage.setItem(collapsedKey, collapsed ? '1' : '0');
+    });
+
+    function close() {
+      host.remove();
+      if (window.__JH_OVERLAY__ === api) {
+        window.__JH_OVERLAY__ = null;
+      }
+      handlers.onClose?.();
+    }
+
+    btnClose.addEventListener('click', () => {
+      close();
     });
 
     btnFill.addEventListener('click', async () => {
@@ -484,6 +507,7 @@
     const api = {
       host,
       shadow,
+      close,
       setStatus,
       setTraceDetails,
       setAts,

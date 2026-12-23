@@ -12,6 +12,8 @@
   let overlay = null;
   let lastTrace = null;
   let mutationTimer = null;
+  let mutationObserver = null;
+  let dismissed = false;
   let lastUrl = location.href;
 
   async function ensureProfileData(forceRefresh = false) {
@@ -251,6 +253,17 @@
           overlay.setStatus(`Save failed: ${err.message}`, 'err');
         }
       },
+      onClose: () => {
+        dismissed = true;
+        overlay = null;
+        clearTimeout(mutationTimer);
+        mutationObserver?.disconnect();
+        mutationObserver = null;
+        document.querySelectorAll('[data-jh-draft-bar]').forEach((bar) => bar.remove());
+        document.querySelectorAll('[data-jh-draft-attached], [data-jh-qid]').forEach((el) => {
+          delete el.dataset.jhDraftAttached;
+        });
+      },
     });
     overlay.setAts(ctx.ats);
 
@@ -264,15 +277,19 @@
           title: ctx.role,
         }).catch(() => null),
       ]);
+      if (dismissed || !overlay) return;
       overlay.setTrackerStatus(lookup);
       if (data?.profile?.resumes?.variants?.length) {
         const suggested = JH.suggestResumeVariant(data.profile, ctx);
         overlay.setResumes(data.profile.resumes.variants, suggested, suggested);
       }
     } catch (err) {
+      if (dismissed || !overlay) return;
       overlay.setTrackerStatus(null);
       overlay.setStatus(`Native host offline (${err.message})`, 'err');
     }
+
+    if (dismissed || !overlay) return;
 
     // Scan for open-ended questions & inject inline ✦ Draft buttons
     const openQs = JH.scanAndInjectInlineDraftButtons(() => JH.extractJobContext());
@@ -286,12 +303,14 @@
     wireSubmitDetection();
 
     // Watch SPA step changes (Workday, Ashby, Greenhouse React) AND self-heal if React hydration detaches overlay
-    const obs = new MutationObserver(() => {
+    mutationObserver = new MutationObserver(() => {
+      if (dismissed) return;
       if (overlay?.host && !overlay.host.isConnected && document.documentElement) {
         document.documentElement.appendChild(overlay.host);
       }
       clearTimeout(mutationTimer);
       mutationTimer = setTimeout(() => {
+        if (dismissed) return;
         if (overlay?.host && !overlay.host.isConnected && document.documentElement) {
           document.documentElement.appendChild(overlay.host);
         }
@@ -306,7 +325,7 @@
         }
       }, 450);
     });
-    obs.observe(document.documentElement, { childList: true, subtree: true });
+    mutationObserver.observe(document.documentElement, { childList: true, subtree: true });
   }
 
   // Handle commands from toolbar popup or top-frame relay into child iframes
@@ -345,7 +364,7 @@
 
   if (isTopFrame) {
     initTopFrame();
-  } else if (JH.hasApplicationForm()) {
+  } else if (JH.isJobApplicationPage() && JH.hasApplicationForm()) {
     // In embedded ATS iframes (e.g. iCIMS), inject inline Draft buttons for open questions too
     setTimeout(() => JH.scanAndInjectInlineDraftButtons(() => JH.extractJobContext()), 500);
   }

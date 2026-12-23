@@ -485,6 +485,82 @@ def main():
                 assert frame.locator("#ic_em").input_value() == "alex.rivera@example.test"
                 print("[PASS] iCIMS: cross-frame iframe relay autofill")
 
+                # ── TEST 6: False-positive guard (Google search & generic non-app pages with "intern" + textareas) ──
+                google_search_html = """<!DOCTYPE html>
+                <html lang="en">
+                <head><meta charset="UTF-8"><title>top amazon swe intern leetcode questions - Google Search</title></head>
+                <body>
+                  <form action="/search" role="search">
+                    <textarea name="q" aria-label="Search" role="combobox">top amazon swe intern leetcode questions</textarea>
+                  </form>
+                  <main>
+                    <p>AI Overview: Top Amazon SWE intern LeetCode questions.</p>
+                    <textarea placeholder="Ask anything" aria-label="Ask anything"></textarea>
+                  </main>
+                </body>
+                </html>"""
+                generic_blog_html = """<!DOCTYPE html>
+                <html lang="en">
+                <head><meta charset="UTF-8"><title>My Amazon SWE Intern Interview Guide</title></head>
+                <body>
+                  <textarea aria-label="Search site" role="searchbox"></textarea>
+                  <textarea placeholder="Leave a comment" aria-label="Comment"></textarea>
+                  <textarea placeholder="Ask a follow-up question" aria-label="Follow-up"></textarea>
+                </body>
+                </html>"""
+                generic_app_html = """<!DOCTYPE html>
+                <html lang="en">
+                <head><meta charset="UTF-8"><title>Software Engineer Intern Application - StartupCo</title></head>
+                <body>
+                  <header><textarea role="searchbox" aria-label="Search roles"></textarea></header>
+                  <form>
+                    <label for="g_fn">First Name</label><input id="g_fn" type="text" autocomplete="given-name" />
+                    <label for="g_em">Email</label><input id="g_em" type="email" />
+                    <label for="g_why">Why do you want to join StartupCo?</label><textarea id="g_why"></textarea>
+                  </form>
+                </body>
+                </html>"""
+
+                def mock_false_positive_routes(route):
+                    url = route.request.url
+                    if url.startswith("https://www.google.com/search"):
+                        return route.fulfill(status=200, content_type="text/html", body=google_search_html)
+                    if url.startswith("https://example-blog.test/intern-guide"):
+                        return route.fulfill(status=200, content_type="text/html", body=generic_blog_html)
+                    if url.startswith("https://startupco.test/careers/apply"):
+                        return route.fulfill(status=200, content_type="text/html", body=generic_app_html)
+                    if route.request.method in ("POST", "PUT", "PATCH") and "127.0.0.1" not in url:
+                        return route.abort()
+                    return route.continue_()
+
+                page.unroute("**/*")
+                page.route("**/*", mock_false_positive_routes)
+
+                page.goto("https://www.google.com/search?q=top+amazon+swe+intern+leetcode+questions", wait_until="domcontentloaded")
+                time.sleep(0.9)
+                assert page.locator("#jh-autofill-root").count() == 0, "Overlay wrongly appeared on Google Search!"
+                assert page.locator("[data-jh-draft-bar]").count() == 0, "Draft buttons wrongly appeared on Google Search!"
+
+                page.goto("https://example-blog.test/intern-guide", wait_until="domcontentloaded")
+                time.sleep(0.9)
+                assert page.locator("#jh-autofill-root").count() == 0, "Overlay wrongly appeared on non-app blog page!"
+                assert page.locator("[data-jh-draft-bar]").count() == 0, "Draft buttons wrongly appeared on non-app blog page!"
+
+                page.goto("https://startupco.test/careers/apply", wait_until="domcontentloaded")
+                wait_overlay_ready(page)
+                time.sleep(0.3)
+                assert page.locator("[data-jh-draft-bar]").count() == 1, "Expected 1 Draft button on real Generic app (not on searchbox)!"
+
+                # Verify close (×) button removes overlay + inline draft bars and stays dismissed across DOM mutations
+                click_overlay(page, "btnClose")
+                assert page.locator("#jh-autofill-root").count() == 0, "Overlay did not close!"
+                assert page.locator("[data-jh-draft-bar]").count() == 0, "Inline Draft bars were not removed on close!"
+                page.evaluate("() => { const d = document.createElement('div'); d.textContent = 'mutate'; document.body.appendChild(d); }")
+                time.sleep(0.6)
+                assert page.locator("#jh-autofill-root").count() == 0, "Overlay re-appeared after close!"
+                assert page.locator("[data-jh-draft-bar]").count() == 0, "Draft bars re-appeared after close!"
+                print("[PASS] Generic false-positive guard + overlay close (×) button")
+
                 print("\nALL TIER 1 E2E FIXTURE TESTS PASSED!")
             finally:
                 ctx.close()

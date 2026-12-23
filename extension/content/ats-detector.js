@@ -3,9 +3,87 @@
 (() => {
   const JH = (window.JH = window.JH || {});
 
+  const NON_APP_HOSTS = [
+    'bing.com',
+    'duckduckgo.com',
+    'search.yahoo.com',
+    'search.brave.com',
+    'kagi.com',
+    'ecosia.org',
+    'startpage.com',
+    'chatgpt.com',
+    'chat.openai.com',
+    'claude.ai',
+    'gemini.google.com',
+    'perplexity.ai',
+    'grok.com',
+    'poe.com',
+    'youtube.com',
+    'reddit.com',
+    'github.com',
+    'gitlab.com',
+    'stackoverflow.com',
+    'stackexchange.com',
+    'leetcode.com',
+    'neetcode.io',
+    'wikipedia.org',
+    'news.ycombinator.com',
+    'x.com',
+    'twitter.com',
+    'instagram.com',
+    'facebook.com',
+    'discord.com',
+    'slack.com',
+    'notion.so',
+    'mail.google.com',
+    'calendar.google.com',
+    'drive.google.com',
+    'outlook.live.com',
+    'outlook.office.com',
+    'medium.com',
+    'substack.com',
+    'quora.com',
+    'twitch.tv',
+    'netflix.com',
+    'spotify.com',
+    'amazon.com',
+  ];
+
+  const CANDIDATE_FIELD_RE =
+    /\b(resume|cv|curriculum\s+vitae|first\s*name|last\s*name|full\s*name|legal\s*name|email|e-mail|phone|mobile|linkedin|github|portfolio|cover\s*letter|work\s*auth|sponsorship|graduation|gpa|university|school|degree|applicant|candidate)\b/i;
+
+  function isNonApplicationHost(host, pathname) {
+    // Dedicated careers/jobs subdomains are always eligible
+    if (/^(careers?|jobs?|apply|recruit(?:ing|ment)?|talent|hiring)\./i.test(host)) {
+      return false;
+    }
+    // Google search / top-level google.<tld> except Google's own careers section
+    if (/^(www\.)?google\.[a-z.]+$/i.test(host)) {
+      return !/^\/about\/careers\b/i.test(pathname);
+    }
+    // Allow Google Forms (some startups use them for job applications), block Docs/Sheets/Slides
+    if (host === 'docs.google.com') {
+      return !/^\/forms\b/i.test(pathname);
+    }
+    return NON_APP_HOSTS.some((d) => JH.matchesDomain(host, d));
+  }
+
+  function isSearchControl(el) {
+    if (!el) return false;
+    if (el.type === 'search') return true;
+    if (el.getAttribute('role') === 'searchbox') return true;
+    if (el.closest('[role="search"], search')) return true;
+    const name = (el.getAttribute('name') || '').toLowerCase();
+    if (name === 'q' || name === 'query' || name === 'search') return true;
+    const aria = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+    if (/^search(\s|$)/i.test(aria)) return true;
+    return false;
+  }
+
   function detectAts() {
     const host = location.hostname.toLowerCase();
-    const path = `${location.pathname} ${location.search}`.toLowerCase();
+    const pathname = location.pathname.toLowerCase();
+    const search = location.search.toLowerCase();
 
     if (
       JH.matchesDomain(host, 'myworkdayjobs.com') ||
@@ -65,17 +143,31 @@
     const fixtureAts = document.documentElement.getAttribute('data-jh-fixture-ats');
     if (fixtureAts) return fixtureAts;
 
-    if (/apply|career|job|recruit|intern|position|application/.test(path)) {
+    // Never fall back to Generic on known search/social/chat/content sites or /search result pages
+    if (isNonApplicationHost(host, pathname) || /^\/search(?:\/|$)/.test(pathname)) {
+      return null;
+    }
+
+    const hostSignal = /(?:^|\.)(careers?|jobs?|apply|recruit(?:ing|ment)?|talent|hiring)\./.test(host);
+    const pathSignal = /apply|career|job|recruit|intern|position|application|opening/.test(pathname);
+    // Only check explicit job/application query param keys — never free-text search params like ?q=intern
+    const querySignal = /[?&](?:job_?id|req_?id|requisition_?id|position_?id|opening_?id|application_?id|apply|gh_jid)=/.test(search);
+    if (hostSignal || pathSignal || querySignal) {
       return 'Generic';
     }
     return null;
   }
 
+  function getVisibleFormInputs() {
+    return Array.from(
+      document.querySelectorAll(
+        'input:not([type="hidden"]):not([type="search"]):not([type="password"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]), textarea, select, button[aria-haspopup="listbox"]'
+      )
+    ).filter((el) => JH.isVisible(el) && !isSearchControl(el));
+  }
+
   function hasApplicationForm() {
-    const inputs = Array.from(
-      document.querySelectorAll('input:not([type="hidden"]):not([type="search"]), textarea, select, button[aria-haspopup="listbox"]')
-    ).filter((el) => JH.isVisible(el));
-    if (inputs.length >= 2) return true;
+    if (getVisibleFormInputs().length >= 2) return true;
     // Also detect pages hosting an embedded ATS iframe
     const atsFrame = document.querySelector(
       'iframe[src*="greenhouse"], iframe[src*="ashby"], iframe[src*="lever"], iframe[src*="icims"], iframe[id*="icims"]'
@@ -83,17 +175,37 @@
     return Boolean(atsFrame);
   }
 
+  function hasCandidateFormFields() {
+    if (
+      document.querySelector(
+        'input[type="file"], input[type="email"], input[type="tel"], input[autocomplete="given-name"], input[autocomplete="family-name"], input[autocomplete="name"], input[autocomplete="email"], input[autocomplete="tel"], iframe[src*="greenhouse"], iframe[src*="ashby"], iframe[src*="lever"], iframe[src*="icims"], iframe[id*="icims"]'
+      )
+    ) {
+      return true;
+    }
+    const inputs = getVisibleFormInputs();
+    return inputs.some((el) => {
+      const meta = [
+        el.getAttribute('name'),
+        el.getAttribute('id'),
+        el.getAttribute('placeholder'),
+        el.getAttribute('aria-label'),
+        JH.getFieldLabel(el),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return CANDIDATE_FIELD_RE.test(meta);
+    });
+  }
+
   function isJobApplicationPage() {
     const ats = detectAts();
     if (!ats) return false;
     if (ats !== 'Generic') return true;
-    // For Generic pages, require recognizable job-application signals so we don't show UI on random sites
-    const hay = `${location.pathname} ${document.title}`.toLowerCase();
-    const hasJobWords = /\b(apply|application|job|career|intern|position|resume|candidate)\b/.test(hay);
-    const hasResumeOrAppFields = Boolean(
-      document.querySelector('input[type="file"], input[name*="resume" i], input[name*="linkedin" i], input[autocomplete="given-name"]')
-    );
-    return hasJobWords && (hasApplicationForm() || hasResumeOrAppFields);
+    // For Generic pages, require job words + a real form with candidate/contact fields
+    const hay = `${location.hostname} ${location.pathname} ${document.title}`.toLowerCase();
+    const hasJobWords = /\b(apply|application|job|jobs|career|careers|intern|internship|position|resume|candidate|hiring)\b/.test(hay);
+    return hasJobWords && hasApplicationForm() && hasCandidateFormFields();
   }
 
   function extractCompany(ats) {
@@ -258,6 +370,7 @@
   }
 
   JH.detectAts = detectAts;
+  JH.isSearchControl = isSearchControl;
   JH.hasApplicationForm = hasApplicationForm;
   JH.isJobApplicationPage = isJobApplicationPage;
   JH.extractJobContext = extractJobContext;
