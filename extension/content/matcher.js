@@ -57,7 +57,7 @@
     ['work_auth.us_authorized', (i) => /\b(authoriz\w*|eligib\w*|legally|right)\b.{0,45}\bwork\b|\bwork\b.{0,45}\b(authoriz\w*|eligib\w*|permit)\b/.test(i.hay) && !/\bsponsor\w*\b/.test(i.hay)],
     ['work_auth.requires_sponsorship', (i) => /\bsponsor\w*\b|\brequire.{0,30}\bvisa\b|\bvisa\s+status\b/.test(i.hay)],
     ['work_auth.us_citizen', (i) => /\bu\.?s\.?\s*citizen\b|\bcitizen\s+of\s+the\s+united\s+states\b/.test(i.hay) && !/\b(export|sanction|embargo|cuba|iran|north korea|syria|russia|crimea|most recent country)\b/.test(i.hay)],
-    ['work_auth.over_18', (i) => /\b18\s*(years|or older|\+)\b|\bat least 18\b|\blegal working age\b/.test(i.hay)],
+    ['work_auth.over_18', (i) => /\b(over|at least|older than)\s+(the\s+age\s+of\s+)?18\b|\b18\s*(years|or older|\+)\b|\bage\s+of\s+18\b|\blegal working age\b/.test(i.hay)],
 
     // Education (top-level flat forms; Workday repeating panels handled explicitly)
     ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad|gpa|degree|major|project|impressive|describe)\b/.test(i.hay)],
@@ -73,7 +73,7 @@
 
     // EEO / Voluntary disclosures
     ['eeo.hispanic_or_latino', (i) => /\bhispanic\b|\blatin[oxae]\b/.test(i.hay) && !/\brace\b/.test(i.hay)],
-    ['eeo.race', (i) => /\b(race|ethnicit\w*)\b/.test(i.hay)],
+    ['eeo.race', (i) => /\b(race|racial|ethnic\w*)\b/.test(i.hay)],
     ['eeo.gender', (i) => /\bgender\b|\bsex\b/.test(i.hay) && !/\bsexual\s+orientation\b|\btransgender\b/.test(i.hay)],
     ['eeo.sexual_orientation', (i) => /\bsexual\s+orientation\b|\blgbtq/.test(i.hay)],
     ['eeo.transgender', (i) => /\btransgender\b/.test(i.hay)],
@@ -85,9 +85,10 @@
     ['defaults.willing_to_relocate', (i) => /\brelocat\w*\b|willing to (move|relocate)/.test(i.hay)],
     ['defaults.previously_worked_here', (i) => /\bpreviously\b.{0,35}\b(work|employ)|\bformer\w*\s+employ|\bever\b.{0,35}\b(work|employ)\b.{0,25}\b(here|us|company|for)\b|candidateIsPreviousWorker/.test(i.hay)],
     ['defaults.related_to_employee', (i) => /related to\b.{0,35}\b(employee|someone|anyone)|family member.{0,30}(work|employ)/.test(i.hay)],
+    ['defaults.contractual_restrictions', (i) => /\b(contractual\s+restrictions?|non[\s-]?compete|non[\s-]?solicitation|restrictive\s+covenant|employment\s+restrictions?)\b/.test(i.hay)],
     ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
     ['defaults.target_season', (i) => SHORT_LABEL(i) && /\b(intern(ship)?\s+season|preferred\s+season|which\s+season|target\s+season|term\s+are\s+you\s+interested)\b/.test(i.hay)],
-    ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred)\s+start\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join)\b/.test(i.hay)],
+    ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred)\s+start\s+date\b|\bdate\s+of\s+availability\b|\bavailability\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join)\b/.test(i.hay)],
     ['profile.skills_csv', (i) => SHORT_LABEL(i) && /\b(technical\s+)?skills\b/.test(i.hay) && !/\b(years|experience|level|rate|proficiency)\b/.test(i.hay)],
   ];
 
@@ -191,6 +192,7 @@
       case 'defaults.willing_to_relocate': return D.willing_to_relocate || null;
       case 'defaults.previously_worked_here': return D.previously_worked_here || null;
       case 'defaults.related_to_employee': return D.related_to_employee || null;
+      case 'defaults.contractual_restrictions': return D.contractual_restrictions || 'No';
       case 'defaults.consent_sms': return D.consent_sms || null;
       case 'defaults.target_season': return D.target_season || null;
       case 'defaults.earliest_start_date': return D.earliest_start_date || null;
@@ -212,6 +214,12 @@
     if (!profile) return out;
     if (semanticKey === 'eeo.race') {
       push(profile.eeo?.race);
+      if (/hispanic|latin/i.test(String(profile.eeo?.race || ''))) {
+        push('Hispanic, Latinx or of Spanish Origin');
+        push('Hispanic');
+        push('Latino');
+        push('Latinx');
+      }
       push(profile.eeo?.race_fallback);
     } else if (semanticKey === 'personal.state') {
       push(profile.personal?.state);
@@ -261,6 +269,11 @@
       push('Careers Page');
       push('Online');
       push('Other');
+    } else if (semanticKey === 'work_auth.requires_sponsorship') {
+      if (profile.work_authorization?.us_citizen && !profile.work_authorization?.requires_sponsorship) {
+        // Prefer explicit "US citizen / N/A" option on foreign-national visa dropdowns before plain "No"
+        return ['I am a US citizen', 'US citizen', 'Not a foreign national', 'No'];
+      }
     } else if (semanticKey === 'defaults.target_season') {
       push(profile.defaults?.target_season);
       push('Summer 2027');
