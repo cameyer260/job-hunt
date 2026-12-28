@@ -325,6 +325,10 @@ const COMPANY_QUALIFIERS: &[&str] = &[
     "mobility",
     "automotive",
     "enterprises",
+    "reinsurance",
+    "insurance",
+    "financial",
+    "company",
     "hamilton",
     "home",
     "comfort",
@@ -358,17 +362,102 @@ fn core_company_tokens(raw: &str) -> Vec<String> {
     }
 }
 
+const ACRONYM_STOPWORDS: &[&str] = &["of", "and", "the", "for", "in", "at", "by", "co", "company", "inc", "llc", "ltd", "corp", "corporation"];
+
+/// Compute uppercase-style initials (lowercased) of a multi-word company name
+/// (e.g. `Reinsurance Group of America` -> `Some("rga")`, `International Business Machines` -> `Some("ibm")`).
+fn company_acronym(raw: &str) -> Option<String> {
+    let cleaned = normalize_company(&strip_parens(raw));
+    let words: Vec<&str> = cleaned
+        .split_whitespace()
+        .filter(|w| !ACRONYM_STOPWORDS.contains(w))
+        .collect();
+    if words.len() < 3 || words.len() > 6 {
+        return None;
+    }
+    let acronym: String = words
+        .iter()
+        .filter_map(|w| w.chars().next())
+        .filter(|c| c.is_ascii_alphabetic())
+        .collect();
+    (acronym.len() >= 3).then_some(acronym)
+}
+
+/// Extract a requisition ID token from a Workday/Phenom/ATS URL (e.g. `J28414` from
+/// `..._J28414-1` or `jobSeqNo=RGORGOUSJ28414EXTERNALENUS`, `R3002570` from `..._R3002570`).
+fn extract_req_id(raw_url: &str) -> Option<String> {
+    let u = raw_url.trim();
+    if u.is_empty() {
+        return None;
+    }
+    // 1. Workday / slug suffix like `_J28414-1`, `_R3002570`, `_JR111861`
+    if let Some(after_job) = u.rsplit('/').next() {
+        let base = after_job.split(['?', '#']).next().unwrap_or("");
+        if let Some((_, suffix)) = base.rsplit_once('_') {
+            let token = suffix.split('-').next().unwrap_or("");
+            if is_req_id_token(token) {
+                return Some(token.to_ascii_uppercase());
+            }
+        }
+    }
+    // 2. Phenom `jobSeqNo=RGORGOUSJ28414EXTERNALENUS` (look for embedded `[A-Z]{1,3}\d{4,7}`)
+    if let Some(idx) = u.to_ascii_lowercase().find("jobseqno=") {
+        let val = &u[idx + "jobseqno=".len()..];
+        let val = val.split(['&', '#']).next().unwrap_or("");
+        let bytes = val.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit() {
+                let d_start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                let d_len = i - d_start;
+                if (4..=7).contains(&d_len) && d_start >= 1 && bytes[d_start - 1].is_ascii_alphabetic() {
+                    let prefix_start = if d_start >= 2 && bytes[d_start - 2..d_start].eq_ignore_ascii_case(b"jr") {
+                        d_start - 2
+                    } else {
+                        d_start - 1
+                    };
+                    return Some(val[prefix_start..i].to_ascii_uppercase());
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    None
+}
+
+fn is_req_id_token(s: &str) -> bool {
+    let b = s.as_bytes();
+    let alpha_end = b.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+    let digits = b.len().saturating_sub(alpha_end);
+    (1..=3).contains(&alpha_end)
+        && (4..=8).contains(&digits)
+        && b[alpha_end..].iter().all(|c| c.is_ascii_digit())
+}
+
 /// True when two company names clearly refer to the same organization despite cleaned
 /// parentheticals (`Spectrum` vs `Spectrum (Charter)`), spacing (`EquipmentShare` vs `Equipment
-/// Share`), or division qualifiers (`Hadrian` vs `Hadrian Automation`, `W.W. Grainger` vs
-/// `Grainger`).
+/// Share`), division qualifiers (`Hadrian` vs `Hadrian Automation`, `W.W. Grainger` vs
+/// `Grainger`), or exact acronyms (`RGA` vs `Reinsurance Group of America`).
 fn companies_related(a: &MatchKey, b: &MatchKey) -> bool {
     if a.company.is_empty() || b.company.is_empty() {
         return false;
     }
-    a.company == b.company
+    if a.company == b.company
         || (!a.company_no_parens.is_empty() && a.company_no_parens == b.company_no_parens)
         || (!a.core_joined.is_empty() && a.core_joined == b.core_joined)
+    {
+        return true;
+    }
+    if a.acronym.as_deref().is_some_and(|ac| ac == b.brand || ac == b.core_joined)
+        || b.acronym.as_deref().is_some_and(|ac| ac == a.brand || ac == a.core_joined)
+    {
+        return true;
+    }
+    false
 }
 
 fn is_generic_swe_key(title_key: &str) -> bool {
@@ -468,10 +557,12 @@ fn roles_compatible_same_day(a: &MatchKey, b: &MatchKey) -> bool {
 pub(crate) struct MatchKey {
     url: Option<String>,
     simplify_click: Option<String>,
+    req_id: Option<String>,
     company: String,
     company_no_parens: String,
     brand: String,
     core_joined: String,
+    acronym: Option<String>,
     title: String,
     title_norm: String,
     applied_date: Option<NaiveDate>,
@@ -484,10 +575,12 @@ impl MatchKey {
         Self {
             url: url_match_key(url),
             simplify_click: simplify_click_key(url),
+            req_id: extract_req_id(url),
             company: company_match_key(company),
             company_no_parens: company_match_key(&stripped_co),
             brand: normalize_company(&stripped_co),
             core_joined,
+            acronym: company_acronym(company),
             title: title_match_key(company, title),
             title_norm: normalize_title(title),
             applied_date: parse_applied_date(applied_date),
@@ -614,9 +707,11 @@ impl MatchIndex {
         {
             return true;
         }
-        self.entries
-            .iter()
-            .any(|existing| companies_related(existing, key) && existing.title == key.title)
+        self.entries.iter().any(|existing| {
+            companies_related(existing, key)
+                && (existing.title == key.title
+                    || (existing.req_id.is_some() && existing.req_id == key.req_id))
+        })
     }
 }
 
@@ -1193,6 +1288,59 @@ mod tests {
             fs::read(dir.path().join(APPLICATIONS_FILE)).unwrap(),
             bytes_after_first
         );
+    }
+
+    #[test]
+    fn matches_company_acronyms_and_phenom_workday_req_ids() {
+        let app = Application {
+            company: "RGA".into(),
+            role: "Summer Intern- Global Technology".into(),
+            location: "N/A".into(),
+            date_applied: "2026-12-09".into(),
+            current_status: "Applied".into(),
+            last_update_date: "2026-12-09".into(),
+            next_step_or_deadline: String::new(),
+            sources: "Simplify".into(),
+            job_url: "https://www.rgarecareers.com/us/en/apply?jobSeqNo=RGORGOUSJ28414EXTERNALENUS&step=4".into(),
+            notes: String::new(),
+        };
+        let index = MatchIndex::from_applications(&[app]);
+
+        // Full company name + Workday URL with same req ID J28414
+        let p_full = MatchKey::new(
+            "Reinsurance Group of America",
+            "Summer Intern - Global Technology",
+            "https://rgare.wd1.myworkdayjobs.com/Careers/job/United-States-Creve-Coeur-MO-CityPlace/Summer-Intern---Global-Technology_J28414-1",
+            "",
+        );
+        assert!(index.matches_posting(&p_full));
+
+        // Qualifier company name + shortener URL
+        let p_qual = MatchKey::new(
+            "RGA Reinsurance Company",
+            "Global Technology Intern",
+            "https://go.vansh.nyc/1Tr",
+            "",
+        );
+        assert!(index.matches_posting(&p_qual));
+
+        // Same company + same Phenom/Workday req ID even with slightly different title
+        let p_req = MatchKey::new(
+            "Reinsurance Group of America",
+            "Technology Internship",
+            "https://rgare.wd1.myworkdayjobs.com/Careers/job/Creve-Coeur/Technology-Internship_J28414-1",
+            "",
+        );
+        assert!(index.matches_posting(&p_req));
+
+        // Different company with same req ID must NOT match
+        let p_other_co = MatchKey::new(
+            "Acme Corp",
+            "Technology Internship",
+            "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Technology-Internship_J28414-1",
+            "",
+        );
+        assert!(!index.matches_posting(&p_other_co));
     }
 
     #[test]
