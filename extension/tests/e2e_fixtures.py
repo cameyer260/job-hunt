@@ -481,13 +481,17 @@ def main():
                 )
                 assert page.input_value('#workExperience-4--startDate-dateSectionMonth-input') == "03"
                 assert page.input_value('#workExperience-4--startDate-dateSectionYear-input') == "2026"
+                assert (page.text_content('#start_date_err') or "").strip() == "", (
+                    f"Workday segmented date validation tripped prematurely: {page.text_content('#start_date_err')!r}"
+                )
                 assert page.input_value('#workExperience-4--roleDescription') == "Shipped 50+ full-stack TypeScript features."
                 # Role Description must NOT get an inline ✦ Draft button (only real open question #wd_why should!)
                 wd_draft_bars = page.locator('[data-jh-draft-bar]').count()
                 assert wd_draft_bars == 1, f"Expected 1 inline Draft bar on Workday (#wd_why only, NOT Role Description), got {wd_draft_bars}"
-                school_chip = page.text_content('[data-automation-id="formField-school"] [data-automation-id="selectedItem"]')
-                assert school_chip and "State University Springfield" in school_chip, f"School search failed: {school_chip!r}"
-                assert page.text_content('[data-automation-id="degree"]').strip() == "Bachelor's Degree"
+                assert page.input_value('#education-1--schoolName') == "State University Springfield"
+                assert page.text_content('#education-1--degree').strip() == "Bachelor's Degree"
+                fos_chip = page.text_content('[data-automation-id="formField-fieldOfStudy"] [data-automation-id="selectedItem"]')
+                assert fos_chip and fos_chip.strip() == "Computer Science", f"Field of Study multiselect failed: {fos_chip!r}"
                 assert page.input_value('[data-automation-id="gpa"]') == "3.57"
                 skill_chips = page.eval_on_selector_all('#skills_chips [data-automation-id="selectedItem"]', "els => els.map(e => e.textContent)")
                 assert len(skill_chips) == 10, f"Expected max 10 skills, got {len(skill_chips)}: {skill_chips!r}"
@@ -495,7 +499,8 @@ def main():
                 for bad_skill in ("Dart Guns", "Python IDLE", "C NMR", "Java Frameworks", "U-SQL"):
                     assert bad_skill not in skill_chips, f"Garbage skill {bad_skill!r} was wrongly added: {skill_chips!r}"
                 assert "Python (Programming Language)" in skill_chips, f"Expected Python (Programming Language): {skill_chips!r}"
-                assert "C++ (Programming Language)" in skill_chips, f"Expected C++ (Programming Language): {skill_chips!r}"
+                assert "C++ Programming" in skill_chips, f"Expected flexible C++ Programming match: {skill_chips!r}"
+                assert "Structured Query Language (SQL)" in skill_chips, f"Expected SQL acronym-in-parens match: {skill_chips!r}"
                 # Click "+ Next Skill" in overlay to pull the next top unused skill from autofill.json
                 click_overlay(page, "btnNextSkill")
                 page.wait_for_function(

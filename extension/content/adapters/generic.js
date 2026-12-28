@@ -58,6 +58,16 @@
       if (skipElements.has(el)) return false;
       if (el.disabled || el.readOnly) return false;
       if (['hidden', 'submit', 'button', 'reset', 'image', 'file'].includes(el.type)) return false;
+      // Never plain-text-fill Workday multiselect search inputs or touch option checkboxes inside open popups
+      if (
+        el.tagName === 'INPUT' &&
+        (el.getAttribute('data-automation-id') === 'searchBox' ||
+          el.getAttribute('data-automation-id') === 'checkboxPanel' ||
+          el.getAttribute('data-uxi-widget-type') === 'selectinput' ||
+          el.closest('[data-automation-id="multiSelectContainer"], [data-automation-id="activeListContainer"], [data-automation-id="promptPopup"], [role="listbox"]'))
+      ) {
+        return false;
+      }
       return JH.isVisible(el);
     });
 

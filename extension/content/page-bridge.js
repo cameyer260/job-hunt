@@ -176,6 +176,26 @@
     return { ok: true, hadReactProps: Boolean(props) };
   }
 
+  function blurReactElement(el) {
+    if (!el) return { ok: false, reason: 'missing-el' };
+    const props = findReactProps(el);
+    if (props && typeof props.onBlur === 'function') {
+      try {
+        props.onBlur(makeSyntheticEvent(el, 'blur'));
+      } catch {
+        /* ignore */
+      }
+    }
+    el.dispatchEvent(new FocusEvent('blur', { bubbles: false }));
+    el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    try {
+      el.blur();
+    } catch {
+      /* ignore */
+    }
+    return { ok: true, hadReactProps: Boolean(props) };
+  }
+
   function inspectReactState(el) {
     if (!el) return { hadReactProps: false, reactValue: null, domValue: '' };
     const props = findReactProps(el);
@@ -195,6 +215,8 @@
     try {
       if (detail.op === 'setVal') {
         result = setReactValue(target, detail.value, detail.opts || {});
+      } else if (detail.op === 'blur') {
+        result = blurReactElement(target);
       } else if (detail.op === 'searchKey') {
         result = triggerSearchKey(target, detail.value, detail.key || 'Enter');
       } else if (detail.op === 'inspect') {

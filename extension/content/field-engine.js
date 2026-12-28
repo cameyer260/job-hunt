@@ -360,17 +360,26 @@
     return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 8).map(JH.txt) };
   }
 
-  const SKILL_TECH_QUALIFIERS =
-    /^(programming language|software|framework|web framework|library|javascript library|database|database management system|tool|operating system|version control|cloud|platform|markup language|query language|runtime|compiler|api|sdk|protocol|methodology|technology)$/i;
+  const SKILL_TECH_QUALIFIER_WORDS =
+    /\b(programming|language|software|framework|library|database|dbms|tool|system|version\s+control|cloud|platform|runtime|compiler|web|mobile|container\w*|cdn|sdk|api|markup|query|network\w*|operating|server|devops|testing|automation|scripting|computing|analytics|engine|protocol|service|architecture|ml|ai)\b/i;
+
+  const SKILL_SUFFIX_WORDS =
+    /^(programming|programming\s+language|language|software|framework|library|database|operating\s+system|system|platform|containers?|testing|development|engine|service|cloud|cli|api|sdk)$/i;
 
   const SKILL_EXACT_ALIASES = {
+    'c++': ['c++', 'c/c++', 'cpp'],
+    'c#': ['c#', 'csharp'],
+    sql: ['sql', 'structured query language'],
     postgres: ['postgresql', 'postgres'],
     postgresql: ['postgresql', 'postgres'],
+    express: ['express.js', 'expressjs', 'express'],
+    nestjs: ['nestjs', 'nest.js'],
     'node.js': ['node.js', 'nodejs', 'node js'],
     'next.js': ['next.js', 'nextjs', 'next js'],
-    'html/css': ['html/css', 'html5', 'html', 'css'],
-    'linux/unix': ['linux/unix', 'linux', 'unix'],
-    'ci/cd': ['ci/cd', 'continuous integration and continuous delivery', 'continuous integration'],
+    'html/css': ['html/css', 'css/html', 'html5', 'html', 'css'],
+    'linux/unix': ['linux/unix', 'unix/linux', 'linux', 'unix'],
+    'ci/cd': ['ci/cd', 'continuous integration and continuous delivery', 'continuous integration/continuous delivery', 'continuous integration'],
+    rag: ['retrieval-augmented generation', 'retrieval augmented generation', 'rag'],
   };
 
   function normSkillToken(s) {
@@ -388,13 +397,12 @@
       .map((opt) => {
         const text = String(opt.text ?? opt.textContent ?? '').replace(/\s+/g, ' ').trim();
         const parenMatch = text.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
-        return {
-          raw: opt,
-          text,
-          normFull: normSkillToken(text),
-          baseNorm: parenMatch ? normSkillToken(parenMatch[1]) : normSkillToken(text),
-          qualifier: parenMatch ? parenMatch[2].trim() : '',
-        };
+        const normFull = normSkillToken(text);
+        const baseNorm = parenMatch ? normSkillToken(parenMatch[1]) : normFull;
+        const qualifier = parenMatch ? parenMatch[2].trim() : '';
+        const qualNorm = normSkillToken(qualifier);
+        const slashParts = baseNorm.includes('/') ? baseNorm.split('/').map((p) => p.trim()).filter(Boolean) : [];
+        return { raw: opt, text, normFull, baseNorm, qualifier, qualNorm, slashParts };
       })
       .filter((i) => i.normFull);
 
@@ -405,21 +413,57 @@
       if (!want) continue;
       const aliases = SKILL_EXACT_ALIASES[want] || [want];
 
-      // 1. Exact full match (e.g. "TypeScript", "C++", "Node.js", "PostgreSQL", "Docker")
-      const exact = items.find((i) => aliases.includes(i.normFull));
-      if (exact) return exact.raw;
+      // Evaluate all visible options and pick the highest-confidence tier (never "Dart Guns", "C NMR", "Python IDLE", "U-SQL")
+      let best = null;
+      let bestTier = Infinity;
 
-      // 2. Exact base match with a tech qualifier in parentheses (e.g. "Python (Programming Language)", "Dart (Programming Language)")
-      const qualified = items.find(
-        (i) => i.qualifier && aliases.includes(i.baseNorm) && SKILL_TECH_QUALIFIERS.test(i.qualifier)
-      );
-      if (qualified) return qualified.raw;
+      for (const item of items) {
+        let tier = Infinity;
 
-      // 3. Exact phrase match for multi-word skills (e.g. "Retrieval-Augmented Generation")
-      if (want.length >= 8 && want.includes(' ')) {
-        const phrase = items.find((i) => i.normFull === want || i.baseNorm === want);
-        if (phrase) return phrase.raw;
+        // Tier 1: Exact full match ("TypeScript", "C++", "Node.js", "PostgreSQL", "Docker", "Express.js")
+        if (aliases.includes(item.normFull)) {
+          tier = 1;
+        }
+        // Tier 2: Base matches skill/alias + parenthetical contains any tech qualifier
+        // e.g. "Git (Version Control System)", "Flutter (Software Framework)", "C++ (Computer Programming Language)"
+        else if (item.qualifier && aliases.includes(item.baseNorm) && SKILL_TECH_QUALIFIER_WORDS.test(item.qualifier)) {
+          tier = 2;
+        }
+        // Tier 3a: Acronym in parentheses matches alias, e.g. "Structured Query Language (SQL)", "Retrieval-Augmented Generation (RAG)"
+        else if (item.qualNorm && aliases.includes(item.qualNorm) && item.baseNorm.length >= 6) {
+          tier = 3;
+        }
+        // Tier 3b: Skill/alias followed ONLY by a clean tech suffix word (no parens)
+        // e.g. "C++ Programming", "C++ Programming Language", "Linux Operating System", "Docker Containers"
+        else {
+          for (const a of aliases) {
+            if (item.baseNorm.startsWith(`${a} `)) {
+              const suffix = item.baseNorm.slice(a.length + 1).trim();
+              if (SKILL_SUFFIX_WORDS.test(suffix)) {
+                tier = 3;
+                break;
+              }
+            }
+          }
+        }
+        // Tier 4: Slash-pair exact component, e.g. "C/C++" for "C++", "Linux/Unix" for "Linux/Unix"
+        if (tier === Infinity && item.slashParts.length >= 2) {
+          if (item.slashParts.some((p) => aliases.includes(p))) {
+            tier = 4;
+          }
+        }
+        // Tier 5: Multi-word phrase exact/base match (e.g. "Context Engineering")
+        if (tier === Infinity && want.length >= 8 && want.includes(' ') && (item.normFull === want || item.baseNorm === want)) {
+          tier = 5;
+        }
+
+        if (tier < bestTier) {
+          bestTier = tier;
+          best = item.raw;
+          if (bestTier === 1) break;
+        }
       }
+      if (best) return best;
     }
     return null;
   }
@@ -439,6 +483,13 @@
     const countSelectedChips = () =>
       multiContainer ? multiContainer.querySelectorAll('[data-automation-id="selectedItem"]').length : 0;
     const initialChips = countSelectedChips();
+
+    // If a previous searchable popup (e.g. Field of Study) is still open, dismiss it first
+    const openPopup = document.querySelector('[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"]');
+    if (openPopup && JH.isVisible(openPopup) && !multiContainer?.contains(openPopup)) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await JH.sleep(150);
+    }
 
     input.scrollIntoView({ block: 'center', behavior: 'instant' });
     input.focus({ preventScroll: true });
@@ -538,7 +589,8 @@
 
     for (let qi = 0; qi < queries.length; qi++) {
       const q = queries[qi];
-      const timeoutMs = candList.length === 1 ? 1200 : 1900;
+      // Allow extra time on the first cold Workday remote skills XHR (initialChips === 0)
+      const timeoutMs = candList.length === 1 ? (initialChips === 0 ? 2200 : 1500) : 2000;
       JH.bridgeCall(input, 'searchKey', { value: q, key: 'Enter' });
       let res = await waitForMatch(timeoutMs);
       if (res.match) {
@@ -548,8 +600,12 @@
       }
       lastOptions = res.options;
 
-      // Only try Tab fallback if Enter yielded zero options at all (some older Workday tenants trigger on Tab)
-      if (!lastOptions.length && qi === 0) {
+      // Only try Tab fallback if Enter yielded zero options AND no popup is open (on WD115 Tab closes open popups)
+      const anyPopupOpen = Boolean(
+        document.querySelector('[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"]') &&
+        JH.isVisible(document.querySelector('[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"]'))
+      );
+      if (!lastOptions.length && !anyPopupOpen && qi === 0) {
         JH.bridgeCall(input, 'searchKey', { value: q, key: 'Tab' });
         res = await waitForMatch(900);
         if (res.match) {

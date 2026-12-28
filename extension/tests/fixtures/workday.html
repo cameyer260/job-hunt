@@ -84,8 +84,11 @@
             <input id="workExperience-4--location" name="location" type="text" />
             <input id="workExperience-4--currentlyWorkHere" name="currentlyWorkHere" type="checkbox" style="opacity:0; position:absolute;" />
             <label for="workExperience-4--currentlyWorkHere">I currently work here</label>
-            <input id="workExperience-4--startDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" placeholder="MM" />
-            <input id="workExperience-4--startDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" placeholder="YYYY" />
+            <div data-automation-id="dateInputWrapper" id="workExperience-4--startDate">
+              <input id="workExperience-4--startDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" placeholder="MM" />
+              <input id="workExperience-4--startDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" placeholder="YYYY" />
+              <div id="start_date_err" data-automation-id="errorMessage"></div>
+            </div>
             <input id="workExperience-4--endDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" placeholder="MM" />
             <input id="workExperience-4--endDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" placeholder="YYYY" />
             <label for="workExperience-4--roleDescription">Role Description</label>
@@ -176,7 +179,30 @@
       }, 100);
     }
 
-    document.querySelectorAll('#wd_form input[type="text"]:not([data-automation-id="searchBox"]), #wd_form input[type="tel"], #wd_form textarea').forEach(makeStrictControlled);
+    document.querySelectorAll('#wd_form input[type="text"]:not([data-automation-id="searchBox"]):not(#workExperience-4--startDate-dateSectionMonth-input):not(#workExperience-4--startDate-dateSectionYear-input), #wd_form input[type="tel"], #wd_form textarea').forEach(makeStrictControlled);
+
+    // Simulate Workday React 18 segmented date validation: if Month blurs before Year is committed
+    // (or Year blurs synchronously in the same tick before async state commit), stamps "Invalid Date: 03/"!
+    {
+      const mEl = document.getElementById('workExperience-4--startDate-dateSectionMonth-input');
+      const yEl = document.getElementById('workExperience-4--startDate-dateSectionYear-input');
+      const errEl = document.getElementById('start_date_err');
+      let mCommitted = '';
+      let yCommitted = '';
+      mEl.__reactProps$test = {
+        get value() { return mCommitted; },
+        onChange(ev) { const v = String(ev?.target?.value ?? mEl.value); setTimeout(() => { mCommitted = v; }, 10); },
+        onBlur() { if (mCommitted && !yCommitted) errEl.textContent = `Error: Invalid Date: ${mCommitted}/`; },
+      };
+      yEl.__reactProps$test = {
+        get value() { return yCommitted; },
+        onChange(ev) { const v = String(ev?.target?.value ?? yEl.value); setTimeout(() => { yCommitted = v; }, 10); },
+        onBlur() {
+          if (mCommitted && !yCommitted) errEl.textContent = `Error: Invalid Date: ${mCommitted}/`;
+          else if (mCommitted && yCommitted) errEl.textContent = '';
+        },
+      };
+    }
 
     const popup = document.getElementById('wd_popup');
 
@@ -273,39 +299,46 @@
       document.getElementById('work_panels').appendChild(div);
     });
 
-    // Repeating Education Add handler with searchable School typeahead (only opens on fiber onKeyDown!)
+    // Repeating Academic Experience Add handler matching real WD115 DOM (`data-fkit-id="education-97--null"`, `schoolName`, `degree`, `fieldOfStudy` multiselect without `searchBox`)
     let eduCount = 0;
     document.getElementById('add_edu').addEventListener('click', () => {
       eduCount++;
       const div = document.createElement('div');
-      div.setAttribute('data-automation-id', `education-${eduCount}`);
+      div.setAttribute('data-fkit-id', `education-${eduCount}--null`);
       div.innerHTML = `
-        <div data-automation-id="formField-school">
+        <div data-automation-id="formField-schoolName">
+          <div><input id="education-${eduCount}--schoolName" name="schoolName" type="text" placeholder="School or University" /></div>
+        </div>
+        <div data-automation-id="formField-degree">
+          <button type="button" aria-haspopup="listbox" name="degree" id="education-${eduCount}--degree">Select One</button>
+        </div>
+        <div data-automation-id="formField-fieldOfStudy">
           <div data-automation-id="multiSelectContainer">
-            <span class="school-selected"></span>
-            <input data-automation-id="searchBox" placeholder="School or University" />
+            <span class="fos-selected"></span>
+            <input id="education-${eduCount}--fieldOfStudy" data-uxi-widget-type="selectinput" placeholder="Search" />
           </div>
         </div>
-        <button type="button" aria-haspopup="listbox" data-automation-id="degree" id="edu_deg_${eduCount}">Select One</button>
         <input data-automation-id="gpa" placeholder="GPA" />
       `;
-      const schoolInput = div.querySelector('[data-automation-id="searchBox"]');
-      const schoolSelected = div.querySelector('.school-selected');
-      schoolInput.__reactProps$test = {
+      makeStrictControlled(div.querySelector(`#education-${eduCount}--schoolName`));
+      const fosInput = div.querySelector(`#education-${eduCount}--fieldOfStudy`);
+      const fosSelected = div.querySelector('.fos-selected');
+      fosInput.__reactProps$test = {
         onChange() {},
         onKeyDown(ev) {
-          const q = String(ev?.target?.value || schoolInput.value || '').toLowerCase();
-          if (q.includes('illinois') || q.includes('springfield') || q.includes('state') || q.includes('test')) {
+          const q = String(ev?.target?.value || fosInput.value || '').toLowerCase();
+          if (q.includes('computer')) {
+            popup.setAttribute('data-automation-id', 'activeListContainer');
             popup.innerHTML = '';
             popup.style.display = 'block';
-            ['State University Springfield', 'Midwest Institute of Technology'].forEach((name) => {
+            ['Computer Engineering', 'Computer Science'].forEach((name) => {
               const o = document.createElement('div');
               o.setAttribute('data-automation-id', 'promptOption');
               o.textContent = name;
               o.addEventListener('click', () => {
-                schoolSelected.setAttribute('data-automation-id', 'selectedItem');
-                schoolSelected.textContent = name;
-                schoolInput.value = '';
+                fosSelected.setAttribute('data-automation-id', 'selectedItem');
+                fosSelected.textContent = name;
+                fosInput.value = '';
                 popup.style.display = 'none';
               });
               popup.appendChild(o);
@@ -315,10 +348,10 @@
       };
       makeStrictControlled(div.querySelector('[data-automation-id="gpa"]'));
       document.getElementById('edu_panels').appendChild(div);
-      bindPrompt(`edu_deg_${eduCount}`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
+      bindPrompt(`education-${eduCount}--degree`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
     });
 
-    // Workday Skills searchable checkbox typeahead (includes realistic EMSI/Lightcast garbage traps!)
+    // Workday Skills searchable checkbox typeahead (includes realistic EMSI/Lightcast variants + garbage traps!)
     const skillInput = document.getElementById('wd_skills');
     const skillChips = document.getElementById('skills_chips');
     const skillCatalog = [
@@ -327,9 +360,9 @@
       'Dart Guns',
       'Rust (Programming Language)',
       'Java Frameworks', 'Java (Programming Language)',
-      'C NMR', 'C++ (Programming Language)',
-      'U-SQL', 'SQL (Programming Language)',
-      'React', 'Next.js', 'Node.js', 'Flutter', 'Git', 'Docker', 'PostgreSQL', 'Playwright'
+      'C NMR', 'C++ Programming',
+      'U-SQL', 'Structured Query Language (SQL)',
+      'React', 'Next.js', 'Node.js', 'Flutter (Software Framework)', 'Git (Version Control System)', 'Docker', 'PostgreSQL', 'Playwright'
     ];
     skillInput.__reactProps$test = {
       onChange() {},

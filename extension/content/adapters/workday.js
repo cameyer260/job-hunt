@@ -74,23 +74,44 @@
     return null;
   }
 
-  async function fillSegmentedDate(container, month, year, directInputs = null) {
+  async function fillSegmentedDate(container, month, year, directInputs = null, day = null) {
     let touched = false;
     const monthInput =
       directInputs?.month ||
       container?.querySelector('[data-automation-id="dateSectionMonth-input"], input[aria-label*="Month" i], input[placeholder*="MM" i]');
+    const dayInput =
+      directInputs?.day ||
+      container?.querySelector('[data-automation-id="dateSectionDay-input"], input[aria-label*="Day" i]');
     const yearInput =
       directInputs?.year ||
       container?.querySelector('[data-automation-id="dateSectionYear-input"], input[aria-label*="Year" i], input[placeholder*="YYYY" i]');
 
+    // Fill each spinbutton segment with `noBlur: true` and yield between segments so React commits
+    // Month (and Day) + Year state BEFORE a single final blur triggers Workday's date validator.
+    let lastTouched = null;
     if (month && monthInput && JH.isVisible(monthInput)) {
       const mm = String(month).padStart(2, '0');
-      JH.setTextValue(monthInput, mm);
+      JH.setTextValue(monthInput, mm, { noBlur: true });
+      lastTouched = monthInput;
       touched = true;
+      await JH.sleep(60);
+    }
+    if (day && dayInput && JH.isVisible(dayInput)) {
+      const dd = String(day).padStart(2, '0');
+      JH.setTextValue(dayInput, dd, { noBlur: true });
+      lastTouched = dayInput;
+      touched = true;
+      await JH.sleep(60);
     }
     if (year && yearInput && JH.isVisible(yearInput)) {
-      JH.setTextValue(yearInput, String(year));
+      JH.setTextValue(yearInput, String(year), { noBlur: true });
+      lastTouched = yearInput;
       touched = true;
+      await JH.sleep(80);
+    }
+    if (lastTouched) {
+      JH.bridgeCall(lastTouched, 'blur');
+      await JH.sleep(30);
     }
     return touched;
   }
@@ -136,10 +157,11 @@
     const sourceInput = document.querySelector(
       '[data-automation-id="sourceSection"] input, input[data-automation-id="searchBox"][id*="source"], input[id*="source--source"]'
     );
-    if (sourceInput && JH.isVisible(sourceInput) && !sourceInput.value) {
+    if (sourceInput && JH.isVisible(sourceInput)) {
+      skipElements.add(sourceInput);
       const multiBox = sourceInput.closest('[data-automation-id="multiSelectContainer"]');
       const alreadyChip = multiBox?.querySelector('[data-automation-id="selectedItem"]');
-      if (!alreadyChip) {
+      if (!alreadyChip && !sourceInput.value) {
         const sourceCandidates = JH.resolveCandidateValues(
           'defaults.how_did_you_hear',
           D.how_did_you_hear || 'LinkedIn',
@@ -150,7 +172,6 @@
           sourceCandidates,
           'How Did You Hear About Us?'
         );
-        skipElements.add(sourceInput);
         // Workday sometimes opens a second sub-option level after clicking a parent category
         if (res.ok) {
           await JH.sleep(300);
@@ -420,13 +441,28 @@
       const getPanels = () => {
         const byDaid = Array.from(section.querySelectorAll('[data-automation-id^="education-"]')).filter(JH.isVisible);
         if (byDaid.length) return byDaid;
+        const byFkit = Array.from(section.querySelectorAll('[data-fkit-id^="education-"][data-fkit-id$="--null"]')).filter(JH.isVisible);
+        if (byFkit.length) return byFkit;
         const schoolInputs = Array.from(
           section.querySelectorAll(
             '[data-automation-id="school"], input[name="school"], input[name="schoolName"], input[id*="--school"], [data-automation-id="formField-school"] input[data-automation-id="searchBox"], [data-automation-id="formField-schoolName"] input[data-automation-id="searchBox"]'
           )
         ).filter(JH.isVisible);
         return schoolInputs
-          .map((inp) => inp.closest('[data-automation-id^="education"], fieldset, section, div'))
+          .map((inp) => {
+            const m = (inp.id || '').match(/^(education-\d+)--/);
+            if (m) {
+              let p = inp.parentElement;
+              for (let k = 0; k < 8 && p && p !== section; k++) {
+                const hasSibling = p.querySelector(
+                  `[id^="${CSS.escape(m[1])}--degree"], [id^="${CSS.escape(m[1])}--fieldOfStudy"], [name="degree"], [data-automation-id="formField-degree"]`
+                );
+                if (hasSibling) return p;
+                p = p.parentElement;
+              }
+            }
+            return inp.closest('[data-automation-id^="education"], fieldset, section') || section;
+          })
           .filter(Boolean);
       };
       let panels = getPanels();
@@ -475,14 +511,40 @@
         trace.push({ label: 'Education Degree', widget: 'wdselect', source: 'rule:workday', status: res.ok ? 'filled' : 'failed', selected: res.selectedText, reason: res.reason });
       }
 
-      // Field of Study searchable input
+      // Field of Study searchable input (WD115 uses `data-uxi-widget-type="selectinput"` inside multiSelectContainer)
       const fosSearch = panel.querySelector(
         '[data-automation-id="formField-fieldOfStudy"] input, [data-automation-id="fieldOfStudy"] input, input[id*="fieldOfStudy" i]'
       );
       if (fosSearch && JH.isVisible(fosSearch) && edu.field_of_study) {
-        const res = await JH.setWorkdaySearchable(fosSearch, [edu.field_of_study], 'Field of Study');
+        const isMulti = Boolean(
+          fosSearch.closest('[data-automation-id="multiSelectContainer"]') ||
+          fosSearch.getAttribute('data-uxi-widget-type') === 'selectinput' ||
+          fosSearch.getAttribute('data-automation-id') === 'searchBox'
+        );
         skipElements.add(fosSearch);
-        trace.push({ label: 'Field of Study', widget: 'wdsearch', source: 'rule:workday', status: res.ok ? 'filled' : 'failed', selected: res.selectedText, reason: res.reason });
+        if (isMulti) {
+          const alreadyFosChip = fosSearch
+            .closest('[data-automation-id="multiSelectContainer"]')
+            ?.querySelector('[data-automation-id="selectedItem"]');
+          if (!alreadyFosChip) {
+            const res = await JH.setWorkdaySearchable(fosSearch, [edu.field_of_study], 'Field of Study');
+            trace.push({
+              label: 'Field of Study',
+              widget: 'wdsearch',
+              source: 'rule:workday',
+              status: res.ok ? 'filled' : 'failed',
+              selected: res.selectedText,
+              reason: res.reason,
+              available: res.available,
+              selector: JH.describeElementSelector(fosSearch),
+            });
+          }
+        } else if (!fosSearch.value) {
+          JH.setTextValue(fosSearch, edu.field_of_study);
+          const rec = { el: fosSearch, label: 'Field of Study', widget: 'text', source: 'rule:workday', expected: edu.field_of_study, status: 'filled' };
+          trace.push(rec);
+          filledRecords.push(rec);
+        }
       }
 
       // GPA
@@ -659,6 +721,11 @@
       await JH.sleep(100);
     }
 
+    // Close the Skills search popup cleanly so its option checkboxes don't stay open over the form
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    JH.bridgeCall(input, 'blur');
+
     if (added.length) {
       trace.push({
         label: 'Workday Skills',
@@ -699,18 +766,22 @@
       const monthEl = sigDate.querySelector('[data-automation-id="dateSectionMonth-input"]');
       const dayEl = sigDate.querySelector('[data-automation-id="dateSectionDay-input"]');
       const yearEl = sigDate.querySelector('[data-automation-id="dateSectionYear-input"]');
-      if (monthEl && JH.isVisible(monthEl) && !monthEl.value) {
-        JH.setTextValue(monthEl, String(now.getMonth() + 1).padStart(2, '0'));
-        skipElements.add(monthEl);
+      const needSign =
+        (monthEl && JH.isVisible(monthEl) && !monthEl.value) ||
+        (dayEl && JH.isVisible(dayEl) && !dayEl.value) ||
+        (yearEl && JH.isVisible(yearEl) && !yearEl.value);
+      if (needSign) {
+        await fillSegmentedDate(
+          sigDate,
+          now.getMonth() + 1,
+          now.getFullYear(),
+          { month: monthEl, day: dayEl, year: yearEl },
+          now.getDate()
+        );
       }
-      if (dayEl && JH.isVisible(dayEl) && !dayEl.value) {
-        JH.setTextValue(dayEl, String(now.getDate()).padStart(2, '0'));
-        skipElements.add(dayEl);
-      }
-      if (yearEl && JH.isVisible(yearEl) && !yearEl.value) {
-        JH.setTextValue(yearEl, String(now.getFullYear()));
-        skipElements.add(yearEl);
-      }
+      if (monthEl) skipElements.add(monthEl);
+      if (dayEl) skipElements.add(dayEl);
+      if (yearEl) skipElements.add(yearEl);
     }
   }
 
