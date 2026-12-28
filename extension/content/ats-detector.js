@@ -238,7 +238,14 @@
       const cleanedLogo = rawLogoAlt
         .replace(/\s+(?:logo|careers?|home|site)(?:\s+(?:logo|careers?|home|site))*\s*$/i, '')
         .trim();
-      if (cleanedLogo && !/^(workday|company)$/i.test(cleanedLogo)) return cleanedLogo;
+      if (
+        cleanedLogo &&
+        !/^(workday|company|logo|home|careers?|jobs?|search(?:\s+for)?\s+jobs?|job\s+search|(?:back|return)\s+to\b.*|sign\s+in|menu|navigation)$/i.test(
+          cleanedLogo
+        )
+      ) {
+        return cleanedLogo;
+      }
       if (sub && !/^(wd\d+|\d+|localhost)$/i.test(sub)) {
         return sub.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       }

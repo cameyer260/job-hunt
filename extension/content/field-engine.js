@@ -87,6 +87,9 @@
 
     if (!items.length) return null;
 
+    const NEGATED_HISPANIC_RE = /\b(not|no|non|without)\s+(?:of\s+)?(?:hispanic|latino|latinx)\b/;
+    const POS_HISPANIC_RE = /\b(?:hispanic|latino|latinx)\b/;
+
     for (const cand of candidates) {
       if (!cand) continue;
       const wantNorm = JH.normalizeText(cand);
@@ -94,25 +97,37 @@
       const wantWords = wantExpanded.split(' ').filter(Boolean);
       if (!wantNorm) continue;
 
+      // Guard against negated EEO options ("Asian/No Hispanic Origin", "White (Not Hispanic or Latino)")
+      // matching positive "Hispanic or Latino" candidates (and vice versa).
+      const wantNegHispanic = NEGATED_HISPANIC_RE.test(wantNorm);
+      const wantPosHispanic = POS_HISPANIC_RE.test(wantNorm) && !wantNegHispanic;
+      const eligible = items.filter((item) => {
+        const itemNeg = NEGATED_HISPANIC_RE.test(item.normText);
+        if (wantPosHispanic && itemNeg) return false;
+        if (wantNegHispanic && POS_HISPANIC_RE.test(item.normText) && !itemNeg) return false;
+        return true;
+      });
+      if (!eligible.length) continue;
+
       // 1. Exact match (normalized or place-expanded)
-      const exact = items.find((i) => i.normText === wantNorm || i.expanded === wantExpanded);
+      const exact = eligible.find((i) => i.normText === wantNorm || i.expanded === wantExpanded);
       if (exact) return exact.raw;
 
       // 2. Decline / Prefer not to say pattern
       const declineRe = /prefer not|decline|don t wish|do not wish|rather not|choose not/;
       if (declineRe.test(wantNorm)) {
-        const dec = items.find((i) => declineRe.test(i.normText));
+        const dec = eligible.find((i) => declineRe.test(i.normText));
         if (dec) return dec.raw;
       }
 
       // 3. Explicit Yes/No list
-      const allYesNo = items.every((i) =>
+      const allYesNo = eligible.every((i) =>
         /^(yes|no|i don t wish|prefer not|decline|not applicable)/.test(i.normText)
       );
       if (allYesNo) {
         const yn = JH.parseYesNo(cand);
         if (yn) {
-          const hit = items.find((i) => new RegExp(`^${yn}\\b`).test(i.normText));
+          const hit = eligible.find((i) => new RegExp(`^${yn}\\b`).test(i.normText));
           if (hit) return hit.raw;
         }
       }
@@ -121,7 +136,7 @@
       const wantReferral = /\breferr/.test(wantNorm);
       let bestAll = null;
       let bestPenalty = Infinity;
-      for (const item of items) {
+      for (const item of eligible) {
         const words = item.expanded.split(' ').filter(Boolean);
         const padded = ` ${words.join(' ')} `;
         if (wantWords.every((w) => padded.includes(` ${w} `))) {
@@ -137,10 +152,10 @@
       if (bestAll) return bestAll;
 
       // 5. Starts-with or clean substring match
-      const starts = items.find((i) => i.normText.startsWith(wantNorm) || i.expanded.startsWith(wantExpanded));
+      const starts = eligible.find((i) => i.normText.startsWith(wantNorm) || i.expanded.startsWith(wantExpanded));
       if (starts) return starts.raw;
       if (wantNorm.length >= 4) {
-        const contains = items.find(
+        const contains = eligible.find(
           (i) => i.normText.includes(wantNorm) || (i.normText.length >= 4 && wantNorm.includes(i.normText))
         );
         if (contains) return contains.raw;
@@ -151,10 +166,10 @@
         let best = null;
         let bestScore = 0;
         const significant = wantWords.filter((w) => w.length >= 3);
-        for (const item of items) {
+        for (const item of eligible) {
           let score = 0;
           if (/not a.*veteran|no.*disability/.test(wantNorm) && /\bno\b|not a/.test(item.normText)) score += 3;
-          if (/\bhispanic\b|\blatino\b/.test(wantNorm) && /\bhispanic\b|\blatino\b/.test(item.normText)) score += 5;
+          if (wantPosHispanic && /\bhispanic\b|\blatino\b|\blatinx\b/.test(item.normText)) score += 5;
           for (const w of significant) {
             if (item.expanded.includes(w)) score += 1;
           }

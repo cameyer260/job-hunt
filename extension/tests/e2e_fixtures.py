@@ -520,7 +520,12 @@ def main():
                 )
                 assert page.input_value("#primaryQuestionnaire--honeypot") == "", "Honeypot textarea must remain blank!"
                 assert page.text_content("#wd_hisp").strip() == "Yes"
-                assert page.text_content("#wd_race").strip() == "White", f"Expected White fallback, got {page.text_content('#wd_race')}"
+                assert page.text_content("#wd_race").strip() == "White (Not Hispanic or Latino)", (
+                    f"Expected White fallback (ignoring Not Hispanic options), got {page.text_content('#wd_race')!r}"
+                )
+                assert page.text_content("#wd_ethnicity_walmart").strip() == "Hispanic (United States of America)", (
+                    f"Expected Hispanic (never Asian/No Hispanic Origin!), got {page.text_content('#wd_ethnicity_walmart')!r}"
+                )
                 assert page.input_value('#workExperience-4--jobTitle') == "Software Engineer Intern"
                 assert page.input_value('#workExperience-4--companyName') == "ExampleTech"
                 assert page.input_value('#workExperience-4--location') == "Remote", (

@@ -175,6 +175,10 @@
         <label for="wd_race">Race / Ethnicity</label>
         <button id="wd_race" type="button" aria-haspopup="listbox">Select One</button>
       </div>
+      <div data-automation-id="formField-ethnicityWalmart">
+        <label for="wd_ethnicity_walmart">Please select your ethnicity.</label>
+        <button id="wd_ethnicity_walmart" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
 
       <!-- Resume PDF upload -->
       <div>
@@ -331,7 +335,18 @@
     bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--hybridAi', ['Yes', 'No']);
     bindPrompt('wd_hisp', ['Yes', 'No', 'Decline to Self Identify']);
-    bindPrompt('wd_race', ['Asian', 'Black or African American', 'White', 'Decline to Self Identify']);
+    bindPrompt('wd_race', [
+      'Asian (Not Hispanic or Latino)',
+      'Black or African American (Not Hispanic or Latino)',
+      'White (Not Hispanic or Latino)',
+      'Decline to Self Identify',
+    ]);
+    bindPrompt('wd_ethnicity_walmart', [
+      'African American or Black/No Hispanic Origin (United States of America)',
+      'Asian/No Hispanic Origin (United States of America)',
+      'Hispanic (United States of America)',
+      'White/No Hispanic Origin (United States of America)',
+    ]);
 
     // Repeating Work Experience Add handler
     let workCount = 0;
