@@ -212,6 +212,7 @@
       <span class="shown" id="p-shown"></span>
     </div>
     <div class="track-bar" id="p-tracks" role="group" aria-label="Filter by role track"></div>
+    <div class="sub" style="margin:-4px 0 8px">Actions: <strong>Hide</strong> = this session only (returns on refresh) · <strong>Skip</strong> = permanent (saved to CSV) · <strong>Applied</strong> = marks applied &amp; logs to applications.csv (if not already logged)</div>
     <div id="p-table"></div>
   </section>
 
@@ -593,10 +594,10 @@ const render = {
         <td><input class="cell" data-field="notes" value="${esc(p.notes)}" placeholder="Add note…" aria-label="Notes"></td>
         <td><div class="actions">
           ${safeUrl(p.url) ? `<a class="btn primary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">Apply ↗</a>` : ""}
-          <button type="button" data-hide title="Hide for this session only (does not edit CSVs)" aria-label="Hide ${esc(p.company)} ${esc(p.title)} for this session">Hide</button>
-          ${p.status !== "applied" ? `<button data-set="applied">Applied</button>` : ""}
-          ${p.status !== "skipped" ? `<button data-set="skipped">Skip</button>` : ""}
-          ${p.status !== "new" ? `<button data-set="new">Reset</button>` : ""}
+          <button type="button" data-hide title="Hide for this session only (does not edit CSVs; returns on refresh)" aria-label="Hide ${esc(p.company)} ${esc(p.title)} for this session">Hide</button>
+          ${p.status !== "applied" ? `<button data-set="applied" title="Mark applied and log to applications.csv (skips duplicate if already logged)">Applied</button>` : ""}
+          ${p.status !== "skipped" ? `<button data-set="skipped" title="Permanently dismiss (saved as skipped in postings.csv)">Skip</button>` : ""}
+          ${p.status !== "new" ? `<button data-set="new" title="Restore status to new">Reset</button>` : ""}
         </div></td></tr>`;
       },
       emptyText);
