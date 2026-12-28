@@ -12,11 +12,13 @@
       top: 14px;
       right: 14px;
       z-index: 2147483646;
+      pointer-events: none;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       color: #e6edf3;
     }
     * { box-sizing: border-box; }
     .panel {
+      pointer-events: auto;
       width: 286px;
       background: #0e1116;
       border: 1px solid #2c3543;
@@ -185,6 +187,17 @@
     .trace-line { margin: 2px 0; }
     .trace-line.fail { color: #fca5a5; }
     .trace-line.skip { color: #cbd5e1; }
+    .trace-line.ai { color: #c4b5fd; }
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: #cbd5e1;
+      cursor: pointer;
+      user-select: none;
+    }
+    .toggle-row input { accent-color: #8b5cf6; cursor: pointer; margin: 0; }
 
     .save-mem {
       display: none;
@@ -200,6 +213,7 @@
     .save-mem-q { color: #e6edf3; font-weight: 600; }
 
     .toast {
+      pointer-events: auto;
       margin-top: 8px;
       width: 286px;
       background: #14532d;
@@ -252,6 +266,10 @@
             <select id="resumeSelect"></select>
           </div>
           <button class="btn primary" id="btnFill">Autofill Page</button>
+          <label class="toggle-row" title="Automatically use fast AI to answer remaining unknown dropdowns, radios, and short fields">
+            <input type="checkbox" id="chkAiFallback" checked />
+            <span>✦ AI fallback for unknown fields</span>
+          </label>
           <button class="btn ai" id="btnDraftAll">✦ Draft All Open Questions</button>
           <button class="btn" id="btnNextSkill" style="display:none">+ Next Skill</button>
           <div class="row-2">
@@ -291,6 +309,7 @@
     const resumeSelect = $('resumeSelect');
     const resumeHint = $('resumeHint');
     const btnFill = $('btnFill');
+    const chkAiFallback = $('chkAiFallback');
     const btnDraftAll = $('btnDraftAll');
     const btnNextSkill = $('btnNextSkill');
     const btnLog = $('btnLog');
@@ -303,6 +322,15 @@
     const toastMeta = $('toastMeta');
 
     let pendingMemory = null;
+
+    const aiFallbackKey = 'jh-ai-fallback-enabled';
+    try {
+      const savedPref = localStorage.getItem(aiFallbackKey);
+      if (savedPref === '0') chkAiFallback.checked = false;
+    } catch { /* ignore */ }
+    chkAiFallback.addEventListener('change', () => {
+      try { localStorage.setItem(aiFallbackKey, chkAiFallback.checked ? '1' : '0'); } catch { /* ignore */ }
+    });
 
     const collapsedKey = 'jh-autofill-collapsed';
     if (sessionStorage.getItem(collapsedKey) === '1') {
@@ -413,7 +441,14 @@
     function setTraceDetails(fields) {
       traceDetails.innerHTML = '';
       const failed = (fields || []).filter((f) => ['failed', 'failed_to_stick', 'error'].includes(f.status));
+      const aiFilled = (fields || []).filter((f) => f.status === 'filled' && f.source === 'ai_fallback');
       const skipped = (fields || []).filter((f) => f.status === 'skipped_unknown');
+      for (const f of aiFilled.slice(0, 8)) {
+        const div = document.createElement('div');
+        div.className = 'trace-line ai';
+        div.textContent = `✦ AI: ${f.label || f.widget} → ${f.selected || f.expected || ''}`;
+        traceDetails.appendChild(div);
+      }
       for (const f of failed) {
         const div = document.createElement('div');
         div.className = 'trace-line fail';
@@ -426,7 +461,7 @@
         div.textContent = `· Skipped: ${f.label || f.widget}`;
         traceDetails.appendChild(div);
       }
-      if (failed.length > 0) {
+      if (failed.length > 0 || aiFilled.length > 0) {
         traceDetails.classList.add('show');
         statusBox.classList.add('clickable');
         statusBox.title = 'Click to toggle field details';
@@ -519,6 +554,7 @@
       offerSaveMemory,
       showSubmitToast,
       getSelectedResumeId: () => resumeSelect.value,
+      isAiFallbackEnabled: () => Boolean(chkAiFallback?.checked),
     };
     window.__JH_OVERLAY__ = api;
     return api;

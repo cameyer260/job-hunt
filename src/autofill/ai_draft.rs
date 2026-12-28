@@ -63,6 +63,92 @@ pub struct DraftBatchResponse {
     pub effort: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct UnknownFieldItem {
+    pub id: String,
+    pub label: String,
+    /// "select" | "wdselect" | "combobox" | "radio" | "checkbox" | "text" | "number"
+    #[serde(default)]
+    pub widget: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FillUnknownFieldsRequest {
+    pub fields: Vec<UnknownFieldItem>,
+    #[serde(default)]
+    pub company: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub job_description: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FillUnknownFieldsResponse {
+    pub answers: BTreeMap<String, Option<String>>,
+    pub harness: String,
+    pub model: String,
+    pub effort: String,
+}
+
+fn structured_facts_context(cfg: &Config) -> String {
+    let data_dir = cfg.data_dir();
+    let mut parts = Vec::new();
+    if let Ok(md) = read_profile(&data_dir) {
+        // Strip raw contact PII lines (email, phone, street address) while keeping full background/projects
+        let filtered: Vec<&str> = md
+            .lines()
+            .filter(|line| {
+                let l = line.trim().to_ascii_lowercase();
+                !(l.starts_with("- **email:")
+                    || l.starts_with("- **phone:")
+                    || l.starts_with("- **address:"))
+            })
+            .collect();
+        let trimmed = filtered.join("\n").trim().to_string();
+        if !trimmed.is_empty() {
+            parts.push(format!("=== CANDIDATE PROFILE (profile.md) ===\n{trimmed}"));
+        }
+    }
+    if let Ok(Some(af)) = read_autofill_profile(&data_dir) {
+        // Serialize structured non-PII facts only (no street address, phone, or personal email)
+        let facts = serde_json::json!({
+            "location": {
+                "city": af.personal.city,
+                "state": af.personal.state,
+                "country": af.personal.country,
+            },
+            "work_authorization": af.work_authorization,
+            "education": af.education,
+            "experience": af.experience.iter().map(|e| serde_json::json!({
+                "title": e.title,
+                "company": e.company,
+                "location": e.location,
+                "start_month": e.start_month,
+                "start_year": e.start_year,
+                "end_month": e.end_month,
+                "end_year": e.end_year,
+                "currently_working": e.currently_working,
+            })).collect::<Vec<_>>(),
+            "eeo": af.eeo,
+            "defaults": af.defaults,
+            "skills": af.skills,
+        });
+        if let Ok(pretty) = serde_json::to_string_pretty(&facts) {
+            parts.push(format!("=== STRUCTURED CANDIDATE FACTS (non-PII) ===\n{pretty}"));
+        }
+    }
+    if parts.is_empty() {
+        "No candidate profile found.".to_string()
+    } else {
+        parts.join("\n\n")
+    }
+}
+
 fn candidate_context(cfg: &Config) -> String {
     let data_dir = cfg.data_dir();
     let mut parts = Vec::new();
@@ -332,6 +418,124 @@ Return ONLY a JSON object of shape {{\"answers\": {{\"<id>\": \"<answer>\"}}}}."
     })
 }
 
+pub async fn fill_unknown_fields(
+    cfg: &Config,
+    ai_overrides: &AiOverrides,
+    runner: &dyn LlmRunner,
+    req: &FillUnknownFieldsRequest,
+) -> Result<FillUnknownFieldsResponse> {
+    let stage = stage_config_for(&cfg.ai, TaskKind::Autofill).with_overrides(ai_overrides);
+    if req.fields.is_empty() {
+        return Ok(FillUnknownFieldsResponse {
+            answers: BTreeMap::new(),
+            harness: stage.harness,
+            model: stage.model,
+            effort: stage.effort,
+        });
+    }
+
+    let context = structured_facts_context(cfg);
+    let jd_excerpt = truncate_chars(req.job_description.trim(), 2500);
+    let fields_json = serde_json::to_string_pretty(
+        &req.fields
+            .iter()
+            .take(15)
+            .map(|f| {
+                serde_json::json!({
+                    "id": f.id,
+                    "label": f.label.trim(),
+                    "widget": f.widget,
+                    "options": f.options,
+                    "required": f.required,
+                })
+            })
+            .collect::<Vec<_>>(),
+    )?;
+
+    let system_prompt = "\
+You resolve unresolved structured job-application form fields (dropdowns, radios, checkboxes, short inputs) for a software engineering internship candidate.
+Rules:
+- Use ONLY the provided candidate profile, structured facts, and job description. NEVER invent facts.
+- For each field id, return the exact concise value to select/enter, OR `null` if it should be skipped.
+- If `options` is non-empty, you MUST pick an exact option string from `options` (or `null` if none fit).
+- For `wdselect` / `radio` / `checkbox` without explicit `options`, return `\"Yes\"` or `\"No\"` for yes/no questions, or the exact short value.
+- Return `null` (SKIP) for:
+  1. Anti-bot honeypots (\"leave blank\", \"do not fill\", \"automated submissions\").
+  2. Employee referral names/emails or follow-up detail prompts (\"if yes, list/explain...\") when the answer is No.
+  3. Legal/terms/consent/electronic-signature checkboxes or security-clearance / criminal / drug-test attestations unless explicitly answered in facts.
+  4. Genuinely unknown company-specific questions not derivable from the candidate's facts.
+- For salary/compensation questions: if the job description lists a pay range, return that range; otherwise return `defaults.desired_salary` (or `\"$90,000\"`).
+- Return ONLY valid JSON matching {\"answers\": {\"<id>\": \"<value>\" | null, ...}}.";
+
+    let user_prompt = format!(
+        "{context}\n\n\
+=== TARGET APPLICATION ===\n\
+Company: {}\n\
+Role: {}\n\
+Job Description Excerpt:\n{}\n\n\
+=== UNRESOLVED FORM FIELDS ===\n\
+{fields_json}\n\n\
+Return ONLY a JSON object of shape {{\"answers\": {{\"<id>\": \"<value>\" | null}}}}.",
+        if req.company.trim().is_empty() {
+            "(unknown)"
+        } else {
+            req.company.trim()
+        },
+        if req.role.trim().is_empty() {
+            "(unknown)"
+        } else {
+            req.role.trim()
+        },
+        if jd_excerpt.is_empty() {
+            "(not available)"
+        } else {
+            jd_excerpt
+        },
+    );
+
+    let schema = r#"{"type":"object","properties":{"answers":{"type":"object","additionalProperties":{"type":["string","null"]}}},"required":["answers"],"additionalProperties":false}"#;
+
+    let llm_req = LlmRequest {
+        system_prompt: system_prompt.to_string(),
+        user_prompt,
+        json_schema: Some(schema.to_string()),
+        task_kind: TaskKind::Autofill,
+    };
+
+    let raw = runner
+        .run(&llm_req, &stage)
+        .await
+        .context("AI unknown-field fallback failed")?;
+    let json_slice = extract_json_payload(&raw);
+
+    #[derive(Deserialize)]
+    struct FallbackPayload {
+        answers: BTreeMap<String, Option<String>>,
+    }
+
+    let parsed: FallbackPayload = serde_json::from_str(json_slice).with_context(|| {
+        format!(
+            "Failed to parse unknown-field fallback JSON: {}",
+            truncate_chars(json_slice, 400)
+        )
+    })?;
+
+    let mut cleaned = BTreeMap::new();
+    for (id, opt_val) in parsed.answers {
+        let val = opt_val
+            .map(|s| clean_draft_text(&s, Some(160)))
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("skip") && !s.eq_ignore_ascii_case("null"));
+        cleaned.insert(id, val);
+    }
+
+    Ok(FillUnknownFieldsResponse {
+        answers: cleaned,
+        harness: stage.harness,
+        model: stage.model,
+        effort: stage.effort,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,5 +619,47 @@ mod tests {
         .unwrap();
         assert_eq!(res.answers.get("q1").map(String::as_str), Some("Answer one"));
         assert_eq!(res.answers.get("q2").map(String::as_str), Some("Answer two"));
+    }
+
+    #[tokio::test]
+    async fn fill_unknown_fields_parses_values_and_null_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::default();
+        cfg.paths.data_dir = dir.path().display().to_string();
+        let runner = StubRunner(
+            r#"{"answers":{"f1":"Yes","f2":null,"f3":"SKIP","f4":"Computer Science"}}"#.into(),
+        );
+        let res = fill_unknown_fields(
+            &cfg,
+            &AiOverrides::default(),
+            &runner,
+            &FillUnknownFieldsRequest {
+                fields: vec![
+                    UnknownFieldItem {
+                        id: "f1".into(),
+                        label: "Do you have a 3.0 GPA?".into(),
+                        widget: "wdselect".into(),
+                        options: vec![],
+                        required: true,
+                    },
+                    UnknownFieldItem {
+                        id: "f2".into(),
+                        label: "Please leave this blank".into(),
+                        widget: "text".into(),
+                        options: vec![],
+                        required: false,
+                    },
+                ],
+                company: "Acme".into(),
+                role: "SWE Intern".into(),
+                job_description: "".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.answers.get("f1").and_then(|v| v.as_deref()), Some("Yes"));
+        assert_eq!(res.answers.get("f2").and_then(|v| v.as_deref()), None);
+        assert_eq!(res.answers.get("f3").and_then(|v| v.as_deref()), None);
+        assert_eq!(res.answers.get("f4").and_then(|v| v.as_deref()), Some("Computer Science"));
     }
 }

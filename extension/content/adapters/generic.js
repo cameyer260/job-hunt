@@ -58,6 +58,7 @@
       if (skipElements.has(el)) return false;
       if (el.disabled || el.readOnly) return false;
       if (['hidden', 'submit', 'button', 'reset', 'image', 'file'].includes(el.type)) return false;
+      if (JH.isSearchControl?.(el)) return false;
       // Never plain-text-fill Workday multiselect search inputs or touch option checkboxes inside open popups
       if (
         el.tagName === 'INPUT' &&
@@ -83,7 +84,7 @@
         const info = JH.buildFieldInfo(el);
         const resolved = resolveValueForField(el, info, profile, answers, 'radio');
         if (!resolved) {
-          trace.push({ label: info.rawLabel, widget: 'radio', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          trace.push({ el, radios, label: info.rawLabel, widget: 'radio', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
           continue;
         }
         const res = JH.setRadioGroup(radios, resolved.candidates, info.rawLabel);
@@ -101,8 +102,8 @@
       }
 
       if (el.type === 'checkbox') {
-        const fs = el.closest('fieldset, [role="group"]');
-        const groupKey = fs ? JH.txt(fs.querySelector('legend')) || JH.getFieldLabel(el) : el.id || el.name || JH.getFieldLabel(el);
+        const fs = el.closest('fieldset, [role="group"], .application-question, .ashby-application-form-field-entry, [data-automation-id^="formField-"]');
+        const groupKey = fs ? JH.txt(fs.querySelector('legend, .application-label')) || JH.getFieldLabel(el) : el.id || el.name || JH.getFieldLabel(el);
         if (seenCheckboxGroups.has(groupKey)) continue;
         seenCheckboxGroups.add(groupKey);
         const cbs = fs
@@ -112,7 +113,7 @@
         const info = JH.buildFieldInfo(el);
         const resolved = resolveValueForField(el, info, profile, answers, 'checkbox');
         if (!resolved) {
-          trace.push({ label: info.rawLabel, widget: 'checkbox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          trace.push({ el, cbs, label: info.rawLabel, widget: 'checkbox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
           continue;
         }
         const res = JH.setCheckboxGroup(cbs, resolved.candidates, info.rawLabel);
@@ -135,7 +136,7 @@
         const info = JH.buildFieldInfo(el);
         const resolved = resolveValueForField(el, info, profile, answers);
         if (!resolved) {
-          trace.push({ label: info.rawLabel, widget: 'select', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          trace.push({ el, label: info.rawLabel, widget: 'select', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
           continue;
         }
         const res = JH.setNativeSelect(el, resolved.candidates, info.rawLabel);
@@ -162,7 +163,7 @@
         const info = JH.buildFieldInfo(el);
         const resolved = resolveValueForField(el, info, profile, answers);
         if (!resolved) {
-          trace.push({ label: info.rawLabel, widget: 'combobox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
+          trace.push({ el, label: info.rawLabel, widget: 'combobox', status: 'skipped_unknown', selector: JH.describeElementSelector(el) });
           continue;
         }
         const res = await JH.setCombobox(el, resolved.candidates, info.rawLabel);
@@ -197,6 +198,7 @@
           : resolveValueForField(el, info, profile, answers, 'text', ctx.jobContext || null);
       if (!resolved) {
         trace.push({
+          el,
           label: info.rawLabel,
           widget: el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
           status: 'skipped_unknown',
@@ -208,6 +210,21 @@
       if (el.type === 'number' && resolved.semanticKey === 'defaults.desired_salary') {
         const m = String(finalValue).match(/\d[\d,]*(?:\.\d+)?/);
         if (m) finalValue = m[0].replace(/,/g, '');
+      }
+      if (resolved.semanticKey === 'personal.phone') {
+        const hintText = [
+          el.placeholder,
+          el.getAttribute('aria-label'),
+          el.closest('div, fieldset, .field')?.textContent?.slice(0, 180),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (/without\s+(spaces|dashes|hyphens)|no\s+(spaces|dashes|hyphens)|digits\s+only|numbers\s+only/.test(hintText)) {
+          let digits = String(finalValue).replace(/\D+/g, '');
+          if (digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1);
+          if (digits.length >= 7) finalValue = digits;
+        }
       }
       JH.setTextValue(el, finalValue);
       const rec = {

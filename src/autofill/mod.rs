@@ -196,11 +196,19 @@ pub struct ScreeningDefaults {
     #[serde(default)]
     pub related_to_employee: String,
     #[serde(default)]
+    pub contractual_restrictions: String,
+    #[serde(default)]
+    pub used_prior_names: String,
+    #[serde(default)]
+    pub can_perform_essential_functions: String,
+    #[serde(default)]
     pub consent_sms: String,
     #[serde(default)]
     pub target_season: String,
     #[serde(default)]
     pub earliest_start_date: String,
+    #[serde(default)]
+    pub desired_salary: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -459,9 +467,13 @@ pub fn init_autofill_profile(
             willing_to_relocate: "Yes".to_string(),
             previously_worked_here: "No".to_string(),
             related_to_employee: "No".to_string(),
+            contractual_restrictions: "No".to_string(),
+            used_prior_names: "No".to_string(),
+            can_perform_essential_functions: "Yes".to_string(),
             consent_sms: "No".to_string(),
             target_season: "Summer 2027".to_string(),
             earliest_start_date: "2027-05-15".to_string(),
+            desired_salary: "$90,000".to_string(),
         },
         ..Default::default()
     };

@@ -51,7 +51,7 @@
     ['personal.county', (i) => SHORT_LABEL(i) && /\bcounty\b/.test(i.hay)],
     ['personal.state', (i) => SHORT_LABEL(i) && (i.ac === 'address-level1' || /\b(state|province|region|countryregion)\b/.test(i.hay)) && !/\b(united states|please state|state whether|state your|export|itar|ear|compliance)\b/.test(i.hay)],
     ['personal.postal_code', (i) => SHORT_LABEL(i) && (i.ac === 'postal-code' || /\b(postal|zip)[\s_-]?code\b|\bzip\b|\bpostcode\b/.test(i.hay))],
-    ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\b/.test(i.hay)) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export)\b/.test(i.hay)],
+    ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\b/.test(i.hay)) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export|authoriz\w*|eligib\w*|work|sponsor\w*|based)\b/.test(i.hay)],
     ['personal.location_full', (i) => SHORT_LABEL(i) && !/workexperience|education/i.test(i.id) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
 
     // Work authorization & sponsorship
@@ -61,7 +61,7 @@
     ['work_auth.over_18', (i) => /\b(over|at least|older than)\s+(the\s+age\s+of\s+)?18\b|\b18\s*(years|or older|\+)\b|\bage\s+of\s+18\b|\blegal working age\b/.test(i.hay)],
 
     // Education (top-level flat forms; Workday repeating panels handled explicitly)
-    ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad|gpa|degree|major|project|impressive|describe)\b/.test(i.hay)],
+    ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad\w*|gpa|degree|major|project|impressive|describe|plan\s+to|alum\w*|program|track|high\s+school|site)\b/.test(i.hay)],
     ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month)\b/.test(i.hay)],
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
     ['education.meets_min_gpa', (i) => /\b(minimum|at\s+least|above|greater\s+than|>=?|meet\w*)\b.{0,30}\b\d\.\d{1,2}\b.{0,35}\bgpa\b|\bgpa\b.{0,30}\b(minimum|at\s+least|above|greater\s+than|>=?)\b.{0,20}\b\d\.\d{1,2}\b/.test(i.hay)],
@@ -250,6 +250,10 @@
       push('United States of America');
       push('United States');
       push('USA');
+    } else if (semanticKey === 'education.school') {
+      push(profile.education?.[0]?.school);
+      push('Other');
+      push('Other (Not Listed)');
     } else if (semanticKey === 'education.degree') {
       const e = profile.education?.[0];
       push(e?.degree);

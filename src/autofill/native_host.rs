@@ -6,7 +6,10 @@
 
 use crate::ai::settings::save_stage_config;
 use crate::ai::LlmRunner;
-use crate::autofill::ai_draft::{draft_batch, draft_single, DraftBatchRequest, DraftSingleRequest};
+use crate::autofill::ai_draft::{
+    draft_batch, draft_single, fill_unknown_fields, DraftBatchRequest, DraftSingleRequest,
+    FillUnknownFieldsRequest,
+};
 use crate::autofill::tracker::{lookup_job, record_application, LogApplicationRequest, LookupJobRequest};
 use crate::autofill::{
     delete_answer_memory, list_logs, prune_autofill_logs, read_answer_memory,
@@ -230,6 +233,11 @@ async fn dispatch(
         "draft_batch" => {
             let req: DraftBatchRequest = serde_json::from_value(payload)?;
             let res = draft_batch(cfg, ai_overrides, runner, &req).await?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "fill_unknown_fields" => {
+            let req: FillUnknownFieldsRequest = serde_json::from_value(payload)?;
+            let res = fill_unknown_fields(cfg, ai_overrides, runner, &req).await?;
             Ok(serde_json::to_value(res)?)
         }
         "set_ai_config" => {

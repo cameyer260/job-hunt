@@ -600,6 +600,7 @@
       const resolved = JH.resolveValueForField(btn, info, profile, answers, 'wdselect');
       if (!resolved) {
         trace.push({
+          el: btn,
           label: info.rawLabel,
           widget: 'wdselect',
           status: 'skipped_unknown',

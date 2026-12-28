@@ -106,12 +106,35 @@ def setup_temp_env(tmp: Path):
     generic_pdf.write_bytes(b"%PDF-1.4\n%Generic SWE Resume\n")
     fde_pdf.write_bytes(b"%PDF-1.4\n%Forward Deployed Engineer Resume\n")
 
-    # Fake `pi` CLI that responds deterministically for both single and batch drafts
+    # Fake `pi` CLI that responds deterministically for single, batch drafts, and unknown-field fallback
     fake_pi = fake_bin / "pi"
     fake_pi.write_text(
         """#!/bin/sh
 args="$*"
 case "$args" in
+  *"UNRESOLVED FORM FIELDS"*)
+    python3 -c '
+import sys, re, json
+text = " ".join(sys.argv[1:])
+m = re.search(r"=== UNRESOLVED FORM FIELDS ===\\s*(\\[.*\\])", text, re.S)
+ans = {}
+if m:
+    try:
+        items = json.loads(m.group(1))
+        for it in items:
+            lbl = (it.get("label") or "").lower()
+            fid = it.get("id")
+            if "night" in lbl or "shift" in lbl or "agile" in lbl:
+                ans[fid] = None
+            elif "remote" in lbl or "hybrid" in lbl:
+                ans[fid] = "Yes"
+            else:
+                ans[fid] = None
+    except Exception:
+        pass
+print(json.dumps({"answers": ans}))
+' "$@"
+    ;;
   *"QUESTIONS TO ANSWER"*)
     python3 -c '
 import sys, re, json
@@ -485,6 +508,9 @@ def main():
                 assert page.text_content("#primaryQuestionnaire--berkshire").strip() == "No"
                 assert page.text_content("#secondaryQuestionnaire--minGpa").strip() == "Yes", (
                     f"Min 3.0 GPA question should be 'Yes' for 3.57 GPA, got {page.text_content('#secondaryQuestionnaire--minGpa')!r}"
+                )
+                assert page.text_content("#secondaryQuestionnaire--hybridAi").strip() == "Yes", (
+                    f"Pass 2 AI fallback did not resolve novel hybrid question! got {page.text_content('#secondaryQuestionnaire--hybridAi')!r}"
                 )
                 assert page.input_value("#secondaryQuestionnaire--gradDate-dateSectionMonth-input") == "12"
                 assert page.input_value("#secondaryQuestionnaire--gradDate-dateSectionDay-input") == "15"

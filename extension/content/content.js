@@ -27,6 +27,117 @@
     return JH.adapters[ats] || JH.adapters.Generic;
   }
 
+  const AI_FALLBACK_SKIP_LABEL_RE =
+    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|phone\s+extension|country\s+phone\s+code|preferred\s+name|middle\s+name|address\s+line\s*2|referred\s+by|referral|emergency\s+contact|i\s+consent|i\s+agree|electronic\s+signature|terms\s+and\s+conditions|privacy\s+policy|list\s+all\s+other\s+legal|company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|other|you\s+were\s+referred|applicable)\b/i;
+
+  function extractFieldOptions(rec) {
+    if (rec.widget === 'select' && rec.el?.options) {
+      return Array.from(rec.el.options)
+        .map((o) => (o.text || '').trim())
+        .filter((t) => t && !/^(select one|select|choose|please select|--)$/i.test(t))
+        .slice(0, 40);
+    }
+    if (rec.widget === 'radio' && Array.isArray(rec.radios)) {
+      return rec.radios.map((r) => JH.getOptionLabel(r)).filter(Boolean).slice(0, 20);
+    }
+    if (rec.widget === 'checkbox' && Array.isArray(rec.cbs)) {
+      return rec.cbs.length > 1
+        ? rec.cbs.map((c) => JH.getOptionLabel(c)).filter(Boolean).slice(0, 25)
+        : ['Yes', 'No'];
+    }
+    return [];
+  }
+
+  async function runAiFallbackForUnknowns(trace, filledRecords, jobCtx) {
+    const eligible = [];
+    for (const rec of trace) {
+      if (rec.status !== 'skipped_unknown') continue;
+      if (!rec.el || !rec.el.isConnected) continue;
+      if (rec.widget === 'textarea') continue; // Long essays use ✦ Draft
+      const label = String(rec.label || '').trim();
+      if (label.length < 6) continue;
+      if (AI_FALLBACK_SKIP_LABEL_RE.test(label)) continue;
+      // Skip ungrouped individual checkboxes with short option-like labels (e.g. "Finance", "Marketing")
+      if (rec.widget === 'checkbox' && (!rec.cbs || rec.cbs.length === 1) && label.split(/\s+/).length <= 3) {
+        continue;
+      }
+      eligible.push({
+        id: `f_${eligible.length}`,
+        rec,
+        item: {
+          id: `f_${eligible.length}`,
+          label,
+          widget: rec.widget,
+          options: extractFieldOptions(rec),
+          required: Boolean(rec.el.required || rec.el.getAttribute('aria-required') === 'true'),
+        },
+      });
+      if (eligible.length >= 15) break;
+    }
+    if (!eligible.length) return 0;
+
+    overlay?.setStatus(
+      `Checking ${eligible.length} unknown field${eligible.length === 1 ? '' : 's'} with AI…`,
+      ''
+    );
+
+    let res;
+    try {
+      res = await JH.hostCall('fill_unknown_fields', {
+        fields: eligible.map((e) => e.item),
+        company: jobCtx.company || '',
+        role: jobCtx.role || '',
+        job_description: jobCtx.jobDescription || '',
+      });
+    } catch {
+      return 0;
+    }
+
+    const answers = res?.answers || {};
+    let aiCount = 0;
+
+    for (const { id, rec } of eligible) {
+      const answer = answers[id];
+      if (typeof answer !== 'string' || !answer.trim()) continue;
+      const val = answer.trim();
+      let applied = { ok: false };
+
+      if (rec.widget === 'wdselect') {
+        applied = await JH.setWorkdayPromptButton(rec.el, [val], rec.label);
+      } else if (rec.widget === 'select') {
+        applied = JH.setNativeSelect(rec.el, [val], rec.label);
+      } else if (rec.widget === 'combobox') {
+        applied = await JH.setCombobox(rec.el, [val], rec.label);
+      } else if (rec.widget === 'radio' && Array.isArray(rec.radios)) {
+        applied = JH.setRadioGroup(rec.radios, [val], rec.label);
+      } else if (rec.widget === 'checkbox' && Array.isArray(rec.cbs)) {
+        applied = JH.setCheckboxGroup(rec.cbs, [val], rec.label);
+      } else if (rec.widget === 'text') {
+        let finalVal = val;
+        if (rec.el.type === 'number') {
+          const m = finalVal.match(/\d[\d,]*(?:\.\d+)?/);
+          if (m) finalVal = m[0].replace(/,/g, '');
+        }
+        JH.setTextValue(rec.el, finalVal);
+        applied = { ok: true, selectedText: finalVal };
+      }
+
+      if (applied.ok) {
+        JH.highlightSuccess(rec.el, '#a855f7');
+        rec.status = 'filled';
+        rec.source = 'ai_fallback';
+        rec.expected = applied.selectedText || val;
+        rec.selected = applied.selectedText || val;
+        if (rec.widget !== 'radio' && rec.widget !== 'checkbox') {
+          filledRecords.push(rec);
+        }
+        aiCount++;
+      }
+    }
+
+    return aiCount;
+  }
+
   async function runFill(resumeVariantId) {
     const data = await ensureProfileData(true);
     if (!data?.profile) {
@@ -41,6 +152,7 @@
     const startedAt = new Date().toISOString();
 
     let filledRecords;
+    let aiFilledCount = 0;
     isAutofilling = true;
     try {
       filledRecords = await adapter.fill({
@@ -50,6 +162,11 @@
         jobContext: jobCtx,
         trace,
       });
+
+      // Pass 2: automatic batched fast-LLM fallback for any remaining unresolved structured fields
+      if (isTopFrame && overlay?.isAiFallbackEnabled?.() !== false) {
+        aiFilledCount = await runAiFallbackForUnknowns(trace, filledRecords, jobCtx);
+      }
     } finally {
       isAutofilling = false;
     }
@@ -65,7 +182,7 @@
     }
 
     // Strip DOM references before serializing trace to disk
-    const serializableTrace = trace.map(({ el, ...rest }) => rest);
+    const serializableTrace = trace.map(({ el, radios, cbs, ...rest }) => rest);
     const filledCount = serializableTrace.filter((t) => t.status === 'filled').length;
     const failedCount = serializableTrace.filter((t) => t.status === 'failed' || t.status === 'failed_to_stick' || t.status === 'error').length;
     const skippedCount = serializableTrace.filter((t) => t.status === 'skipped_unknown').length;
@@ -81,6 +198,7 @@
       frame: isTopFrame ? 'top' : 'iframe',
       summary: {
         filled: filledCount,
+        ai_filled: aiFilledCount,
         failed: failedCount,
         failed_to_stick: stickFailures.length,
         skipped_unknown: skippedCount,
@@ -102,7 +220,7 @@
       });
     }
 
-    const summaryText = `Filled ${filledCount} · Skipped ${skippedCount} · Failed ${failedCount}${
+    const summaryText = `Filled ${filledCount}${aiFilledCount ? ` (${aiFilledCount} AI)` : ''} · Skipped ${skippedCount} · Failed ${failedCount}${
       openQs.length ? ` · ${openQs.length} open Q${openQs.length === 1 ? '' : 's'}` : ''
     }`;
     overlay?.setTraceDetails?.(serializableTrace);
@@ -288,9 +406,21 @@
   }
 
   async function initTopFrame() {
-    // Let SSR React apps (e.g. job-boards.greenhouse.io Remix) finish hydrating before injecting DOM nodes.
+    // Let SSR React apps (e.g. job-boards.greenhouse.io Remix, Eightfold) finish hydrating before injecting DOM nodes.
     await JH.sleep(500);
-    if (!JH.isJobApplicationPage()) return;
+    if (!JH.isJobApplicationPage()) {
+      // Retry briefly on slow-hydrating Generic SPA career pages (never retries on non-app hosts where detectAts() is null)
+      if (JH.detectAts() !== 'Generic') return;
+      let ready = false;
+      for (const delay of [1000, 1500, 2000]) {
+        await JH.sleep(delay);
+        if (JH.isJobApplicationPage()) {
+          ready = true;
+          break;
+        }
+      }
+      if (!ready) return;
+    }
 
     const ctx = JH.extractJobContext();
     overlay = JH.createOverlay({

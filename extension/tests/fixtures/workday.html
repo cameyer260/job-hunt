@@ -141,6 +141,12 @@
           <button id="secondaryQuestionnaire--minGpa" name="minGpa" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
         </fieldset>
       </div>
+      <div data-fkit-id="secondaryQuestionnaire--hybridAi">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>Would you be open to a hybrid work arrangement during the internship?</p></div></legend>
+          <button id="secondaryQuestionnaire--hybridAi" name="hybridAi" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+        </fieldset>
+      </div>
       <div data-fkit-id="secondaryQuestionnaire--gradDate">
         <fieldset>
           <legend><div data-automation-id="richText"><p>What is your expected graduation date?</p></div></legend>
@@ -323,6 +329,7 @@
     bindPrompt('primaryQuestionnaire--essential', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--berkshire', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
+    bindPrompt('secondaryQuestionnaire--hybridAi', ['Yes', 'No']);
     bindPrompt('wd_hisp', ['Yes', 'No', 'Decline to Self Identify']);
     bindPrompt('wd_race', ['Asian', 'Black or African American', 'White', 'Decline to Self Identify']);
 

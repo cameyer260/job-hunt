@@ -119,11 +119,26 @@
     ) {
       return 'iCIMS';
     }
+    if (JH.matchesDomain(host, 'eightfold.ai')) return 'Eightfold';
+    if (JH.matchesDomain(host, 'rippling.com')) return 'Rippling';
+    if (JH.matchesDomain(host, 'gem.com')) return 'Gem';
     if (JH.matchesDomain(host, 'workable.com')) return 'Workable';
     if (JH.matchesDomain(host, 'smartrecruiters.com')) return 'SmartRecruiters';
     if (JH.matchesDomain(host, 'bamboohr.com')) return 'BambooHR';
     if (JH.matchesDomain(host, 'jobvite.com')) return 'Jobvite';
     if (JH.matchesDomain(host, 'ultipro.com') || JH.matchesDomain(host, 'ukg.net')) return 'UKG';
+    if (JH.matchesDomain(host, 'oraclecloud.com')) return 'OracleCloud';
+    if (JH.matchesDomain(host, 'taleo.net')) return 'Taleo';
+    if (JH.matchesDomain(host, 'successfactors.com') || JH.matchesDomain(host, 'successfactors.eu')) return 'SuccessFactors';
+    if (JH.matchesDomain(host, 'paylocity.com')) return 'Paylocity';
+    if (JH.matchesDomain(host, 'dayforcehcm.com')) return 'Dayforce';
+    if (JH.matchesDomain(host, 'paycomonline.net')) return 'Paycom';
+    if (JH.matchesDomain(host, 'breezy.hr')) return 'Breezy';
+    if (JH.matchesDomain(host, 'recruitee.com')) return 'Recruitee';
+    if (JH.matchesDomain(host, 'applytojob.com')) return 'JazzHR';
+    if (JH.matchesDomain(host, 'pinpointhq.com')) return 'Pinpoint';
+    if (JH.matchesDomain(host, 'teamtailor.com')) return 'Teamtailor';
+    if (JH.matchesDomain(host, 'brassring.com')) return 'BrassRing';
     if (JH.matchesDomain(host, 'amazon.jobs')) return 'Amazon';
     if (JH.matchesDomain(host, 'lifeattiktok.com')) return 'TikTok';
 
@@ -137,6 +152,7 @@
     if (/ashbyhq\.com|ashby\.io/.test(embeddedUrls)) return 'Ashby';
     if (/lever\.co/.test(embeddedUrls)) return 'Lever';
     if (/myworkdayjobs|workday\.com/.test(embeddedUrls)) return 'Workday';
+    if (/eightfold\.ai/.test(embeddedUrls)) return 'Eightfold';
     if (/icims\.com/.test(embeddedUrls)) return 'iCIMS';
 
     // Check if local test fixture declares data-jh-fixture-ats
@@ -237,6 +253,18 @@
       const m = location.pathname.match(/^\/([^/]+)\//);
       if (m) return m[1].replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
     }
+    if (ats === 'Eightfold') {
+      const logoAlt = document.querySelector('header img[alt], nav img[alt], .navbar img[alt]')?.getAttribute('alt')?.trim() || '';
+      const cleaned = logoAlt
+        .replace(/\s+logo\b.*$/i, '')
+        .replace(/\s+(?:careers?|home|site|positions?)(?:\s+(?:careers?|home|site|positions?))*\s*$/i, '')
+        .trim();
+      if (cleaned && !/^(eightfold|company)$/i.test(cleaned)) return cleaned;
+      const sub = location.hostname.split('.')[0].replace(/-(?:va|us|eu|careers|jobs)$/i, '');
+      if (sub && sub !== 'apply' && sub !== 'careers') {
+        return sub.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      }
+    }
     if (ats === 'Lever') {
       const m = location.pathname.match(/^\/([^/]+)\//);
       if (m) return m[1].replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -287,7 +315,10 @@
       }
     }
     const title = (document.title || '').split(/\s*[|–—]\s*/)[0] || '';
-    const cleaned = title.replace(/^Job Application for\s+/i, '').replace(/\s+at\s+.+$/i, '').trim();
+    const cleaned = title
+      .replace(/^(?:Job Application|Submit application)\s+for\s+/i, '')
+      .replace(/\s+at\s+.+$/i, '')
+      .trim();
     return CONFIRMATION_ROLE_RE.test(cleaned) ? '' : cleaned;
   }
 

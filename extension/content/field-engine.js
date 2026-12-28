@@ -20,13 +20,13 @@
     }
   }
 
-  function highlightSuccess(el) {
+  function highlightSuccess(el, color = '#22c55e') {
     if (!el || !el.style) return;
     const prev = el.style.boxShadow;
-    el.style.boxShadow = '0 0 0 2px #22c55e';
+    el.style.boxShadow = `0 0 0 2px ${color}`;
     setTimeout(() => {
       el.style.boxShadow = prev;
-    }, 2200);
+    }, 2800);
   }
 
   // Fallback isolated-world setter if MAIN-world bridge wasn't loaded (e.g., restricted frame)
@@ -219,7 +219,8 @@
     // Single checkbox (consent / confirmation / "I currently work here")
     if (checkboxes.length === 1) {
       const cb = checkboxes[0];
-      const yn = JH.parseYesNo(Array.isArray(candidates) ? candidates[0] : candidates);
+      const candArr = Array.isArray(candidates) ? candidates : [candidates];
+      const yn = candArr.map((c) => JH.parseYesNo(c)).find((v) => v !== null) ?? null;
       if (yn === null) return { ok: false, reason: 'non-boolean-checkbox' };
       const wantChecked = yn === 'yes';
       const lbl = (cb.id && document.querySelector(`label[for="${CSS.escape(cb.id)}"]`)) || cb.closest('label');
@@ -299,23 +300,36 @@
     let match = options.length > 0 && options.length <= 20 ? pickBestOption(options, candidates, label) : null;
 
     if (!match) {
-      const firstCand = String((Array.isArray(candidates) ? candidates[0] : candidates) || '').trim();
+      const candList = (Array.isArray(candidates) ? candidates : [candidates])
+        .map((c) => String(c || '').trim())
+        .filter(Boolean);
+      const firstCand = candList[0] || '';
       const baseQuery = firstCand.split(',')[0].trim();
       const words = baseQuery.split(/\s+/).filter(Boolean);
-      // Try full phrase first, then shorter prefixes/distinctive last word (handles e.g. "State University - Springfield")
-      const queries = [baseQuery];
-      if (words.length >= 3) queries.push(words.slice(0, 3).join(' '));
-      if (words.length >= 2 && words[words.length - 1].length >= 6) queries.push(words[words.length - 1]);
+      // Try full phrase first, then shorter prefixes/distinctive last word (handles e.g. "State University - Springfield"),
+      // then explicit fallback candidates (e.g. "Other" when a target-school dropdown doesn't list the candidate's school)
+      const queries = [];
+      const addQ = (q) => {
+        if (q && !queries.includes(q)) queries.push(q);
+      };
+      addQ(baseQuery);
+      if (words.length >= 3) addQ(words.slice(0, 3).join(' '));
+      if (words.length >= 2 && words[words.length - 1].length >= 6) addQ(words[words.length - 1]);
+      for (const fallback of candList.slice(1, 3)) {
+        addQ(fallback);
+      }
 
       for (const query of queries) {
         if (!query) continue;
         setTextValue(input, query, { noBlur: true });
-        const deadline = Date.now() + 2200;
+        const deadline = Date.now() + 1800;
         while (Date.now() < deadline) {
-          await JH.sleep(200);
+          await JH.sleep(180);
           options = getOptions();
           if (options.length) {
-            match = pickBestOption(options, candidates, label);
+            // Only fall back to secondary candidates ("Other") once we're actually querying them
+            const activeCands = query === candList[1] || query === candList[2] ? candList : [firstCand];
+            match = pickBestOption(options, activeCands, label);
             if (match) break;
           }
           if (document.querySelector('[class*="menu-notice--no-options"]')) break;
