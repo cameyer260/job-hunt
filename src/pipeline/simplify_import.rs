@@ -383,20 +383,47 @@ fn company_acronym(raw: &str) -> Option<String> {
     (acronym.len() >= 3).then_some(acronym)
 }
 
+fn is_year_digits(digits: &str) -> bool {
+    digits.len() == 4
+        && digits
+            .parse::<u32>()
+            .is_ok_and(|y| (2020..=2035).contains(&y))
+}
+
 /// Extract a requisition ID token from a Workday/Phenom/ATS URL (e.g. `J28414` from
-/// `..._J28414-1` or `jobSeqNo=RGORGOUSJ28414EXTERNALENUS`, `R3002570` from `..._R3002570`).
+/// `..._J28414-1` or `jobSeqNo=RGORGOUSJ28414EXTERNALENUS`, `R3002570` from `..._R3002570`,
+/// or full `R2026-2684` when a year prefix is followed by a multi-digit sequence number).
 fn extract_req_id(raw_url: &str) -> Option<String> {
     let u = raw_url.trim();
     if u.is_empty() {
         return None;
     }
-    // 1. Workday / slug suffix like `_J28414-1`, `_R3002570`, `_JR111861`
+    // 1. Workday / slug suffix like `_J28414-1`, `_R3002570`, `_JR111861`, `_R2026-2684`
     if let Some(after_job) = u.rsplit('/').next() {
         let base = after_job.split(['?', '#']).next().unwrap_or("");
         if let Some((_, suffix)) = base.rsplit_once('_') {
-            let token = suffix.split('-').next().unwrap_or("");
-            if is_req_id_token(token) {
-                return Some(token.to_ascii_uppercase());
+            let mut parts = suffix.split('-');
+            let head = parts.next().unwrap_or("");
+            let tail = parts.next();
+            let extra = parts.next();
+            if extra.is_none() && is_req_id_token(head) {
+                let b = head.as_bytes();
+                let alpha_end = b.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+                let digits = &head[alpha_end..];
+                if let Some(t) = tail {
+                    if !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()) {
+                        // Keep multi-digit sequence suffixes intact (e.g. R2026-2684 vs R2026-2591)
+                        if t.len() >= 2 {
+                            return Some(format!("{}-{t}", head.to_ascii_uppercase()));
+                        }
+                        // Single-digit `-1`/`-2` is Workday's repost/location suffix; only strip when head isn't a bare year
+                        if !is_year_digits(digits) {
+                            return Some(head.to_ascii_uppercase());
+                        }
+                    }
+                } else if !is_year_digits(digits) {
+                    return Some(head.to_ascii_uppercase());
+                }
             }
         }
     }
@@ -413,7 +440,12 @@ fn extract_req_id(raw_url: &str) -> Option<String> {
                     i += 1;
                 }
                 let d_len = i - d_start;
-                if (4..=7).contains(&d_len) && d_start >= 1 && bytes[d_start - 1].is_ascii_alphabetic() {
+                let digits = &val[d_start..i];
+                if (4..=7).contains(&d_len)
+                    && !is_year_digits(digits)
+                    && d_start >= 1
+                    && bytes[d_start - 1].is_ascii_alphabetic()
+                {
                     let prefix_start = if d_start >= 2 && bytes[d_start - 2..d_start].eq_ignore_ascii_case(b"jr") {
                         d_start - 2
                     } else {
@@ -1341,6 +1373,21 @@ mod tests {
             "",
         );
         assert!(!index.matches_posting(&p_other_co));
+
+        // Year-prefixed hyphenated req IDs (e.g. R2026-2684 vs R2026-2591) must stay distinct,
+        // and bare season/year suffixes like _S2027 must never extract as a req ID.
+        assert_eq!(
+            extract_req_id("https://qts.wd5.myworkdayjobs.com/QTS/job/Ashburn/Product-Intern_R2026-2684").as_deref(),
+            Some("R2026-2684")
+        );
+        assert_eq!(
+            extract_req_id("https://qts.wd5.myworkdayjobs.com/QTS/job/Ashburn/DevOps-Intern_R2026-2591").as_deref(),
+            Some("R2026-2591")
+        );
+        assert_eq!(
+            extract_req_id("https://acme.wd5.myworkdayjobs.com/Acme/job/Remote/SWE-Intern_S2027"),
+            None
+        );
     }
 
     #[test]
