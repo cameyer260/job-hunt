@@ -356,7 +356,14 @@
       highlightSuccess(button);
       return { ok: true, selectedText: JH.txt(match) };
     }
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await JH.sleep(100);
+    // Ensure a failed dropdown is closed so its promptOptions cannot leak into the next dropdown
+    if (Array.from(document.querySelectorAll('[data-automation-id="promptOption"], [role="option"]')).some(JH.isVisible)) {
+      mouseClick(button);
+      await JH.sleep(120);
+    }
     return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 8).map(JH.txt) };
   }
 
@@ -589,8 +596,8 @@
 
     for (let qi = 0; qi < queries.length; qi++) {
       const q = queries[qi];
-      // Allow extra time on the first cold Workday remote skills XHR (initialChips === 0)
-      const timeoutMs = candList.length === 1 ? (initialChips === 0 ? 2200 : 1500) : 2000;
+      // Allow up to 3s for slow Workday REMOTE_SKILL XHRs (returns immediately once a match arrives or "No Items" appears)
+      const timeoutMs = opts.strictSkill ? 3000 : candList.length === 1 ? (initialChips === 0 ? 2200 : 1500) : 2000;
       JH.bridgeCall(input, 'searchKey', { value: q, key: 'Enter' });
       let res = await waitForMatch(timeoutMs);
       if (res.match) {

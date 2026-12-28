@@ -12,7 +12,7 @@
       <h1 data-automation-id="jobPostingHeader">Software Engineer Intern</h1>
       <div data-automation-id="progressBarActiveStep">My Information &amp; Experience</div>
       <div data-automation-id="jobPostingDescription">
-        Build cloud services and developer tooling with Docker, PostgreSQL, and scalable distributed backend systems.
+        Build cloud services and developer tooling with Docker, PostgreSQL, and scalable distributed backend systems. Compensation range: $45/hr - $55/hr.
       </div>
     </header>
 
@@ -113,6 +113,52 @@
           <input id="wd_skills" data-automation-id="searchBox" placeholder="Type to add skills" />
         </div>
       </section>
+
+      <!-- Workday WD115 primaryQuestionnaire prompt dropdowns with placeholder aria-label="Select One Required" -->
+      <div data-fkit-id="primaryQuestionnaire--priorNames">
+        <div data-automation-id="richText"><p>Have you ever used any prior names other than your current legal name?</p></div>
+        <button id="primaryQuestionnaire--priorNames" name="priorNames" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--over18">
+        <div data-automation-id="richText"><p>Are you 18 years of age or older?</p></div>
+        <button id="primaryQuestionnaire--over18" name="over18" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--abc123">
+        <div data-automation-id="richText"><p>Are you legally authorized to work in the United States?</p></div>
+        <button id="primaryQuestionnaire--abc123" name="abc123" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--essential">
+        <div data-automation-id="richText"><p>Are you able to perform the essential functions indicated in this job posting with or without reasonable accommodation?</p></div>
+        <button id="primaryQuestionnaire--essential" name="essential" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--berkshire">
+        <div data-automation-id="richText"><p>Have you ever worked (or currently work) for any Berkshire Hathaway company or any of its affiliates? Any related company must be disclosed.</p></div>
+        <button id="primaryQuestionnaire--berkshire" name="berkshire" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
+      <div data-fkit-id="secondaryQuestionnaire--minGpa">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>Do you have a minimum of 3.0 cumulative GPA out of 4.0 scale?</p></div></legend>
+          <button id="secondaryQuestionnaire--minGpa" name="minGpa" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+        </fieldset>
+      </div>
+      <div data-fkit-id="secondaryQuestionnaire--gradDate">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>What is your expected graduation date?</p></div></legend>
+          <div id="secondaryQuestionnaire--gradDate" data-automation-id="dateInputWrapper">
+            <input id="secondaryQuestionnaire--gradDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" aria-label="Month" />
+            <input id="secondaryQuestionnaire--gradDate-dateSectionDay-input" data-automation-id="dateSectionDay-input" type="text" aria-label="Day" />
+            <input id="secondaryQuestionnaire--gradDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" aria-label="Year" />
+          </div>
+        </fieldset>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--salary">
+        <label for="primaryQuestionnaire--salary">Please indicate your desired salary expectations for this role:</label>
+        <input id="primaryQuestionnaire--salary" type="text" />
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--honeypot">
+        <label for="primaryQuestionnaire--honeypot">Please leave this question blank. It is used to help us identify automated submissions.</label>
+        <textarea id="primaryQuestionnaire--honeypot" rows="2"></textarea>
+      </div>
 
       <!-- Voluntary Disclosures: Hispanic/Latino + Race (tests fallback to White when Hispanic isn't in Race) -->
       <div data-automation-id="formField-hispanic">
@@ -271,6 +317,12 @@
 
     bindPrompt('wd_state', ['California', 'Illinois', 'New York', 'Texas']);
     bindPrompt('phoneNumber--phoneType', ['Landline', 'Mobile']);
+    bindPrompt('primaryQuestionnaire--priorNames', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--over18', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--abc123', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--essential', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--berkshire', ['Yes', 'No']);
+    bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
     bindPrompt('wd_hisp', ['Yes', 'No', 'Decline to Self Identify']);
     bindPrompt('wd_race', ['Asian', 'Black or African American', 'White', 'Decline to Self Identify']);
 
@@ -318,7 +370,10 @@
             <input id="education-${eduCount}--fieldOfStudy" data-uxi-widget-type="selectinput" placeholder="Search" />
           </div>
         </div>
-        <input data-automation-id="gpa" placeholder="GPA" />
+        <div data-automation-id="formField-gradeAverage">
+          <label for="education-${eduCount}--gradeAverage">Overall Result (GPA)</label>
+          <input id="education-${eduCount}--gradeAverage" name="gradeAverage" type="text" />
+        </div>
       `;
       makeStrictControlled(div.querySelector(`#education-${eduCount}--schoolName`));
       const fosInput = div.querySelector(`#education-${eduCount}--fieldOfStudy`);
@@ -346,7 +401,7 @@
           }
         },
       };
-      makeStrictControlled(div.querySelector('[data-automation-id="gpa"]'));
+      makeStrictControlled(div.querySelector(`#education-${eduCount}--gradeAverage`));
       document.getElementById('edu_panels').appendChild(div);
       bindPrompt(`education-${eduCount}--degree`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
     });

@@ -8,12 +8,12 @@
     const semanticKey = JH.mapSemanticKey(info);
     if (semanticKey) {
       if (
-        (widgetKind === 'radio' || widgetKind === 'checkbox' || widgetKind === 'yesno') &&
+        (widgetKind === 'radio' || widgetKind === 'checkbox' || widgetKind === 'yesno' || widgetKind === 'wdselect' || widgetKind === 'select') &&
         JH.TEXT_ONLY_KEYS?.has(semanticKey)
       ) {
         return null;
       }
-      const val = JH.resolveSemanticValue(semanticKey, profile, jobContext);
+      const val = JH.resolveSemanticValue(semanticKey, profile, jobContext, info);
       if (val !== null && val !== '') {
         return {
           source: 'rule',
@@ -204,14 +204,19 @@
         });
         continue;
       }
-      JH.setTextValue(el, resolved.value);
+      let finalValue = resolved.value;
+      if (el.type === 'number' && resolved.semanticKey === 'defaults.desired_salary') {
+        const m = String(finalValue).match(/\d[\d,]*(?:\.\d+)?/);
+        if (m) finalValue = m[0].replace(/,/g, '');
+      }
+      JH.setTextValue(el, finalValue);
       const rec = {
         el,
         label: info.rawLabel,
         widget: el.tagName === 'TEXTAREA' ? 'textarea' : 'text',
         semanticKey: resolved.semanticKey,
         source: resolved.source,
-        expected: resolved.value,
+        expected: finalValue,
         status: 'filled',
         selector: JH.describeElementSelector(el),
       };

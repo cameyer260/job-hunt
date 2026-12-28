@@ -528,6 +528,10 @@
             ?.querySelector('[data-automation-id="selectedItem"]');
           if (!alreadyFosChip) {
             const res = await JH.setWorkdaySearchable(fosSearch, [edu.field_of_study], 'Field of Study');
+            // Close the multiselect popup so it doesn't stay hovering open over GPA / the form
+            fosSearch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            JH.bridgeCall(fosSearch, 'blur');
             trace.push({
               label: 'Field of Study',
               widget: 'wdsearch',
@@ -547,14 +551,16 @@
         }
       }
 
-      // GPA
+      // GPA ("Overall Result (GPA)" uses `name="gradeAverage"` / `id="education-N--gradeAverage"` on WD115)
       const gpaEl = Array.from(
-        panel.querySelectorAll('[data-automation-id="gpa"], input[name="gpa"], input[id*="--gpa"]')
+        panel.querySelectorAll(
+          '[data-automation-id="gpa"], [data-automation-id="formField-gradeAverage"] input, input[name="gpa"], input[name="gradeAverage"], input[id*="--gpa"], input[id*="--gradeAverage"]'
+        )
       ).pop();
       if (gpaEl && JH.isVisible(gpaEl) && edu.gpa) {
         JH.setTextValue(gpaEl, edu.gpa);
         skipElements.add(gpaEl);
-        const rec = { el: gpaEl, label: 'GPA', widget: 'text', source: 'rule:workday', expected: edu.gpa, status: 'filled' };
+        const rec = { el: gpaEl, label: 'GPA', widget: 'text', source: 'rule:workday', expected: edu.gpa, status: 'filled', selector: JH.describeElementSelector(gpaEl) };
         trace.push(rec);
         filledRecords.push(rec);
       }
@@ -591,7 +597,7 @@
 
       const label = JH.getFieldLabel(btn);
       const info = JH.buildFieldInfo(btn, label);
-      const resolved = JH.resolveValueForField(btn, info, profile, answers);
+      const resolved = JH.resolveValueForField(btn, info, profile, answers, 'wdselect');
       if (!resolved) {
         trace.push({
           label: info.rawLabel,
@@ -738,6 +744,66 @@
     }
   }
 
+  async function fillWorkdayQuestionDates(profile, trace, skipElements) {
+    const E = (profile.education && profile.education[0]) || {};
+    const D = profile.defaults || {};
+    const wrappers = Array.from(document.querySelectorAll('[data-automation-id="dateInputWrapper"]')).filter(JH.isVisible);
+
+    for (const wrap of wrappers) {
+      const monthEl = wrap.querySelector('[data-automation-id="dateSectionMonth-input"]');
+      const dayEl = wrap.querySelector('[data-automation-id="dateSectionDay-input"]');
+      const yearEl = wrap.querySelector('[data-automation-id="dateSectionYear-input"]');
+      const inputs = [monthEl, dayEl, yearEl].filter(Boolean);
+      if (!inputs.length || inputs.every((i) => skipElements.has(i))) continue;
+      if (inputs.some((i) => i.value && i.value.trim())) continue;
+
+      const fs = wrap.closest('fieldset, [data-automation-id^="formField-"]');
+      const legendEl = fs?.querySelector('legend, [data-automation-id="richText"], label');
+      const label = JH.txt(legendEl).replace(/\*/g, '').trim();
+      if (!label) continue;
+
+      let month = null;
+      let day = null;
+      let year = null;
+      let semanticKey = null;
+
+      if (/\b(expected\s+)?grad(uation)?\s*date\b/i.test(label) && E.end_year) {
+        month = E.end_month || 5;
+        day = dayEl ? 15 : null;
+        year = E.end_year;
+        semanticKey = 'education.grad_date';
+      } else if (/\b(earliest|available|ideal|preferred)\s+start\s+date\b|\bavailability\s+date\b/i.test(label) && D.earliest_start_date) {
+        const m = String(D.earliest_start_date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (m) {
+          year = Number(m[1]);
+          month = Number(m[2]);
+          day = dayEl ? Number(m[3]) : null;
+          semanticKey = 'defaults.earliest_start_date';
+        }
+      }
+
+      if (!semanticKey) continue;
+      await fillSegmentedDate(wrap, month, year, { month: monthEl, day: dayEl, year: yearEl }, day);
+      inputs.forEach((i) => skipElements.add(i));
+      const formatted = [
+        month ? String(month).padStart(2, '0') : null,
+        day ? String(day).padStart(2, '0') : null,
+        year ? String(year) : null,
+      ]
+        .filter(Boolean)
+        .join('/');
+      trace.push({
+        label,
+        widget: 'wddate',
+        semanticKey,
+        source: 'rule:workday',
+        expected: formatted,
+        status: 'filled',
+        selector: JH.describeElementSelector(wrap),
+      });
+    }
+  }
+
   async function fillWorkdaySelfIdentifyAndExtras(profile, trace, skipElements, filledRecords) {
     const P = profile.personal || {};
     // LinkedIn input on My Experience
@@ -811,6 +877,7 @@
     await fillRepeatingEducation(profile, trace, skipElements, filledRecords);
     await fillWorkdaySkills(profile, ctx.jobContext, trace, skipElements);
     await fillWorkdaySelfIdentifyAndExtras(profile, trace, skipElements, filledRecords);
+    await fillWorkdayQuestionDates(profile, trace, skipElements);
     await fillWorkdayPromptDropdowns(profile, answers, trace, skipElements, filledRecords);
 
     // Run generic sweep for any remaining standard inputs/radios/checkboxes/textareas + Resume PDF upload

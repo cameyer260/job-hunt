@@ -26,6 +26,7 @@
     'personal.location_full',
     'education.gpa',
     'defaults.earliest_start_date',
+    'defaults.desired_salary',
     'profile.skills_csv',
   ]);
 
@@ -36,7 +37,7 @@
     ['personal.first_name', (i) => SHORT_LABEL(i) && (i.ac === 'given-name' || /\b(first|given)[\s_-]?name\b|\bforename\b|\blegal first name\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay) && !/\bmiddle\b/.test(i.hay)],
     ['personal.last_name', (i) => SHORT_LABEL(i) && (i.ac === 'family-name' || /\b(last|family)[\s_-]?name\b|\bsurname\b|\blegal last name\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay)],
     ['personal.preferred_name', (i) => SHORT_LABEL(i) && /\bpreferred[\s_-]?(first[\s_-]?)?name\b|\bnickname\b/.test(i.hay) && !OTHER_PERSON.test(i.hay)],
-    ['personal.full_name', (i) => SHORT_LABEL(i) && (i.ac === 'name' || /\bfull[\s_-]?name\b|\blegal name\b/.test(i.hay) || i.label === 'name' || i.name === 'name' || /_systemfield_name/.test(i.name)) && !OTHER_PERSON.test(i.hay) && !/\b(company|school|university|first|last|middle|preferred|user)\b/.test(i.hay)],
+    ['personal.full_name', (i) => SHORT_LABEL(i) && (i.ac === 'name' || /\bfull[\s_-]?name\b|\blegal name\b/.test(i.hay) || i.label === 'name' || i.name === 'name' || /_systemfield_name/.test(i.name)) && !OTHER_PERSON.test(i.hay) && !/\b(company|school|university|first|last|middle|preferred|user|prior|other|previous|former|maiden|used)\b/.test(i.hay)],
     ['personal.email', (i) => SHORT_LABEL(i) && (i.ac === 'email' || i.type === 'email' || /\be[\s_-]?mail\b/.test(i.hay)) && !OTHER_PERSON.test(i.hay) && !/\b(confirm|verify)\b/.test(i.hay)],
     ['personal.phone_device_type', (i) => SHORT_LABEL(i) && /\bphone\b.*\b(device|type)\b|\bdevice[\s_-]?type\b/.test(i.hay)],
     ['personal.phone', (i) => SHORT_LABEL(i) && (i.ac === 'tel' || i.type === 'tel' || (/\b(phone|mobile|telephone|cell)\b/.test(i.hay) && !/\b(extension|ext|device|type|code|country|sms|text)\b/.test(i.hay))) && !OTHER_PERSON.test(i.hay)],
@@ -63,7 +64,8 @@
     ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad|gpa|degree|major|project|impressive|describe)\b/.test(i.hay)],
     ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month)\b/.test(i.hay)],
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
-    ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s+point\b/.test(i.hay)],
+    ['education.meets_min_gpa', (i) => /\b(minimum|at\s+least|above|greater\s+than|>=?|meet\w*)\b.{0,30}\b\d\.\d{1,2}\b.{0,35}\bgpa\b|\bgpa\b.{0,30}\b(minimum|at\s+least|above|greater\s+than|>=?)\b.{0,20}\b\d\.\d{1,2}\b/.test(i.hay)],
+    ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s*point\b|\bgradeaverage\b|\boverall\s+result\b/.test(i.hay)],
     ['education.grad_year', (i) => SHORT_LABEL(i) && (/\b(expected\s+)?grad(uation)?\s*(year|date)\b|\bwhat\s+year\s+(will|do)\s+you\s+graduat|\bend\s+date\s+year\b/.test(i.hay)) && !/\bmonth\b/.test(i.hay)],
     ['education.grad_month', (i) => SHORT_LABEL(i) && (/\bgrad(uation)?\s*month\b|\bend\s+date\s+month\b/.test(i.hay))],
     ['education.start_year', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+year\b/.test(i.hay)],
@@ -72,20 +74,23 @@
     ['experience.has_prior_internship', (i) => /\b(prior|previous|past)\b.{0,25}\b(intern(ship)?|co-?op)\b|\bcompleted\s+(an?|any)\s+(prior\s+|previous\s+)?(intern(ship)?|co-?op)\b/.test(i.hay) && !/\b(at|with)\s+[a-z]+\s*\??$/.test(i.hay)],
 
     // EEO / Voluntary disclosures
-    ['eeo.hispanic_or_latino', (i) => /\bhispanic\b|\blatin[oxae]\b/.test(i.hay) && !/\brace\b/.test(i.hay)],
+    ['eeo.hispanic_or_latino', (i) => /\bhispanicorlatino\b/.test(i.hay) || (/\bhispanic\b|\blatin[oxae]\b/.test(i.hay) && !/\brace\b/.test(i.hay.replace(/regardless\s+of\s+race/g, '')))],
     ['eeo.race', (i) => /\b(race|racial|ethnic\w*)\b/.test(i.hay)],
     ['eeo.gender', (i) => /\bgender\b|\bsex\b/.test(i.hay) && !/\bsexual\s+orientation\b|\btransgender\b/.test(i.hay)],
     ['eeo.sexual_orientation', (i) => /\bsexual\s+orientation\b|\blgbtq/.test(i.hay)],
     ['eeo.transgender', (i) => /\btransgender\b/.test(i.hay)],
-    ['eeo.veteran_status', (i) => /\bveteran\b|\bmilitary\b/.test(i.hay)],
+    ['eeo.veteran_status', (i) => !/\bgovernment\s+entity\b/.test(i.hay) && /\bveteran\b|\bmilitary\b/.test(i.hay)],
     ['eeo.disability_status', (i) => /\bdisabilit\w*\b/.test(i.hay)],
 
     // Common screening defaults
     ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourcesection/.test(i.hay)],
     ['defaults.willing_to_relocate', (i) => /\brelocat\w*\b|willing to (move|relocate)/.test(i.hay)],
-    ['defaults.previously_worked_here', (i) => !/\b(related|family\s+member|relative|spouse|referr)\b/.test(i.hay) && /\bpreviously\b.{0,50}\b(work\w*|employ\w*)|\bformer\b.{0,25}\b(employ\w*|worker)|\bever\b.{0,50}\b(work\w*|employ\w*)\b.{0,40}\b(here|us|company|for|by|at|with|affiliate|subsidiar|division)|previousworker/.test(i.hay)],
-    ['defaults.related_to_employee', (i) => /related to\b.{0,35}\b(employee|someone|anyone)|family member.{0,30}(work|employ)/.test(i.hay)],
-    ['defaults.contractual_restrictions', (i) => /\b(contractual\s+restrictions?|non[\s-]?compete|non[\s-]?solicitation|restrictive\s+covenant|employment\s+restrictions?)\b/.test(i.hay)],
+    ['defaults.contractual_restrictions', (i) => /\b(contractual\s+restrictions?|non[\s-]?compete|non[\s-]?solicit\w*|restrictive\s+covenant|employment\s+restrictions?|intellectual\s+property\s+restrictions?|confidentiality\s+obligations?|conflict\s+of\s+interest)\b/.test(i.hay)],
+    ['defaults.used_prior_names', (i) => !/\b(please\s+list|specify|enter|provide)\b/.test(i.hay) && /\b(prior|other|different|former|maiden)\s+(legal\s+)?names?\b.{0,35}\b(used|known|legal)|\bused\s+any\s+(prior|other)\s+names?\b|\bunder\s+(another|a\s+different|any\s+other)\s+name\b/.test(i.hay)],
+    ['defaults.can_perform_essential_functions', (i) => /\b(able|capable)\s+to\s+perform\b.{0,45}\bessential\s+(job\s+)?functions\b|\bessential\s+(job\s+)?functions\b.{0,50}\baccommodation\b/.test(i.hay)],
+    ['defaults.desired_salary', (i) => SHORT_LABEL(i) && /\b(desired|expected)\s+(salary|compensation|pay)\b|\b(salary|compensation|pay)\s+expectations?\b/.test(i.hay)],
+    ['defaults.previously_worked_here', (i) => !/\b(related\s+to|family\s+member|relatives?|spouse|referr|under\s+(another|a\s+different|any\s+other)\s+name|government\s+entity)\b/.test(i.hay) && /\bpreviously\b.{0,50}\b(work\w*|employ\w*)|\bformer\w*\b.{0,25}\b(employ\w*|worker)|\bever\b.{0,50}\b(work\w*|employ\w*)\b.{0,55}\b(here|us|company|for|by|at|with|affiliate|subsidiar|division)|previousworker/.test(i.hay)],
+    ['defaults.related_to_employee', (i) => !/\bgovernment\s+entity\b/.test(i.hay) && (/related to\b.{0,35}\b(employee|someone|anyone)|\b(family\s+member|relatives?)\b.{0,40}\b(work\w*|employ\w*)/.test(i.hay))],
     ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
     ['defaults.target_season', (i) => SHORT_LABEL(i) && /\b(intern(ship)?\s+season|preferred\s+season|which\s+season|target\s+season|term\s+are\s+you\s+interested)\b/.test(i.hay)],
     ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred)\s+start\s+date\b|\bdate\s+of\s+availability\b|\bavailability\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join)\b/.test(i.hay)],
@@ -127,7 +132,7 @@
     return null;
   }
 
-  function resolveSemanticValue(semanticKey, profile, jobContext = null) {
+  function resolveSemanticValue(semanticKey, profile, jobContext = null, fieldInfo = null) {
     if (!semanticKey || !profile) return null;
     const P = profile.personal || {};
     const W = profile.work_authorization || {};
@@ -165,6 +170,13 @@
       case 'education.school': return E.school || null;
       case 'education.degree': return E.degree || E.degree_level || null;
       case 'education.field_of_study': return E.field_of_study || null;
+      case 'education.meets_min_gpa': {
+        const userGpa = parseFloat(E.gpa);
+        if (!Number.isFinite(userGpa)) return null;
+        const m = String(fieldInfo?.rawLabel || fieldInfo?.hay || '').match(/\b([0-4]\.\d{1,2})\b/);
+        const reqGpa = m ? parseFloat(m[1]) : 3.0;
+        return userGpa >= reqGpa ? 'Yes' : 'No';
+      }
       case 'education.gpa': return E.gpa || null;
       case 'education.grad_year': return E.end_year ? String(E.end_year) : null;
       case 'education.grad_month': return E.end_month ? JH.MONTHS[E.end_month] : null;
@@ -193,6 +205,16 @@
       case 'defaults.previously_worked_here': return D.previously_worked_here || null;
       case 'defaults.related_to_employee': return D.related_to_employee || null;
       case 'defaults.contractual_restrictions': return D.contractual_restrictions || 'No';
+      case 'defaults.used_prior_names': return D.used_prior_names || 'No';
+      case 'defaults.can_perform_essential_functions': return D.can_perform_essential_functions || 'Yes';
+      case 'defaults.desired_salary': {
+        const jd = String(jobContext?.jobDescription || '');
+        const rangeMatch = jd.match(
+          /\$[\d,]+(?:\.\d{2})?(?:\s*[kK])?(?:\s*(?:\/|\s*per\s*)(?:hr|hour|yr|year|month|wk|week))?\s*(?:-|–|—|to)\s*\$[\d,]+(?:\.\d{2})?(?:\s*[kK])?(?:\s*(?:\/|\s*per\s*)(?:hr|hour|yr|year|month|wk|week))?/
+        );
+        if (rangeMatch) return rangeMatch[0].replace(/\s+/g, ' ').trim();
+        return D.desired_salary || '$90,000';
+      }
       case 'defaults.consent_sms': return D.consent_sms || null;
       case 'defaults.target_season': return D.target_season || null;
       case 'defaults.earliest_start_date': return D.earliest_start_date || null;

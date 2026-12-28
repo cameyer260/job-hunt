@@ -218,8 +218,11 @@
     // 2. ATS-specific DOM selectors / URL patterns
     if (ats === 'Workday') {
       const sub = location.hostname.split('.')[0];
-      const logoAlt = document.querySelector('[data-automation-id="companyLogo"] img, header img[alt]')?.getAttribute('alt')?.trim();
-      if (logoAlt && !/^(workday(\s+logo)?|company\s+logo|logo)$/i.test(logoAlt)) return logoAlt;
+      const rawLogoAlt = document.querySelector('[data-automation-id="companyLogo"] img, header img[alt]')?.getAttribute('alt')?.trim() || '';
+      const cleanedLogo = rawLogoAlt
+        .replace(/\s+(?:logo|careers?|home|site)(?:\s+(?:logo|careers?|home|site))*\s*$/i, '')
+        .trim();
+      if (cleanedLogo && !/^(workday|company)$/i.test(cleanedLogo)) return cleanedLogo;
       if (sub && !/^(wd\d+|\d+|localhost)$/i.test(sub)) {
         return sub.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       }
@@ -254,17 +257,26 @@
   }
 
   const CONFIRMATION_ROLE_RE =
-    /^(apply|my information|my experience|application|careers|.*\bcareers|thank you.*|application\s+(submitted|received|complete).*|confirmation|congratulations.*|success!?)$/i;
+    /^(apply|my information|my experience|application(\s+questions|\s+status)?|voluntary\s+disclosures|self\s+identify|review(\s+and\s+submit)?|candidate\s+home|my\s+applications|welcome[\s,!].*|careers|.*\bcareers|thank you.*|application\s+(submitted|received|complete).*|confirmation|congratulations.*|success!?)$/i;
 
   function extractRole(ats) {
-    const selectors = [
-      '[data-automation-id="jobPostingHeader"]',
-      'h1.app-title',
-      '.posting-headline h2',
-      '.ashby-job-posting-heading',
-      'h1',
-      'h2',
-    ];
+    const selectors =
+      ats === 'Workday'
+        ? [
+            '[data-automation-id="jobPostingHeader"]',
+            '[data-automation-id="applyFlowPage"] h2',
+            'main h2',
+            'h1',
+            'h2',
+          ]
+        : [
+            '[data-automation-id="jobPostingHeader"]',
+            'h1.app-title',
+            '.posting-headline h2',
+            '.ashby-job-posting-heading',
+            'h1',
+            'h2',
+          ];
     for (const sel of selectors) {
       const el = document.querySelector(sel);
       if (el && JH.isVisible(el)) {
@@ -279,12 +291,27 @@
     return CONFIRMATION_ROLE_RE.test(cleaned) ? '' : cleaned;
   }
 
-  function extractLocation() {
+  function extractLocation(ats) {
     const sel = document.querySelector(
       '[data-automation-id="locations"], .location, .posting-categories .location, [class*="job-location"]'
     );
     if (sel && JH.txt(sel)) {
       return JH.txt(sel).replace(/^locations?\s*:?\s*/i, '').slice(0, 100);
+    }
+    // On Workday `/job/<Location>/<Role_ReqId>` URLs, recover location cleanly from the URL path
+    if (ats === 'Workday') {
+      const segs = location.pathname.split('/').filter(Boolean);
+      const jobIdx = segs.indexOf('job');
+      if (jobIdx !== -1 && segs.length >= jobIdx + 3) {
+        const locSeg = segs[jobIdx + 1];
+        if (locSeg && !/^(apply|applymanually|autofillwithresume|login)$/i.test(locSeg)) {
+          try {
+            return decodeURIComponent(locSeg).replace(/---/g, ' - ').replace(/-/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+          } catch {
+            return locSeg.replace(/-/g, ' ').slice(0, 100);
+          }
+        }
+      }
     }
     return '';
   }
@@ -327,19 +354,26 @@
     return (urlSignal || textSignal) && !hasOpenForm;
   }
 
+  function isGenericPostSubmitUrl(url) {
+    return /\/(jobTasks\/completed|userHome|candidateHome|confirmation|thank[-_]?you|submitted)\b/i.test(String(url || ''));
+  }
+
   function extractJobContext() {
     const ats = detectAts() || 'Generic';
     const company = extractCompany(ats);
-    const role = extractRole(ats);
-    const loc = extractLocation();
+    const isPostSubmitPage = isGenericPostSubmitUrl(location.pathname) || detectConfirmationScreen();
+    const role = isPostSubmitPage ? '' : extractRole(ats);
+    const loc = extractLocation(ats);
     let jobDescription = extractJobDescription();
 
-    // Persist JD & metadata per-origin in sessionStorage so multi-step flows (Workday Steps 2-3)
-    // and post-submit confirmation screens keep company, role, and job description.
+    // Persist JD, specific job URL & metadata per-origin in sessionStorage so multi-step flows
+    // (Workday Steps 2-7) and generic post-submit screens (`/jobTasks/completed/application`)
+    // preserve the real company, role, location, and job posting URL.
     const cacheKey = `jh-job-ctx:${location.hostname}`;
     let finalCompany = company;
     let finalRole = role;
     let finalLoc = loc;
+    let finalUrl = location.href;
     try {
       const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
       const freshCache = cached && Date.now() - (cached.ts || 0) < 3 * 3600 * 1000 ? cached : null;
@@ -347,11 +381,15 @@
       if (!finalCompany && freshCache?.company) finalCompany = freshCache.company;
       if (!finalLoc && freshCache?.location) finalLoc = freshCache.location;
       if (!jobDescription && freshCache?.jobDescription) jobDescription = freshCache.jobDescription;
+      if (isPostSubmitPage && freshCache?.url && !isGenericPostSubmitUrl(freshCache.url)) {
+        finalUrl = freshCache.url;
+      }
 
-      if (finalRole || (jobDescription && jobDescription.length >= 25)) {
+      if (!isPostSubmitPage && (finalRole || (jobDescription && jobDescription.length >= 25))) {
         sessionStorage.setItem(
           cacheKey,
           JSON.stringify({
+            url: !isGenericPostSubmitUrl(location.href) ? location.href : (freshCache?.url || ''),
             company: finalCompany || freshCache?.company || '',
             role: finalRole || freshCache?.role || '',
             location: finalLoc || freshCache?.location || '',
@@ -366,7 +404,7 @@
 
     return {
       ats,
-      url: location.href,
+      url: finalUrl,
       company: finalCompany,
       role: finalRole,
       location: finalLoc,

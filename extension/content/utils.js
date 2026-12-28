@@ -210,6 +210,8 @@
     return cand ? JH.txt(cand) : '';
   };
 
+  const PLACEHOLDER_LABEL_RE = /^(select\s+one|select|choose|please\s+select|required)(\s+required)?$/i;
+
   JH.getFieldLabel = (el) => {
     if (!el) return '';
     if (el.type === 'radio' || el.type === 'checkbox') {
@@ -223,29 +225,37 @@
       const parts = labelledBy
         .split(/\s+/)
         .map((id) => document.getElementById(id))
-        .filter(Boolean)
+        .filter((n) => n && n !== el)
         .map((n) => JH.txt(n))
-        .filter(Boolean);
+        .filter((t) => t && !PLACEHOLDER_LABEL_RE.test(t));
       if (parts.length) return parts.join(' ').replace(/\*/g, '').trim();
     }
 
     // 2. Explicit <label for="...">
     if (el.id) {
       const lbl = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
-      if (lbl && JH.txt(lbl)) return JH.txt(lbl).replace(/\*/g, '').trim();
+      if (lbl && JH.txt(lbl) && !PLACEHOLDER_LABEL_RE.test(JH.txt(lbl))) {
+        return JH.txt(lbl).replace(/\*/g, '').trim();
+      }
     }
 
-    // 3. aria-label
-    const aria = el.getAttribute('aria-label');
-    if (aria && aria.trim()) return aria.replace(/\*/g, '').trim();
+    // 3. aria-label (ignore Workday placeholder labels like "Select One Required")
+    const aria = (el.getAttribute('aria-label') || '').replace(/\*/g, '').trim();
+    if (aria && !PLACEHOLDER_LABEL_RE.test(aria)) return aria;
 
-    // 4. ATS dedicated question labels (Lever, Ashby, Workday)
+    // 4. ATS dedicated question labels (Lever, Ashby, Workday primaryQuestionnaire / formField)
     const atsBox = el.closest(
-      '.application-question, [class*="application-question"], .ashby-application-form-field-entry, [data-automation-id^="formField-"]'
+      '.application-question, [class*="application-question"], .ashby-application-form-field-entry, [data-automation-id^="formField-"], [data-fkit-id^="primaryQuestionnaire"], [data-fkit-id^="secondaryQuestionnaire"], fieldset'
     );
     if (atsBox) {
-      const dedicated = atsBox.querySelector('.application-label, label, legend, [data-automation-id*="label"]');
-      if (dedicated && JH.txt(dedicated) && !dedicated.contains(el)) {
+      const dedicated = Array.from(
+        atsBox.querySelectorAll('.application-label, label, legend, [data-automation-id="richText"], [data-automation-id*="label"], p')
+      ).find((n) => {
+        if (n.contains(el) || n.closest('[data-jh-ui="true"]')) return false;
+        const t = JH.txt(n).replace(/\*/g, '').trim();
+        return t && t.length >= 3 && !PLACEHOLDER_LABEL_RE.test(t);
+      });
+      if (dedicated) {
         return JH.txt(dedicated).replace(/\*/g, '').trim();
       }
     }

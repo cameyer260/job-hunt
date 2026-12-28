@@ -472,6 +472,27 @@ def main():
                 assert page.text_content("#phoneNumber--phoneType").strip() == "Mobile", (
                     f"Phone Device Type should override default 'Landline' to 'Mobile', got {page.text_content('#phoneNumber--phoneType')!r}"
                 )
+                assert page.text_content("#primaryQuestionnaire--priorNames").strip() == "No", (
+                    f"Prior names dropdown should be 'No' (never full_name/Yes!), got {page.text_content('#primaryQuestionnaire--priorNames')!r}"
+                )
+                assert page.text_content("#primaryQuestionnaire--over18").strip() == "Yes", (
+                    f"Over 18 dropdown should be 'Yes', got {page.text_content('#primaryQuestionnaire--over18')!r}"
+                )
+                assert page.text_content("#primaryQuestionnaire--abc123").strip() == "Yes", (
+                    f"Workday primaryQuestionnaire with aria-label='Select One Required' was not matched! got {page.text_content('#primaryQuestionnaire--abc123')!r}"
+                )
+                assert page.text_content("#primaryQuestionnaire--essential").strip() == "Yes"
+                assert page.text_content("#primaryQuestionnaire--berkshire").strip() == "No"
+                assert page.text_content("#secondaryQuestionnaire--minGpa").strip() == "Yes", (
+                    f"Min 3.0 GPA question should be 'Yes' for 3.57 GPA, got {page.text_content('#secondaryQuestionnaire--minGpa')!r}"
+                )
+                assert page.input_value("#secondaryQuestionnaire--gradDate-dateSectionMonth-input") == "12"
+                assert page.input_value("#secondaryQuestionnaire--gradDate-dateSectionDay-input") == "15"
+                assert page.input_value("#secondaryQuestionnaire--gradDate-dateSectionYear-input") == "2027"
+                assert page.input_value("#primaryQuestionnaire--salary") == "$45/hr - $55/hr", (
+                    f"Desired salary should extract JD range, got {page.input_value('#primaryQuestionnaire--salary')!r}"
+                )
+                assert page.input_value("#primaryQuestionnaire--honeypot") == "", "Honeypot textarea must remain blank!"
                 assert page.text_content("#wd_hisp").strip() == "Yes"
                 assert page.text_content("#wd_race").strip() == "White", f"Expected White fallback, got {page.text_content('#wd_race')}"
                 assert page.input_value('#workExperience-4--jobTitle') == "Software Engineer Intern"
@@ -492,7 +513,7 @@ def main():
                 assert page.text_content('#education-1--degree').strip() == "Bachelor's Degree"
                 fos_chip = page.text_content('[data-automation-id="formField-fieldOfStudy"] [data-automation-id="selectedItem"]')
                 assert fos_chip and fos_chip.strip() == "Computer Science", f"Field of Study multiselect failed: {fos_chip!r}"
-                assert page.input_value('[data-automation-id="gpa"]') == "3.57"
+                assert page.input_value('#education-1--gradeAverage') == "3.57"
                 skill_chips = page.eval_on_selector_all('#skills_chips [data-automation-id="selectedItem"]', "els => els.map(e => e.textContent)")
                 assert len(skill_chips) == 10, f"Expected max 10 skills, got {len(skill_chips)}: {skill_chips!r}"
                 assert "Docker" in skill_chips and "PostgreSQL" in skill_chips, f"JD-matched Docker/PostgreSQL should be prioritized: {skill_chips!r}"

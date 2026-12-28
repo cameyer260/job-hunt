@@ -666,12 +666,29 @@ pub fn is_specific_job_url(url: &str) -> bool {
 /// Canonical URL (host folded, path and query case-sensitive) used for exact-match comparisons, or `None` when the URL does not
 /// identify a specific job (empty, `N/A`, placeholder, aggregator redirect, careers root).
 pub fn url_match_key(raw_url: &str) -> Option<String> {
-    let (canon, _) = canonicalize_url(raw_url);
-    if is_specific_job_url(&canon) {
-        Some(canon)
-    } else {
-        None
+    let (canon, ats) = canonicalize_url(raw_url);
+    if !is_specific_job_url(&canon) {
+        return None;
     }
+    // Workday URLs optionally include a location segment between `/job/` and the requisition slug
+    // (e.g. `/job/Silver-Spring-Maryland/Role_R3002570`, `/job/Silver-Spring%2C-Maryland/Role_R3002570`,
+    // and post-submit `/job/Role_R3002570`). Drop the optional location segment in the match key so
+    // all variants of the same Workday requisition match reliably without colliding with sibling reqs.
+    if ats.as_deref() == Some("workday") {
+        if let Ok(parsed) = Url::parse(&canon) {
+            let host = clean_host(&parsed);
+            let mut segs = path_segments(&parsed);
+            if let Some(job_idx) = segs.iter().position(|s| s == "job") {
+                if segs.len() > job_idx + 2 {
+                    let slug = segs.pop().unwrap();
+                    segs.truncate(job_idx + 1);
+                    segs.push(slug);
+                    return Some(format!("https://{host}/{}", segs.join("/")));
+                }
+            }
+        }
+    }
+    Some(canon)
 }
 
 /// Second-level public suffixes / shared hosting platforms where the registrable domain is
@@ -1064,6 +1081,15 @@ mod tests {
         let b = canonicalize_url("https://adobe.wd5.myworkdayjobs.com/external_experienced/job/San-Jose/Software-Engineer-Intern_R123");
         assert_eq!(a, b);
         assert_eq!(a.1.as_deref(), Some("workday"));
+
+        // Workday match keys normalize across optional/encoded location segments while keeping req IDs distinct.
+        let k_listing = url_match_key("https://trinzic.wd115.myworkdayjobs.com/Trinzic_Careers/job/Silver-Spring-Maryland/Software-Application-Developer-Intern_R3002570");
+        let k_encoded = url_match_key("https://trinzic.wd115.myworkdayjobs.com/en-US/Trinzic_Careers/job/Silver-Spring%2C-Maryland/Software-Application-Developer-Intern_R3002570/apply/applyManually");
+        let k_post_submit = url_match_key("https://trinzic.wd115.myworkdayjobs.com/en-US/Trinzic_Careers/job/Software-Application-Developer-Intern_R3002570");
+        let k_sibling = url_match_key("https://trinzic.wd115.myworkdayjobs.com/Trinzic_Careers/job/Remote---US/Software-Application-Developer-Intern_R3002568");
+        assert_eq!(k_listing, k_encoded);
+        assert_eq!(k_listing, k_post_submit);
+        assert_ne!(k_listing, k_sibling);
 
         assert_eq!(
             canonicalize_url(

@@ -993,6 +993,12 @@ document.addEventListener("click", (e) => {
 });
 $("health-pill").addEventListener("click", () => { $("runs").hidden = !$("runs").hidden; });
 $("reload").addEventListener("click", () => loadAll().then(() => toast("Reloaded from disk")));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return;
+  const active = document.activeElement?.tagName;
+  if (active === "INPUT" || active === "TEXTAREA" || active === "SELECT") return;
+  loadAll().catch(() => {});
+});
 
 $("p-unhide").addEventListener("click", () => {
   state.hiddenPostings.clear();

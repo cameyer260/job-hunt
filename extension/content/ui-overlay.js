@@ -452,6 +452,7 @@
       if (lookup.already_applied) {
         trackerPill.textContent = 'Applied ✓';
         trackerPill.className = 'pill applied';
+        submitToast.classList.remove('show');
       } else if (lookup.matched_posting) {
         trackerPill.textContent = 'In Tracker';
         trackerPill.className = 'pill tracked';
