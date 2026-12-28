@@ -67,7 +67,7 @@ async fn main() -> Result<()> {
             let prepare = matches!(cli.command, Commands::Run(_));
             orchestrator::cmd_refresh(cfg, http, runner, ai_overrides, args, prepare).await
         }
-        Commands::Import(args) => orchestrator::cmd_import(&cfg, args, false),
+        Commands::Import(args) => orchestrator::cmd_import(&cfg, args),
         Commands::Prepare => {
             orchestrator::cmd_prepare(&cfg, &http, runner.as_ref(), &ai_overrides).await
         }

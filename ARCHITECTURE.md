@@ -91,10 +91,10 @@ The optional [agent skill](skills/job-hunt/SKILL.md) drives the installed CLI. I
 
 ### Workflow commands
 
-- `populate` runs `import` if an export exists, then `scan`, `discover` and `ui`.
+- `populate` runs `scan`, `discover` and `ui`.
 - `prepare` exits immediately when there are no `go` rows. Otherwise it enriches approved leads missing contact details and then drafts missing briefs for approved leads.
 - `run` refreshes both lists and includes `prepare` before starting the dashboard.
-- `populate` and `run` accept `--no-ui`, `--skip-import`, `--skip-discover` and `--no-llm-dedupe`.
+- `populate` and `run` accept `--no-ui`, `--skip-discover` and `--no-llm-dedupe`.
 
 ### Standalone Subcommands
 | Command | What It Does |

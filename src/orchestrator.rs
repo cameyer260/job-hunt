@@ -123,15 +123,12 @@ pub fn raw_to_outreach(raw: &RawStartupLead, today: NaiveDate) -> OutreachLead {
     }
 }
 
-pub fn cmd_import(cfg: &Config, args: &ImportArgs, quiet_if_missing: bool) -> Result<()> {
+pub fn cmd_import(cfg: &Config, args: &ImportArgs) -> Result<()> {
     let csv_path = match &args.path {
         Some(p) => p.clone(),
         None => match simplify_import::find_newest_simplify_csv(&cfg.downloads_dir()) {
             Some(p) => p,
             None => {
-                if quiet_if_missing {
-                    return Ok(());
-                }
                 bail!(
                     "No Simplify_Tracked_Jobs_*.csv found in {}",
                     cfg.downloads_dir().display()
@@ -861,10 +858,6 @@ pub async fn cmd_refresh(
     args: &RunArgs,
     prepare: bool,
 ) -> Result<()> {
-    if !args.skip_import {
-        cmd_import(&cfg, &ImportArgs { path: None }, true)?;
-    }
-
     cmd_scan(
         &cfg,
         &http,

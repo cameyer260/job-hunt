@@ -69,7 +69,7 @@ Leave the terminal running while reviewing. Press **Ctrl+C** to stop the server 
 
 For full coverage, [configure an AI CLI](#ai-settings) and set `[http].sec_user_agent` in your config to your name and contact email before using SEC discovery. Job Hunt sends that value to SEC EDGAR. For the a16z board, see [optional browser setup](#optional-browser-setup).
 
-1. **Collect** with `job-hunt populate`. It imports the latest Simplify export if present, scans all configured job boards, discovers startups, then opens the dashboard. Use `--skip-import` to leave Downloads alone. `--no-ui` exits after the refresh.
+1. **Collect** with `job-hunt populate`. It scans all configured job boards, discovers startups, then opens the dashboard. `--no-ui` exits after the refresh.
 2. **Review** advertised roles in Postings. **Apply** opens the form. Click **Applied** after submitting, **Skip** to dismiss permanently, or **Hide** to dismiss for the current browser session without editing CSVs (use **Show N hidden** or refresh to restore). In Outreach, select `go` for companies you want researched. This saves your choice and queues the lead.
 3. **Prepare** from the dashboard with **Prepare all go**, or stop the server and run `job-hunt prepare`. Add [your profile](#your-profile) first. Preparation finds missing contacts, then writes missing briefs and draft emails. A newly drafted lead changes to `drafted`. The button includes approved leads across all filters. Keep the tab open until it finishes.
 4. **Follow up** after you send an email yourself. Mark it `sent` to record the date and normally schedule a five-day follow-up.
@@ -170,7 +170,7 @@ On Linux, config, cache and state use `~/.config/job-hunt`, `~/.cache/job-hunt` 
 
 | Command | Effect |
 | --- | --- |
-| `populate` | Import, scan, discover and open the dashboard |
+| `populate` | Scan, discover and open the dashboard |
 | `prepare` | Enrich approved leads, then generate missing briefs |
 | `run` | Refresh, prepare existing approvals and open the dashboard |
 | `import [path]` | Merge a Simplify tracked-jobs export, defaulting to the newest `Simplify_Tracked_Jobs_*.csv` in `downloads_dir` |
@@ -186,7 +186,7 @@ On Linux, config, cache and state use `~/.config/job-hunt`, `~/.cache/job-hunt` 
 | `autofill prune-logs` | Enforce rolling TTL & file-count limits on extension logs |
 | `extension install` | Register Chrome/Chromium Native Messaging host (`com.job_hunt.native_host`) |
 
-Use `job-hunt <command> --help` for options. Both `populate` and `run` support `--skip-import`, `--skip-discover`, `--no-llm-dedupe` and `--no-ui`. Naming a company with `enrich` or `brief`, or using a single row action, directly selects that lead even without `go`. Existing drafts are reused unless explicitly replaced.
+Use `job-hunt <command> --help` for options. Both `populate` and `run` support `--skip-discover`, `--no-llm-dedupe` and `--no-ui`. Naming a company with `enrich` or `brief`, or using a single row action, directly selects that lead even without `go`. Existing drafts are reused unless explicitly replaced.
 
 ## Troubleshooting
 

@@ -44,7 +44,7 @@ pub enum Commands {
     /// Preview AI settings, test with synthetic input, or save selected defaults
     Ai(AiArgs),
 
-    /// Import applications, find jobs and startups, then open the UI for review
+    /// Find jobs and startups, then open the UI for review
     Populate(RunArgs),
 
     /// Enrich contacts and draft missing briefs for startups already marked 'go'
@@ -89,10 +89,6 @@ pub struct RunArgs {
     /// Skip launching the local web UI at the end
     #[arg(long)]
     pub no_ui: bool,
-
-    /// Skip Simplify CSV auto-import
-    #[arg(long)]
-    pub skip_import: bool,
 
     /// Skip startup cold-outreach discovery
     #[arg(long)]
