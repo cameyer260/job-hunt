@@ -272,9 +272,12 @@
         return sub.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       }
     }
-    if (ats === 'Lever') {
+    if (ats === 'Lever' || ats === 'Gem') {
       const m = location.pathname.match(/^\/([^/]+)\//);
-      if (m) return m[1].replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      if (m) {
+        const cleaned = m[1].replace(/^-+|-+$/g, '').replace(/[-_]+/g, ' ').trim();
+        if (cleaned) return cleaned.replace(/\b\w/g, (c) => c.toUpperCase());
+      }
     }
 
     // 3. Page title patterns like "Role at Company" or "Company - Role"
@@ -331,7 +334,7 @@
 
   function extractLocation(ats) {
     const sel = document.querySelector(
-      '[data-automation-id="locations"], .location, .posting-categories .location, [class*="job-location"]'
+      '[data-automation-id="locations"], .location, .posting-categories .location, [class*="job-location"], [class*="attributesContainer"] [class*="iconLabel"]'
     );
     if (sel && JH.txt(sel)) {
       return JH.txt(sel).replace(/^locations?\s*:?\s*/i, '').slice(0, 100);

@@ -66,6 +66,7 @@
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
     ['education.meets_min_gpa', (i) => /\b(minimum|at\s+least|above|greater\s+than|>=?|meet\w*)\b.{0,30}\b\d\.\d{1,2}\b.{0,35}\bgpa\b|\bgpa\b.{0,30}\b(minimum|at\s+least|above|greater\s+than|>=?)\b.{0,20}\b\d\.\d{1,2}\b/.test(i.hay)],
     ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s*point\b|\bgradeaverage\b|\boverall\s+result\b/.test(i.hay)],
+    ['education.grad_date', (i) => (i.rawLabel || '').length <= 100 && /\b(expected\s+)?grad(uation)?\s+date\b/.test(i.hay) && /\bmonth\b/.test(i.hay)],
     ['education.grad_year', (i) => SHORT_LABEL(i) && (/\b(expected\s+)?grad(uation)?\s*(year|date)\b|\bwhat\s+year\s+(will|do)\s+you\s+graduat|\bend\s+date\s+year\b/.test(i.hay)) && !/\bmonth\b/.test(i.hay)],
     ['education.grad_month', (i) => SHORT_LABEL(i) && (/\bgrad(uation)?\s*month\b|\bend\s+date\s+month\b/.test(i.hay))],
     ['education.start_year', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+year\b/.test(i.hay)],
@@ -178,6 +179,13 @@
         return userGpa >= reqGpa ? 'Yes' : 'No';
       }
       case 'education.gpa': return E.gpa || null;
+      case 'education.grad_date': {
+        if (!E.end_year) return null;
+        if (/mm\s*\/\s*yyyy/i.test(fieldInfo?.hay || '')) {
+          return `${String(E.end_month || 12).padStart(2, '0')}/${E.end_year}`;
+        }
+        return E.end_month ? `${JH.MONTHS[E.end_month]} ${E.end_year}` : String(E.end_year);
+      }
       case 'education.grad_year': return E.end_year ? String(E.end_year) : null;
       case 'education.grad_month': return E.end_month ? JH.MONTHS[E.end_month] : null;
       case 'education.start_year': return E.start_year ? String(E.start_year) : null;

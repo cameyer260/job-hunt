@@ -276,7 +276,7 @@
         url: ctx.url,
         company: ctx.company,
         role: ctx.role,
-        step: JH.adapters.Workday?.detectStep?.() || null,
+        step: ctx.ats === 'Workday' ? (JH.adapters.Workday?.detectStep?.() || null) : null,
         workday_gaps: ctx.ats === 'Workday' ? JH.adapters.Workday?.readValidationGaps?.() : [],
         last_trace: lastTrace,
         console_errors: JH.getRecentErrors(),

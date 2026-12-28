@@ -605,6 +605,44 @@ def main():
                 assert frame.locator("#ic_em").input_value() == "alex.rivera@example.test"
                 print("[PASS] iCIMS: cross-frame iframe relay autofill")
 
+                # ── TEST 5b: Gem fixture (CSS-in-JS sibling span labels, nameless radio & checkbox groups, hidden file inputs) ──
+                page.goto(f"{fixture_base}/gem.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.4)
+                click_overlay(page, "btnFill")
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=10000,
+                )
+                time.sleep(0.3)
+                assert page.input_value("#gem_fn") == "Alex"
+                assert page.input_value("#gem_ln") == "Rivera"
+                assert page.input_value("#gem_em") == "alex.rivera@example.test"
+                assert page.input_value("#gem_city") == "Springfield"
+                assert page.input_value("#gem_state") == "Illinois"
+                assert page.input_value("#gem_country") == "United States"
+                assert page.input_value("#gem_ref") == "", "Referral trap field was wrongly filled!"
+                assert page.input_value("#gem_gh") == "https://github.com/alexrivera-test"
+                assert page.input_value("#gem_major") == "Computer Science"
+                assert page.input_value("#gem_grad") == "December 2027"
+                assert page.is_checked("#gem_hear_li")
+                assert page.is_checked("#gem_auth_yes")
+                assert page.is_checked("#gem_spons_no")
+                assert page.is_checked("#gem_g_m") and not page.is_checked("#gem_g_f")
+                assert page.is_checked("#gem_r_hisp")
+                assert not page.is_checked("#gem_r_asian"), "Asian (not Hispanic or Latino) was wrongly checked!"
+                assert not page.is_checked("#gem_r_white"), "White (not Hispanic or Latino) was wrongly checked!"
+                assert page.is_checked("#gem_vet_n") and not page.is_checked("#gem_vet_y")
+                gem_resume = page.eval_on_selector("#gem_resume", "el => el.files[0]?.name || ''")
+                gem_cover = page.eval_on_selector("#gem_cover", "el => el.files.length")
+                assert gem_resume == "resume-v5.pdf", f"Gem hidden Resume file input not attached: {gem_resume!r}"
+                assert gem_cover == 0, "Gem Cover letter file input should NOT receive resume!"
+                gem_status = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || ''"
+                )
+                assert "Failed 0" in gem_status, f"Gem should have 0 failures, got: {gem_status!r}"
+                print("[PASS] Gem: CSS-in-JS sibling labels, nameless radio/checkbox grouping, EEO race, grad date, major textarea, resume PDF")
+
                 # ── TEST 6: False-positive guard (Google search & generic non-app pages with "intern" + textareas) ──
                 google_search_html = """<!DOCTYPE html>
                 <html lang="en">

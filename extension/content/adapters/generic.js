@@ -74,12 +74,15 @@
 
     for (const el of controls) {
       if (el.type === 'radio') {
-        const groupKey = el.name || JH.getRadioGroupQuestion(el) || el.id;
+        const groupBox = el.name ? null : JH.getChoiceGroup?.(el);
+        const groupKey = el.name || groupBox || JH.getRadioGroupQuestion(el) || el.id;
         if (seenRadios.has(groupKey)) continue;
         seenRadios.add(groupKey);
         const radios = el.name
           ? Array.from(root.querySelectorAll(`input[type="radio"][name="${CSS.escape(el.name)}"]`)).filter(JH.isVisible)
-          : [el];
+          : groupBox
+            ? Array.from(groupBox.querySelectorAll('input[type="radio"]')).filter(JH.isVisible)
+            : [el];
         if (radios.some((r) => r.checked)) continue;
         const info = JH.buildFieldInfo(el);
         const resolved = resolveValueForField(el, info, profile, answers, 'radio');
@@ -102,12 +105,12 @@
       }
 
       if (el.type === 'checkbox') {
-        const fs = el.closest('fieldset, [role="group"], .application-question, .ashby-application-form-field-entry, [data-automation-id^="formField-"]');
-        const groupKey = fs ? JH.txt(fs.querySelector('legend, .application-label')) || JH.getFieldLabel(el) : el.id || el.name || JH.getFieldLabel(el);
+        const groupBox = JH.getChoiceGroup?.(el);
+        const groupKey = groupBox || el.id || el.name || el;
         if (seenCheckboxGroups.has(groupKey)) continue;
         seenCheckboxGroups.add(groupKey);
-        const cbs = fs
-          ? Array.from(fs.querySelectorAll('input[type="checkbox"]')).filter(JH.isVisible)
+        const cbs = groupBox
+          ? Array.from(groupBox.querySelectorAll('input[type="checkbox"]')).filter(JH.isVisible)
           : [el];
         if (cbs.some((c) => c.checked)) continue;
         const info = JH.buildFieldInfo(el);
@@ -186,14 +189,23 @@
       // Standard text / email / tel / url / number / textarea
       if (el.value && el.value.trim().length > 0) continue;
       const info = JH.buildFieldInfo(el);
-      // Long-form textareas are open-ended essay prompts: only fill from Answer Memory (never short profile rules)
+      // Long-form textareas are open-ended essay prompts: only fill from Answer Memory
+      // (plus explicit short factual prompts like "What is your major or field of study?")
       const resolved =
         el.tagName === 'TEXTAREA'
           ? (() => {
               const mem = JH.lookupAnswerMemory(info.rawLabel, answers);
-              return mem
-                ? { source: 'memory', semanticKey: `memory:${mem.key}`, value: mem.value, candidates: [mem.value] }
-                : null;
+              if (mem) {
+                return { source: 'memory', semanticKey: `memory:${mem.key}`, value: mem.value, candidates: [mem.value] };
+              }
+              if (
+                /\b(major|field\s+of\s+study)\b/i.test(info.rawLabel) &&
+                !/\b(why|describe|explain|tell\s+us|project|experience|challenge)\b/i.test(info.rawLabel)
+              ) {
+                const fos = JH.resolveSemanticValue('education.field_of_study', profile, ctx.jobContext || null, info);
+                if (fos) return { source: 'rule', semanticKey: 'education.field_of_study', value: String(fos), candidates: [String(fos)] };
+              }
+              return null;
             })()
           : resolveValueForField(el, info, profile, answers, 'text', ctx.jobContext || null);
       if (!resolved) {

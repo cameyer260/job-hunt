@@ -170,9 +170,49 @@
     return response || { ok: false, reason: 'bridge-no-response' };
   };
 
+  // Locate the enclosing container for a radio or checkbox choice group (including nameless
+  // CSS-in-JS / flex-wrapped groups like Gem where inputs share no `name` and no <fieldset>).
+  JH.getChoiceGroup = (el) => {
+    if (!el || (el.type !== 'radio' && el.type !== 'checkbox')) return null;
+    const kind = el.type;
+    const explicit = el.closest(
+      'fieldset, [role="radiogroup"], [role="group"], .application-question, .ashby-application-form-field-entry, [data-automation-id^="formField-"]'
+    );
+    if (explicit) return explicit;
+
+    let optList = null;
+    let cur = el.parentElement;
+    for (let depth = 0; depth < 4 && cur && cur !== document.body; depth++) {
+      const allControls = cur.querySelectorAll('input:not([type="hidden"]), select, textarea');
+      const sameKind = cur.querySelectorAll(`input[type="${kind}"]`);
+      if (sameKind.length >= 2 && sameKind.length === allControls.length) {
+        const multiChild = Array.from(cur.children).some(
+          (ch) => ch.querySelectorAll(`input[type="${kind}"]`).length > 1
+        );
+        if (!multiChild) {
+          optList = cur;
+          break;
+        }
+      }
+      cur = cur.parentElement;
+    }
+    if (!optList) return null;
+
+    const targetCount = optList.querySelectorAll(`input[type="${kind}"]`).length;
+    let box = optList;
+    let p = optList.parentElement;
+    for (let up = 0; up < 6 && p && p !== document.body; up++) {
+      const allControls = p.querySelectorAll('input:not([type="hidden"]), select, textarea');
+      if (allControls.length !== targetCount) break;
+      box = p;
+      p = p.parentElement;
+    }
+    return box;
+  };
+
   // Extract question text for a radio/checkbox group (not the individual "Yes"/"No" option label)
   JH.getRadioGroupQuestion = (el) => {
-    let box = el.closest('fieldset, [role="radiogroup"], [role="group"], .application-question, .ashby-application-form-field-entry, [data-automation-id*="formField"]');
+    let box = JH.getChoiceGroup(el);
     if (!box) {
       let p = el.parentElement;
       for (let k = 0; k < 6 && p; k++) {
@@ -200,14 +240,17 @@
       .map((i) => i.closest('label') || (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)))
       .filter(Boolean);
     const isOpt = (node) => optionLabels.some((o) => o === node || o.contains(node) || node.contains(o));
-    const cand = Array.from(
-      box.querySelectorAll('.application-label, [data-automation-id*="label"], [class*="label"], label, h2, h3, h4, p, span, div')
-    ).find((n) => {
+    const isPromptNode = (n) => {
       if (n.closest('[data-jh-ui="true"]')) return false;
       const t = JH.txt(n);
       return t && t.length > 4 && t.length < 450 && !isOpt(n) && !n.querySelector('input, select, textarea');
-    });
-    return cand ? JH.txt(cand) : '';
+    };
+    const primary = Array.from(
+      box.querySelectorAll('.application-label, [data-automation-id*="label"], [class*="bodyImportant"], [class*="label"], label, h2, h3, h4, p, span')
+    ).find(isPromptNode);
+    if (primary) return JH.txt(primary);
+    const fallback = Array.from(box.querySelectorAll('div')).find(isPromptNode);
+    return fallback ? JH.txt(fallback) : '';
   };
 
   const PLACEHOLDER_LABEL_RE = /^(select\s+one|select|choose|please\s+select|required)(\s+required)?$/i;
@@ -288,6 +331,33 @@
         return JH.txt(lbl).replace(/\*/g, '').trim();
       }
       parent = parent.parentElement;
+    }
+
+    // 8. CSS-in-JS / flex-wrapped field labels (e.g. Gem): walk up single-control wrappers
+    // and check a pure-text preceding sibling block (<span> or <div><span>Label *</span></div>).
+    let cur = el;
+    for (let depth = 0; depth < 6 && cur && cur.parentElement && cur.parentElement !== document.body; depth++) {
+      const p = cur.parentElement;
+      const controlCount = p.querySelectorAll('input:not([type="hidden"]), select, textarea').length;
+      if (controlCount > 1) break;
+      let prev = cur.previousElementSibling;
+      while (prev) {
+        if (!prev.closest('[data-jh-ui="true"]') && !prev.querySelector('input, select, textarea, button')) {
+          const headingSel = '[class*="bodyImportant"], [class*="label"], label, h2, h3, h4, p, span';
+          const primaryNode = prev.matches?.(headingSel)
+            ? prev
+            : prev.querySelector(headingSel) || prev;
+          let t = JH.txt(primaryNode).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+          if (!t && primaryNode !== prev) {
+            t = JH.txt(prev).replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+          }
+          if (t && t.length >= 2 && t.length <= 240 && !PLACEHOLDER_LABEL_RE.test(t)) {
+            return t;
+          }
+        }
+        prev = prev.previousElementSibling;
+      }
+      cur = p;
     }
 
     return (el.getAttribute('data-automation-id') || el.name || el.id || '').replace(/[_-]+/g, ' ').trim();
