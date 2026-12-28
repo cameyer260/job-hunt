@@ -219,8 +219,8 @@
     if (ats === 'Workday') {
       const sub = location.hostname.split('.')[0];
       const logoAlt = document.querySelector('[data-automation-id="companyLogo"] img, header img[alt]')?.getAttribute('alt')?.trim();
-      if (logoAlt && !/workday|logo/i.test(logoAlt)) return logoAlt;
-      if (sub && !/^wd\d+$/i.test(sub)) {
+      if (logoAlt && !/^(workday(\s+logo)?|company\s+logo|logo)$/i.test(logoAlt)) return logoAlt;
+      if (sub && !/^(wd\d+|\d+|localhost)$/i.test(sub)) {
         return sub.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
       }
     }
@@ -254,7 +254,7 @@
   }
 
   const CONFIRMATION_ROLE_RE =
-    /^(apply|my information|my experience|application|thank you.*|application\s+(submitted|received|complete).*|confirmation|congratulations.*|success!?)$/i;
+    /^(apply|my information|my experience|application|careers|.*\bcareers|thank you.*|application\s+(submitted|received|complete).*|confirmation|congratulations.*|success!?)$/i;
 
   function extractRole(ats) {
     const selectors = [
@@ -318,7 +318,12 @@
       /thank you for applying|application (has been )?(submitted|received)|we have received your application|your application was submitted|successfully submitted your application/.test(
         bodyText
       );
-    const hasOpenForm = document.querySelectorAll('input[type="text"], input[type="email"], textarea').length >= 3;
+    const isAuthConfirmation =
+      /\b(account\s+(has\s+been\s+)?created|verify\s+your\s+(email|account)|activation\s+email|sign\s*in\s+to\s+continue|create\s+account)\b/.test(
+        bodyText
+      );
+    if (isAuthConfirmation && !textSignal) return false;
+    const hasOpenForm = document.querySelectorAll('input[type="text"], input[type="email"], input[type="password"], textarea').length >= 3;
     return (urlSignal || textSignal) && !hasOpenForm;
   }
 

@@ -51,7 +51,7 @@
     ['personal.state', (i) => SHORT_LABEL(i) && (i.ac === 'address-level1' || /\b(state|province|region|countryregion)\b/.test(i.hay)) && !/\b(united states|please state|state whether|state your|export|itar|ear|compliance)\b/.test(i.hay)],
     ['personal.postal_code', (i) => SHORT_LABEL(i) && (i.ac === 'postal-code' || /\b(postal|zip)[\s_-]?code\b|\bzip\b|\bpostcode\b/.test(i.hay))],
     ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\b/.test(i.hay)) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export)\b/.test(i.hay)],
-    ['personal.location_full', (i) => SHORT_LABEL(i) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
+    ['personal.location_full', (i) => SHORT_LABEL(i) && !/workexperience|education/i.test(i.id) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
 
     // Work authorization & sponsorship
     ['work_auth.us_authorized', (i) => /\b(authoriz\w*|eligib\w*|legally|right)\b.{0,45}\bwork\b|\bwork\b.{0,45}\b(authoriz\w*|eligib\w*|permit)\b/.test(i.hay) && !/\bsponsor\w*\b/.test(i.hay)],
@@ -81,9 +81,9 @@
     ['eeo.disability_status', (i) => /\bdisabilit\w*\b/.test(i.hay)],
 
     // Common screening defaults
-    ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourceSection/.test(i.hay)],
+    ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourcesection/.test(i.hay)],
     ['defaults.willing_to_relocate', (i) => /\brelocat\w*\b|willing to (move|relocate)/.test(i.hay)],
-    ['defaults.previously_worked_here', (i) => /\bpreviously\b.{0,35}\b(work|employ)|\bformer\w*\s+employ|\bever\b.{0,35}\b(work|employ)\b.{0,25}\b(here|us|company|for)\b|candidateIsPreviousWorker/.test(i.hay)],
+    ['defaults.previously_worked_here', (i) => !/\b(related|family\s+member|relative|spouse|referr)\b/.test(i.hay) && /\bpreviously\b.{0,50}\b(work\w*|employ\w*)|\bformer\b.{0,25}\b(employ\w*|worker)|\bever\b.{0,50}\b(work\w*|employ\w*)\b.{0,40}\b(here|us|company|for|by|at|with|affiliate|subsidiar|division)|previousworker/.test(i.hay)],
     ['defaults.related_to_employee', (i) => /related to\b.{0,35}\b(employee|someone|anyone)|family member.{0,30}(work|employ)/.test(i.hay)],
     ['defaults.contractual_restrictions', (i) => /\b(contractual\s+restrictions?|non[\s-]?compete|non[\s-]?solicitation|restrictive\s+covenant|employment\s+restrictions?)\b/.test(i.hay)],
     ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
@@ -267,6 +267,7 @@
       push('Company Website');
       push('Career Site');
       push('Careers Page');
+      push('Social Media');
       push('Online');
       push('Other');
     } else if (semanticKey === 'work_auth.requires_sponsorship') {

@@ -28,15 +28,60 @@
     return Array.from(root.querySelectorAll(`[data-automation-id="${CSS.escape(daid)}"]`));
   }
 
-  async function fillSegmentedDate(container, month, year) {
-    if (!container) return false;
+  function findSectionByHeading(headingRe) {
+    const headings = Array.from(document.querySelectorAll('h2, h3, h4, [role="heading"]')).filter(JH.isVisible);
+    for (const h of headings) {
+      if (!headingRe.test(JH.txt(h))) continue;
+      let cur = h.parentElement;
+      for (let d = 0; d < 4 && cur && cur !== document.body; d++) {
+        const hasControls =
+          Boolean(cur.querySelector('input, textarea, [data-automation-id="Add"], [data-automation-id="add-button"]')) ||
+          Array.from(cur.querySelectorAll('button')).some((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b)));
+        if (hasControls) {
+          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, [role="heading"]')).filter((x) =>
+            /^(work experience|education|academic experience|languages|skills|resume)/i.test(JH.txt(x))
+          );
+          if (majorHeadings.length <= 1) return cur;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function findSectionForInputs(inputSelector, headingRe, legacyDaid) {
+    const byDaid = findByDaid(legacyDaid);
+    if (byDaid && JH.isVisible(byDaid)) return byDaid;
+    const byHeading = findSectionByHeading(headingRe);
+    if (byHeading) return byHeading;
+    const first = document.querySelector(inputSelector);
+    if (first && JH.isVisible(first)) {
+      let cur = first.parentElement;
+      for (let d = 0; d < 6 && cur && cur !== document.body; d++) {
+        if (
+          Array.from(cur.querySelectorAll('button')).some((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b))) ||
+          cur.tagName === 'SECTION'
+        ) {
+          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, [role="heading"]')).filter((x) =>
+            /^(work experience|education|academic experience|languages|skills|resume)/i.test(JH.txt(x))
+          );
+          if (majorHeadings.length <= 1) return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return first.closest('section, fieldset, form') || first.parentElement;
+    }
+    return null;
+  }
+
+  async function fillSegmentedDate(container, month, year, directInputs = null) {
     let touched = false;
     const monthInput =
-      container.querySelector('[data-automation-id="dateSectionMonth-input"], input[aria-label*="Month" i]') ||
-      container.querySelector('input[placeholder*="MM" i]');
+      directInputs?.month ||
+      container?.querySelector('[data-automation-id="dateSectionMonth-input"], input[aria-label*="Month" i], input[placeholder*="MM" i]');
     const yearInput =
-      container.querySelector('[data-automation-id="dateSectionYear-input"], input[aria-label*="Year" i]') ||
-      container.querySelector('input[placeholder*="YYYY" i]');
+      directInputs?.year ||
+      container?.querySelector('[data-automation-id="dateSectionYear-input"], input[aria-label*="Year" i], input[placeholder*="YYYY" i]');
 
     if (month && monthInput && JH.isVisible(monthInput)) {
       const mm = String(month).padStart(2, '0');
@@ -50,19 +95,28 @@
     return touched;
   }
 
-  async function fillWorkdayPromptBySelector(selector, candidates, label, trace, skipElements) {
+  async function fillWorkdayPromptBySelector(selector, candidates, label, trace, skipElements, opts = {}) {
     const el = document.querySelector(selector);
     if (!el || !JH.isVisible(el)) return null;
     skipElements.add(el);
-    // Already selected? (button text isn't "Select One")
-    const cur = JH.txt(el);
-    if (cur && !/^(select one|select|choose)$/i.test(cur)) return null;
+    // Already selected? (unless overriding a known Workday default like "Landline")
+    const cur = el.tagName === 'SELECT' ? (el.options?.[el.selectedIndex]?.text || '') : JH.txt(el);
+    const isPlaceholder = !cur || /^(select one|select|choose|--)$/i.test(cur.trim());
+    const curNorm = JH.normalizeText(cur);
+    const wantsOverride =
+      Array.isArray(opts.overrideDefaults) &&
+      opts.overrideDefaults.some((d) => curNorm === JH.normalizeText(d)) &&
+      !candidates.some((c) => c && JH.normalizeText(c) === curNorm);
+    if (!isPlaceholder && !wantsOverride) return null;
 
-    const res = await JH.setWorkdayPromptButton(el, candidates, label);
+    const res =
+      el.tagName === 'SELECT'
+        ? JH.setNativeSelect(el, candidates, label)
+        : await JH.setWorkdayPromptButton(el, candidates, label);
     const rec = {
       el,
       label,
-      widget: 'wdselect',
+      widget: el.tagName === 'SELECT' ? 'select' : 'wdselect',
       source: 'rule:workday',
       expected: res.selectedText || candidates[0],
       status: res.ok ? 'filled' : 'failed',
@@ -83,21 +137,30 @@
       '[data-automation-id="sourceSection"] input, input[data-automation-id="searchBox"][id*="source"], input[id*="source--source"]'
     );
     if (sourceInput && JH.isVisible(sourceInput) && !sourceInput.value) {
-      const alreadyChip = sourceInput.closest('[data-automation-id="multiSelectContainer"]')?.querySelector('[data-automation-id="selectedItem"]');
+      const multiBox = sourceInput.closest('[data-automation-id="multiSelectContainer"]');
+      const alreadyChip = multiBox?.querySelector('[data-automation-id="selectedItem"]');
       if (!alreadyChip) {
+        const sourceCandidates = JH.resolveCandidateValues(
+          'defaults.how_did_you_hear',
+          D.how_did_you_hear || 'LinkedIn',
+          profile
+        );
         const res = await JH.setWorkdaySearchable(
           sourceInput,
-          [D.how_did_you_hear || 'Job Board', 'LinkedIn', 'Website', 'Online Job Board', 'Career Site'],
+          sourceCandidates,
           'How Did You Hear About Us?'
         );
         skipElements.add(sourceInput);
-        // Workday sometimes opens a second sub-option level after clicking category
+        // Workday sometimes opens a second sub-option level after clicking a parent category
         if (res.ok) {
           await JH.sleep(300);
-          const subOpts = Array.from(document.querySelectorAll('[data-automation-id="promptOption"]')).filter(JH.isVisible);
-          if (subOpts.length) {
-            const subMatch = JH.pickBestOption(subOpts, ['LinkedIn', 'Indeed', 'Job Board', 'Other'], 'Source Sub-option') || subOpts[0];
-            if (subMatch) JH.mouseClick(subMatch);
+          const hasChip = Boolean(multiBox?.querySelector('[data-automation-id="selectedItem"]'));
+          if (!hasChip) {
+            const subOpts = Array.from(document.querySelectorAll('[data-automation-id="promptOption"]')).filter(JH.isVisible);
+            if (subOpts.length) {
+              const subMatch = JH.pickBestOption(subOpts, sourceCandidates, 'Source Sub-option') || subOpts[0];
+              if (subMatch) JH.mouseClick(subMatch);
+            }
           }
         }
         trace.push({
@@ -106,15 +169,18 @@
           source: 'rule:workday',
           status: res.ok ? 'filled' : 'failed',
           reason: res.reason,
+          available: res.available,
           selected: res.selectedText,
           selector: JH.describeElementSelector(sourceInput),
         });
       }
     }
 
-    // 2. Previously worked here radio (`candidateIsPreviousWorker`)
+    // 2. Previously worked here radio (`candidateIsPreviousWorker` / `[data-automation-id*="previousWorker"]`)
     const prevRadios = Array.from(
-      document.querySelectorAll('[data-automation-id="previousWorker"] input[type="radio"], input[name="candidateIsPreviousWorker"]')
+      document.querySelectorAll(
+        '[data-automation-id*="previousWorker" i] input[type="radio"], input[type="radio"][name*="previousWorker" i], input[type="radio"][id*="previousWorker" i]'
+      )
     ).filter(JH.isVisible);
     if (prevRadios.length && !prevRadios.some((r) => r.checked)) {
       const res = JH.setRadioGroup(prevRadios, [D.previously_worked_here || 'No'], 'Previously worked here');
@@ -183,35 +249,71 @@
       if (rec) filledRecords.push(rec);
     }
     {
+      const wantDevice = P.phone_device_type || 'Mobile';
+      const deviceCandidates =
+        wantDevice.toLowerCase() === 'mobile'
+          ? ['Mobile', 'Cell', 'Mobile Phone']
+          : [wantDevice, 'Mobile', 'Cell'];
       const rec = await fillWorkdayPromptBySelector(
-        '[data-automation-id="phone-device-type"]',
-        [P.phone_device_type || 'Mobile', 'Cell', 'Home'],
+        '[data-automation-id="phone-device-type"], button[name="phoneType"], button[id*="phoneType"], select[name="phoneType"], select[id*="phoneType"]',
+        deviceCandidates,
         'Phone Device Type',
         trace,
-        skipElements
+        skipElements,
+        { overrideDefaults: ['Landline', 'Home', 'Work', 'Business'] }
       );
       if (rec) filledRecords.push(rec);
     }
   }
 
   async function fillRepeatingWorkExperience(profile, trace, skipElements, filledRecords) {
-    const section = findByDaid('workExperienceSection');
+    const section = findSectionForInputs(
+      'input[name="jobTitle"], input[id*="--jobTitle"], [data-automation-id="jobTitle"]',
+      /^work\s+experience$/i,
+      'workExperienceSection'
+    );
     const jobs = profile.experience || [];
     if (!section || !jobs.length) return;
 
-    // Count existing work experience panels
+    const getJobTitles = () =>
+      Array.from(
+        section.querySelectorAll('[data-automation-id="jobTitle"], input[name="jobTitle"], input[id*="--jobTitle"]')
+      ).filter(JH.isVisible);
+
+    // Count existing work experience panels (supports both legacy data-automation-id and modern WD115 id prefixes)
     const getPanels = () => {
       const byDaid = Array.from(section.querySelectorAll('[data-automation-id^="workExperience-"]')).filter(JH.isVisible);
       if (byDaid.length) return byDaid;
-      // Fallback: count jobTitle inputs
-      return findAllByDaid('jobTitle', section)
-        .map((inp) => inp.closest('[data-automation-id^="workExperience"], fieldset, section, div'))
+      return getJobTitles()
+        .map((inp) => {
+          const m = (inp.id || '').match(/^(workExperience-\d+)--/);
+          if (m) {
+            let p = inp.parentElement;
+            for (let k = 0; k < 8 && p && p !== section; k++) {
+              const hasSibling = p.querySelector(
+                `[id^="${CSS.escape(m[1])}--companyName"], [id^="${CSS.escape(m[1])}--roleDescription"], [name="companyName"]`
+              );
+              if (hasSibling && p.querySelectorAll('input[name="jobTitle"], input[id*="--jobTitle"]').length === 1) {
+                return p;
+              }
+              p = p.parentElement;
+            }
+          }
+          return inp.closest('[data-automation-id^="workExperience"], fieldset, section, div');
+        })
         .filter(Boolean);
     };
 
-    const existingPanels = getPanels();
+    // Always mark existing work-experience inputs as owned by Workday adapter so Generic.fill
+    // never drops home address into a job's Location field
+    section.querySelectorAll('input, textarea, select').forEach((el) => {
+      if (/workExperience|jobTitle|companyName|roleDescription|startDate|endDate|currentlyWork/i.test(`${el.id} ${el.name} ${el.getAttribute('data-automation-id') || ''}`)) {
+        skipElements.add(el);
+      }
+    });
+
     // If panels already contain job titles, don't duplicate entries on repeat clicks
-    const alreadyFilledCount = findAllByDaid('jobTitle', section).filter((i) => i.value && i.value.trim()).length;
+    const alreadyFilledCount = getJobTitles().filter((i) => i.value && i.value.trim()).length;
     if (alreadyFilledCount >= jobs.length) return;
 
     for (let idx = alreadyFilledCount; idx < jobs.length; idx++) {
@@ -227,12 +329,12 @@
         panels = getPanels();
       }
 
-      const panel = panels[panels.length - 1] || section;
-      const setInPanel = (daid, val, label) => {
+      const panel = panels[idx] || panels[panels.length - 1] || section;
+      const setInPanel = (sel, val, label) => {
         if (!val) return;
-        const els = findAllByDaid(daid, panel);
+        const els = Array.from(panel.querySelectorAll(sel)).filter(JH.isVisible);
         const el = els[els.length - 1];
-        if (!el || !JH.isVisible(el)) return;
+        if (!el) return;
         JH.setTextValue(el, val);
         skipElements.add(el);
         const rec = {
@@ -242,17 +344,21 @@
           source: 'rule:workday',
           expected: val,
           status: 'filled',
-          selector: `[data-automation-id="${daid}"]`,
+          selector: JH.describeElementSelector(el),
         };
         trace.push(rec);
         filledRecords.push(rec);
       };
 
-      setInPanel('jobTitle', job.title, 'Job Title');
-      setInPanel('company', job.company, 'Company');
-      setInPanel('location', job.location, 'Location');
+      setInPanel('[data-automation-id="jobTitle"], input[name="jobTitle"], input[id*="--jobTitle"]', job.title, 'Job Title');
+      setInPanel('[data-automation-id="company"], input[name="companyName"], input[id*="--companyName"]', job.company, 'Company');
+      setInPanel('[data-automation-id="location"], input[name="location"], input[id*="--location"]', job.location, 'Location');
 
-      const curCb = findAllByDaid('currentlyWorkHere', panel).pop();
+      const curCb = Array.from(
+        panel.querySelectorAll(
+          '[data-automation-id="currentlyWorkHere"], input[type="checkbox"][name*="currentlyWork" i], input[type="checkbox"][id*="currentlyWork" i]'
+        )
+      ).pop();
       if (curCb && JH.isVisible(curCb)) {
         skipElements.add(curCb);
         if (Boolean(curCb.checked) !== Boolean(job.currently_working)) {
@@ -262,39 +368,71 @@
       }
 
       const startBox = findAllByDaid('formField-startDate', panel).pop();
-      if (startBox) {
-        await fillSegmentedDate(startBox, job.start_month, job.start_year);
-        startBox.querySelectorAll('input').forEach((i) => skipElements.add(i));
+      const startMonth = panel.querySelector('input[id*="--startDate-dateSectionMonth-input"]');
+      const startYear = panel.querySelector('input[id*="--startDate-dateSectionYear-input"]');
+      if (startBox || startMonth || startYear) {
+        await fillSegmentedDate(startBox, job.start_month, job.start_year, { month: startMonth, year: startYear });
+        if (startBox) startBox.querySelectorAll('input').forEach((i) => skipElements.add(i));
+        if (startMonth) skipElements.add(startMonth);
+        if (startYear) skipElements.add(startYear);
       }
       if (!job.currently_working) {
         const endBox = findAllByDaid('formField-endDate', panel).pop();
-        if (endBox) {
-          await fillSegmentedDate(endBox, job.end_month, job.end_year);
-          endBox.querySelectorAll('input').forEach((i) => skipElements.add(i));
+        const endMonth = panel.querySelector('input[id*="--endDate-dateSectionMonth-input"]');
+        const endYear = panel.querySelector('input[id*="--endDate-dateSectionYear-input"]');
+        if (endBox || endMonth || endYear) {
+          await fillSegmentedDate(endBox, job.end_month, job.end_year, { month: endMonth, year: endYear });
+          if (endBox) endBox.querySelectorAll('input').forEach((i) => skipElements.add(i));
+          if (endMonth) skipElements.add(endMonth);
+          if (endYear) skipElements.add(endYear);
         }
       }
 
-      setInPanel('description', job.description, 'Role Description');
+      setInPanel(
+        '[data-automation-id="description"], textarea[name="roleDescription"], textarea[id*="--roleDescription"]',
+        job.description,
+        'Role Description'
+      );
+      panel.querySelectorAll('input, textarea, select').forEach((el) => skipElements.add(el));
     }
   }
 
   async function fillRepeatingEducation(profile, trace, skipElements, filledRecords) {
-    const section = findByDaid('educationSection');
+    const section = findSectionForInputs(
+      'input[id^="education-"], [data-automation-id="school"], [data-automation-id="formField-school"] input',
+      /^(education|academic\s+experience)$/i,
+      'educationSection'
+    );
     const schools = profile.education || [];
     if (!section || !schools.length) return;
 
-    const existingFilled = section.querySelectorAll('[data-automation-id="school"], [data-automation-id="formField-school"] input');
+    const existingFilled = section.querySelectorAll(
+      '[data-automation-id="school"], [data-automation-id="formField-school"] input, input[name="school"], input[name="schoolName"], input[id*="--school"]'
+    );
     const alreadyHasSchool = Array.from(existingFilled).some((i) => i.value && i.value.trim());
-    const alreadyChip = section.querySelector('[data-automation-id="formField-school"] [data-automation-id="selectedItem"]');
+    const alreadyChip = section.querySelector(
+      '[data-automation-id="formField-school"] [data-automation-id="selectedItem"], [id*="school" i] [data-automation-id="selectedItem"]'
+    );
     if (alreadyHasSchool || alreadyChip) return;
 
     for (let idx = 0; idx < schools.length; idx++) {
       const edu = schools[idx];
-      const getPanels = () => Array.from(section.querySelectorAll('[data-automation-id^="education-"]')).filter(JH.isVisible);
+      const getPanels = () => {
+        const byDaid = Array.from(section.querySelectorAll('[data-automation-id^="education-"]')).filter(JH.isVisible);
+        if (byDaid.length) return byDaid;
+        const schoolInputs = Array.from(
+          section.querySelectorAll(
+            '[data-automation-id="school"], input[name="school"], input[name="schoolName"], input[id*="--school"], [data-automation-id="formField-school"] input[data-automation-id="searchBox"], [data-automation-id="formField-schoolName"] input[data-automation-id="searchBox"]'
+          )
+        ).filter(JH.isVisible);
+        return schoolInputs
+          .map((inp) => inp.closest('[data-automation-id^="education"], fieldset, section, div'))
+          .filter(Boolean);
+      };
       let panels = getPanels();
       if (panels.length <= idx) {
         const addBtn =
-          section.querySelector('[data-automation-id="Add"], [data-automation-id="add-button"], button[aria-label*="Add Education" i]') ||
+          section.querySelector('[data-automation-id="Add"], [data-automation-id="add-button"], button[aria-label*="Add Education" i], button[aria-label*="Add Academic" i]') ||
           Array.from(section.querySelectorAll('button')).find((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b)));
         if (addBtn) {
           JH.mouseClick(addBtn);
@@ -302,11 +440,15 @@
           panels = getPanels();
         }
       }
-      const panel = panels[panels.length - 1] || section;
+      const panel = panels[idx] || panels[panels.length - 1] || section;
 
-      // School: can be either a plain text input (`[data-automation-id="school"]`) OR a searchable multiselect input
-      const schoolText = findAllByDaid('school', panel).pop();
-      const schoolSearch = panel.querySelector('[data-automation-id="formField-school"] input[data-automation-id="searchBox"], [data-automation-id="formField-schoolName"] input[data-automation-id="searchBox"]');
+      // School: can be either a plain text input OR a searchable multiselect input
+      const schoolSearch = panel.querySelector(
+        '[data-automation-id="formField-school"] input[data-automation-id="searchBox"], [data-automation-id="formField-schoolName"] input[data-automation-id="searchBox"], input[data-automation-id="searchBox"][id*="school" i]'
+      );
+      const schoolText = Array.from(
+        panel.querySelectorAll('[data-automation-id="school"], input[name="school"], input[name="schoolName"], input[id*="--school"]:not([data-automation-id="searchBox"])')
+      ).pop();
       if (schoolSearch && JH.isVisible(schoolSearch)) {
         const res = await JH.setWorkdaySearchable(schoolSearch, [edu.school], 'School');
         skipElements.add(schoolSearch);
@@ -320,7 +462,9 @@
       }
 
       // Degree prompt dropdown
-      const degreeBtn = findAllByDaid('degree', panel).pop();
+      const degreeBtn = Array.from(
+        panel.querySelectorAll('[data-automation-id="degree"], button[name="degree"], button[id*="--degree"]')
+      ).pop();
       if (degreeBtn && JH.isVisible(degreeBtn)) {
         const res = await JH.setWorkdayPromptButton(
           degreeBtn,
@@ -332,7 +476,9 @@
       }
 
       // Field of Study searchable input
-      const fosSearch = panel.querySelector('[data-automation-id="formField-fieldOfStudy"] input, [data-automation-id="fieldOfStudy"] input');
+      const fosSearch = panel.querySelector(
+        '[data-automation-id="formField-fieldOfStudy"] input, [data-automation-id="fieldOfStudy"] input, input[id*="fieldOfStudy" i]'
+      );
       if (fosSearch && JH.isVisible(fosSearch) && edu.field_of_study) {
         const res = await JH.setWorkdaySearchable(fosSearch, [edu.field_of_study], 'Field of Study');
         skipElements.add(fosSearch);
@@ -340,7 +486,9 @@
       }
 
       // GPA
-      const gpaEl = findAllByDaid('gpa', panel).pop();
+      const gpaEl = Array.from(
+        panel.querySelectorAll('[data-automation-id="gpa"], input[name="gpa"], input[id*="--gpa"]')
+      ).pop();
       if (gpaEl && JH.isVisible(gpaEl) && edu.gpa) {
         JH.setTextValue(gpaEl, edu.gpa);
         skipElements.add(gpaEl);
@@ -351,15 +499,20 @@
 
       // Dates (From / To Year)
       const firstYear = panel.querySelector('[data-automation-id="formField-firstYearAttended"]');
-      if (firstYear && edu.start_year) {
-        await fillSegmentedDate(firstYear, null, edu.start_year);
-        firstYear.querySelectorAll('input').forEach((i) => skipElements.add(i));
+      const firstYearInp = panel.querySelector('input[id*="firstYearAttended" i][id*="Year" i], input[id*="firstYearAttended" i]');
+      if ((firstYear || firstYearInp) && edu.start_year) {
+        await fillSegmentedDate(firstYear, null, edu.start_year, { year: firstYearInp });
+        if (firstYear) firstYear.querySelectorAll('input').forEach((i) => skipElements.add(i));
+        if (firstYearInp) skipElements.add(firstYearInp);
       }
       const lastYear = panel.querySelector('[data-automation-id="formField-lastYearAttended"]');
-      if (lastYear && edu.end_year) {
-        await fillSegmentedDate(lastYear, null, edu.end_year);
-        lastYear.querySelectorAll('input').forEach((i) => skipElements.add(i));
+      const lastYearInp = panel.querySelector('input[id*="lastYearAttended" i][id*="Year" i], input[id*="lastYearAttended" i]');
+      if ((lastYear || lastYearInp) && edu.end_year) {
+        await fillSegmentedDate(lastYear, null, edu.end_year, { year: lastYearInp });
+        if (lastYear) lastYear.querySelectorAll('input').forEach((i) => skipElements.add(i));
+        if (lastYearInp) skipElements.add(lastYearInp);
       }
+      panel.querySelectorAll('input, textarea, select').forEach((el) => skipElements.add(el));
     }
   }
 
@@ -410,12 +563,17 @@
   let lastSkillQueue = { tried: new Set(), ordered: [], sectionPresent: false };
 
   function findWorkdaySkillsContext() {
+    const directInput = document.querySelector('input[data-automation-id="searchBox"][id*="skills" i]');
     const section =
       findByDaid('skillsSection') ||
       findByDaid('formField-skills') ||
-      document.querySelector('[data-automation-id*="skills" i]');
+      document.querySelector('[data-automation-id*="skills" i]') ||
+      directInput?.closest('[data-automation-id="multiSelectContainer"], section, div') ||
+      findSectionByHeading(/^skills$/i);
     if (!section || !JH.isVisible(section)) return null;
-    const input = section.querySelector('input[data-automation-id="searchBox"], input[type="text"], input:not([type])');
+    const input = directInput && JH.isVisible(directInput)
+      ? directInput
+      : section.querySelector('input[data-automation-id="searchBox"], input[type="text"], input:not([type])');
     if (!input || !JH.isVisible(input)) return null;
     const existing = new Set(
       Array.from(section.querySelectorAll('[data-automation-id="selectedItem"]'))
@@ -447,7 +605,10 @@
       const norm = JH.normalizeText(skill);
       if (ctx.existing.has(norm) || lastSkillQueue.tried.has(norm)) continue;
       lastSkillQueue.tried.add(norm);
-      const res = await JH.setWorkdaySearchable(ctx.input, [skill], 'Skills');
+      const res = await JH.setWorkdaySearchable(ctx.input, [skill], 'Skills', {
+        strictSkill: true,
+        requireChip: true,
+      });
       if (res.ok) {
         return {
           ok: true,
@@ -475,19 +636,24 @@
       sectionPresent: true,
     };
 
-    if (existing.size >= MAX_SKILLS_TO_FILL) return;
+    let chipCount = existing.size;
+    if (chipCount >= MAX_SKILLS_TO_FILL) return;
 
     const added = [];
     // Walk ordered pool (JD-matched skills first, then top defaults) until we reach MAX_SKILLS_TO_FILL (10)
     for (const skill of plan.allOrdered) {
-      if (existing.size >= MAX_SKILLS_TO_FILL) break;
-      const norm = JH.normalizeText(skill);
-      if (existing.has(norm)) continue;
-      lastSkillQueue.tried.add(norm);
-      const res = await JH.setWorkdaySearchable(input, [skill], 'Skills');
+      if (chipCount >= MAX_SKILLS_TO_FILL) break;
+      const key = String(skill || '').trim().toLowerCase();
+      if (existing.has(key) || existing.has(JH.normalizeText(skill))) continue;
+      lastSkillQueue.tried.add(JH.normalizeText(skill));
+      const res = await JH.setWorkdaySearchable(input, [skill], 'Skills', {
+        strictSkill: true,
+        requireChip: true,
+      });
       if (res.ok) {
         existing.add(JH.normalizeText(res.selectedText || skill));
-        existing.add(norm);
+        existing.add(key);
+        chipCount++;
         added.push(res.selectedText || skill);
       }
       await JH.sleep(100);

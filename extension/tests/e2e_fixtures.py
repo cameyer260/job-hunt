@@ -216,7 +216,7 @@ esac
             "target_season": "Summer 2027",
         },
         "skills": [
-            "TypeScript", "Python", "Rust", "Java", "C++", "SQL",
+            "TypeScript", "Python", "Dart", "Rust", "Java", "C++", "SQL",
             "React", "Next.js", "Node.js", "Flutter", "Git", "Docker", "Postgres"
         ],
         "resumes": {
@@ -434,13 +434,34 @@ def main():
                 page.goto(f"{fixture_base}/workday.html", wait_until="networkidle")
                 wait_overlay_ready(page)
                 time.sleep(0.4)
+
+                # Verify Workday Create Account modal does NOT trigger "Log as Applied" toast or Answer Memory
+                page.evaluate("() => { document.getElementById('wd_auth_modal').style.display = 'block'; }")
+                page.click("#wd_acct_consent")
+                page.click("#wd_create_acct_btn")
+                time.sleep(1.1)
+                toast_shown_after_signup = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('submitToast')?.classList.contains('show') || false"
+                )
+                mem_shown_after_signup = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('saveMemBox')?.classList.contains('show') || false"
+                )
+                assert not toast_shown_after_signup, "Create Account wrongly triggered Log as Applied toast!"
+                assert not mem_shown_after_signup, "Create Account consent checkbox wrongly triggered Answer Memory!"
+
                 click_overlay(page, "btnFill")
                 # Wait for fill + 300ms read-back verification to finish cleanly
                 page.wait_for_function(
                     "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
-                    timeout=15000,
+                    timeout=18000,
                 )
                 time.sleep(0.3)
+                source_chip = page.text_content("#source_chips [data-automation-id='selectedItem']")
+                assert source_chip and source_chip.strip() == "LinkedIn Website", (
+                    f"How Did You Hear About Us? should wait for async results and pick 'LinkedIn Website' over 'LinkedIn Referral', got {source_chip!r}"
+                )
+                assert page.is_checked("#prev_no"), "Opacity-0 'previously worked for company' radio was not set to No!"
+                assert not page.is_checked("#wd_pref_cb"), "'I have a preferred name' checkbox should stay unchecked!"
                 assert page.input_value("#wd_fn") == "Alex", "Workday First Name reverted (MAIN-world React bridge failed!)"
                 assert page.input_value("#wd_ln") == "Rivera"
                 assert page.input_value("#wd_addr") == "123 Test Oak Ave"
@@ -448,29 +469,71 @@ def main():
                 assert page.input_value("#wd_zip") == "62701"
                 assert page.input_value("#wd_phone") == "555-234-5678"
                 assert page.text_content("#wd_state").strip() == "Illinois"
-                assert page.text_content("#wd_dev").strip() == "Mobile"
+                assert page.text_content("#phoneNumber--phoneType").strip() == "Mobile", (
+                    f"Phone Device Type should override default 'Landline' to 'Mobile', got {page.text_content('#phoneNumber--phoneType')!r}"
+                )
                 assert page.text_content("#wd_hisp").strip() == "Yes"
                 assert page.text_content("#wd_race").strip() == "White", f"Expected White fallback, got {page.text_content('#wd_race')}"
-                assert page.input_value('[data-automation-id="jobTitle"]') == "Software Engineer Intern"
-                assert page.input_value('[data-automation-id="company"]') == "ExampleTech"
-                assert page.input_value('[data-automation-id="formField-startDate"] [data-automation-id="dateSectionMonth-input"]') == "03"
-                assert page.input_value('[data-automation-id="formField-startDate"] [data-automation-id="dateSectionYear-input"]') == "2026"
-                school_chip = page.text_content('[data-automation-id="selectedItem"]')
+                assert page.input_value('#workExperience-4--jobTitle') == "Software Engineer Intern"
+                assert page.input_value('#workExperience-4--companyName') == "ExampleTech"
+                assert page.input_value('#workExperience-4--location') == "Remote", (
+                    f"Work Experience Location should be 'Remote' (not home address!), got {page.input_value('#workExperience-4--location')!r}"
+                )
+                assert page.input_value('#workExperience-4--startDate-dateSectionMonth-input') == "03"
+                assert page.input_value('#workExperience-4--startDate-dateSectionYear-input') == "2026"
+                assert page.input_value('#workExperience-4--roleDescription') == "Shipped 50+ full-stack TypeScript features."
+                # Role Description must NOT get an inline ✦ Draft button (only real open question #wd_why should!)
+                wd_draft_bars = page.locator('[data-jh-draft-bar]').count()
+                assert wd_draft_bars == 1, f"Expected 1 inline Draft bar on Workday (#wd_why only, NOT Role Description), got {wd_draft_bars}"
+                school_chip = page.text_content('[data-automation-id="formField-school"] [data-automation-id="selectedItem"]')
                 assert school_chip and "State University Springfield" in school_chip, f"School search failed: {school_chip!r}"
                 assert page.text_content('[data-automation-id="degree"]').strip() == "Bachelor's Degree"
                 assert page.input_value('[data-automation-id="gpa"]') == "3.57"
                 skill_chips = page.eval_on_selector_all('#skills_chips [data-automation-id="selectedItem"]', "els => els.map(e => e.textContent)")
                 assert len(skill_chips) == 10, f"Expected max 10 skills, got {len(skill_chips)}: {skill_chips!r}"
-                assert "Docker" in skill_chips and "Postgres" in skill_chips, f"JD-matched Docker/Postgres should be prioritized: {skill_chips!r}"
+                assert "Docker" in skill_chips and "PostgreSQL" in skill_chips, f"JD-matched Docker/PostgreSQL should be prioritized: {skill_chips!r}"
+                for bad_skill in ("Dart Guns", "Python IDLE", "C NMR", "Java Frameworks", "U-SQL"):
+                    assert bad_skill not in skill_chips, f"Garbage skill {bad_skill!r} was wrongly added: {skill_chips!r}"
+                assert "Python (Programming Language)" in skill_chips, f"Expected Python (Programming Language): {skill_chips!r}"
+                assert "C++ (Programming Language)" in skill_chips, f"Expected C++ (Programming Language): {skill_chips!r}"
                 # Click "+ Next Skill" in overlay to pull the next top unused skill from autofill.json
                 click_overlay(page, "btnNextSkill")
                 page.wait_for_function(
-                    "() => document.querySelectorAll('#skills_chips [data-automation-id=\"selectedItem\"]').length === 11",
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Added skill:')",
                     timeout=5000,
                 )
+                assert page.locator('#skills_chips [data-automation-id="selectedItem"]').count() == 11
                 wd_resume = page.eval_on_selector("#wd_resume", "el => el.files[0]?.name || ''")
                 assert wd_resume == "resume-v5.pdf"
-                print("[PASS] Workday: MAIN-world React commits, prompt dropdowns, repeating Work/Edu panels, dates, searchable School, EEO fallback, PDF upload")
+
+                # Verify Answer Memory suppresses company-specific questions ("WorkdayCorp") but prompts for reusable ones
+                page.select_option("#wd_company_specific", "no")
+                time.sleep(0.2)
+                mem_on_company_q = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('saveMemBox')?.classList.contains('show') || false"
+                )
+                assert not mem_on_company_q, "Company-specific question wrongly triggered Answer Memory!"
+                page.select_option("#wd_reusable_q", "yes")
+                page.wait_for_function(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('saveMemBox')?.classList.contains('show') === true",
+                    timeout=3000,
+                )
+
+                # Verify final Review step "Submit" DOES trigger Log as Applied toast (while earlier step Submit does not)
+                page.evaluate("() => { document.getElementById('wd_submit_btn').style.display = 'inline-block'; }")
+                page.click("#wd_submit_btn")
+                time.sleep(1.1)
+                toast_on_early_step = page.evaluate(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('submitToast')?.classList.contains('show') || false"
+                )
+                assert not toast_on_early_step, "Submit on My Information step should not trigger Log as Applied!"
+                page.evaluate("() => { document.querySelector('[data-automation-id=\"progressBarActiveStep\"]').textContent = 'Review'; }")
+                page.click("#wd_submit_btn")
+                page.wait_for_function(
+                    "() => document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('submitToast')?.classList.contains('show') === true",
+                    timeout=3000,
+                )
+                print("[PASS] Workday: auth-modal submit guard, async How Did You Hear (LinkedIn Website), opacity-0 radio, MAIN-world React commits, prompt dropdowns, repeating Work/Edu panels, dates, searchable School, EEO fallback, PDF upload")
 
                 # ── TEST 5: iCIMS nested iframe fixture ──
                 page.goto(f"{fixture_base}/icims_host.html", wait_until="networkidle")

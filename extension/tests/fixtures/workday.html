@@ -7,6 +7,7 @@
 <body>
   <div data-automation-id="applyFlowPage">
     <header>
+      <nav><div data-automation-id="menuItem">WorkdayCorp Careers</div></nav>
       <div data-automation-id="companyLogo"><img alt="WorkdayCorp" /></div>
       <h1 data-automation-id="jobPostingHeader">Software Engineer Intern</h1>
       <div data-automation-id="progressBarActiveStep">My Information &amp; Experience</div>
@@ -15,37 +16,90 @@
       </div>
     </header>
 
-    <form id="wd_form">
+    <!-- Workday Create Account dialog (hidden after account creation; tests false submit toast & consent memory) -->
+    <div id="wd_auth_modal" role="dialog" data-automation-id="createAccountPopup" style="display:none;">
+      <form id="wd_create_acct_form" onsubmit="event.preventDefault(); document.getElementById('wd_auth_modal').style.display='none';">
+        <label for="wd_acct_email">Email Address</label><input id="wd_acct_email" type="email" />
+        <label for="wd_acct_pw">Password</label><input id="wd_acct_pw" type="password" />
+        <label><input id="wd_acct_consent" type="checkbox" /> Yes, I consent to the terms</label>
+        <button id="wd_create_acct_btn" type="submit" data-automation-id="createAccountSubmitButton">Create Account</button>
+      </form>
+    </div>
+
+    <form id="wd_form" onsubmit="event.preventDefault();">
+      <!-- How Did You Hear About Us? async searchable dropdown with radio-style results -->
+      <div data-automation-id="formField-source">
+        <label for="source--source">How Did You Hear About Us?*</label>
+        <div data-automation-id="multiSelectContainer" id="source_multi">
+          <div id="source_chips"></div>
+          <input id="source--source" data-automation-id="searchBox" type="text" placeholder="Search" />
+        </div>
+      </div>
+
+      <!-- Canvas Kit opacity:0 radio group for previously worked for company / divisions / affiliates / subsidiaries -->
+      <fieldset id="prev_worker_fs" data-automation-id="formField-prevWorkerCustom">
+        <legend>Have you ever worked for KBR, or any of its divisions, affiliates or subsidiaries? If Yes, Please enter as much detail as possible.</legend>
+        <div>
+          <input id="prev_yes" type="radio" name="prevWorkerCustom" value="yes" style="opacity:0; position:absolute;" />
+          <label for="prev_yes">Yes</label>
+        </div>
+        <div>
+          <input id="prev_no" type="radio" name="prevWorkerCustom" value="no" style="opacity:0; position:absolute;" />
+          <label for="prev_no">No</label>
+        </div>
+      </fieldset>
+
       <!-- Controlled React inputs that REVERT unless __reactProps$test.onChange commits! -->
       <div><label for="wd_fn">First Name</label><input id="wd_fn" data-automation-id="legalNameSection_firstName" type="text" /></div>
       <div><label for="wd_ln">Last Name</label><input id="wd_ln" data-automation-id="legalNameSection_lastName" type="text" /></div>
+      <div>
+        <input id="wd_pref_cb" type="checkbox" style="opacity:0; position:absolute;" />
+        <label for="wd_pref_cb">I have a preferred name</label>
+      </div>
       <div><label for="wd_addr">Address Line 1</label><input id="wd_addr" data-automation-id="addressSection_addressLine1" type="text" /></div>
       <div><label for="wd_city">City</label><input id="wd_city" data-automation-id="addressSection_city" type="text" /></div>
       <div><label for="wd_zip">Postal Code</label><input id="wd_zip" data-automation-id="addressSection_postalCode" type="text" /></div>
       <div><label for="wd_phone">Phone Number</label><input id="wd_phone" data-automation-id="phone-number" type="tel" /></div>
 
-      <!-- Prompt dropdowns (State + Phone Device Type) -->
+      <!-- Prompt dropdowns (State + Phone Device Type defaulted to Landline as on WD115) -->
       <div data-automation-id="formField-countryRegion">
         <label for="wd_state">State</label>
         <button id="wd_state" type="button" aria-haspopup="listbox" data-automation-id="addressSection_countryRegion">Select One</button>
       </div>
       <div data-automation-id="formField-phoneDeviceType">
-        <label for="wd_dev">Phone Device Type</label>
-        <button id="wd_dev" type="button" aria-haspopup="listbox" data-automation-id="phone-device-type">Select One</button>
+        <label for="phoneNumber--phoneType">Phone Device Type</label>
+        <button id="phoneNumber--phoneType" name="phoneType" type="button" aria-haspopup="listbox">Landline</button>
       </div>
 
-      <!-- Repeating Work Experience Section -->
-      <section data-automation-id="workExperienceSection">
+      <!-- Modern WD115 Work Experience Section (no workExperienceSection daid; pre-opened panel 1 using id="workExperience-4--*") -->
+      <section id="wd115_work_section">
         <h3>Work Experience</h3>
-        <div id="work_panels"></div>
-        <button type="button" data-automation-id="add-button" id="add_work">Add</button>
+        <div id="work_panels">
+          <div class="wd-work-panel">
+            <label for="workExperience-4--jobTitle">Job Title</label>
+            <input id="workExperience-4--jobTitle" name="jobTitle" type="text" />
+            <label for="workExperience-4--companyName">Company</label>
+            <input id="workExperience-4--companyName" name="companyName" type="text" />
+            <label for="workExperience-4--location">Location</label>
+            <input id="workExperience-4--location" name="location" type="text" />
+            <input id="workExperience-4--currentlyWorkHere" name="currentlyWorkHere" type="checkbox" style="opacity:0; position:absolute;" />
+            <label for="workExperience-4--currentlyWorkHere">I currently work here</label>
+            <input id="workExperience-4--startDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" placeholder="MM" />
+            <input id="workExperience-4--startDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" placeholder="YYYY" />
+            <input id="workExperience-4--endDate-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" placeholder="MM" />
+            <input id="workExperience-4--endDate-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" placeholder="YYYY" />
+            <label for="workExperience-4--roleDescription">Role Description</label>
+            <textarea id="workExperience-4--roleDescription" name="roleDescription"></textarea>
+          </div>
+        </div>
+        <button type="button" id="add_work">Add Another</button>
       </section>
 
-      <!-- Repeating Education Section with Searchable School Typeahead -->
-      <section data-automation-id="educationSection">
-        <h3>Education</h3>
+      <!-- Modern WD115 Education Section titled "Academic Experience" (no educationSection daid!) -->
+      <section id="wd115_edu_section">
+        <h3>Academic Experience</h3>
         <div id="edu_panels"></div>
-        <button type="button" data-automation-id="add-button" id="add_edu">Add</button>
+        <button type="button" id="add_edu">Add</button>
       </section>
 
       <!-- Workday Skills Multi-Select Section -->
@@ -79,10 +133,29 @@
         <textarea id="wd_why" rows="3"></textarea>
       </div>
 
+      <!-- Company-specific screening select (must NOT prompt Answer Memory) + reusable screening select (SHOULD prompt) -->
+      <div>
+        <label for="wd_company_specific">Have you attended a WorkdayCorp campus recruiting event?</label>
+        <select id="wd_company_specific">
+          <option value="">Select One</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+      <div>
+        <label for="wd_reusable_q">Are you comfortable working in an agile team?</label>
+        <select id="wd_reusable_q">
+          <option value="">Select One</option>
+          <option value="yes">Yes</option>
+          <option value="no">No</option>
+        </select>
+      </div>
+
       <!-- Popup listbox container (rendered dynamically like Workday's portal) -->
       <div id="wd_popup" style="display:none; border:1px solid #ccc; padding:6px;"></div>
 
-      <button type="button" data-automation-id="bottom-navigation-next-button">Save and Continue</button>
+      <button id="wd_next_btn" type="button" data-automation-id="bottom-navigation-next-button">Save and Continue</button>
+      <button id="wd_submit_btn" type="submit" data-automation-id="bottom-navigation-next-button" style="display:none;">Submit</button>
     </form>
   </div>
 
@@ -103,9 +176,54 @@
       }, 100);
     }
 
-    document.querySelectorAll('#wd_form input[type="text"], #wd_form input[type="tel"], #wd_form textarea').forEach(makeStrictControlled);
+    document.querySelectorAll('#wd_form input[type="text"]:not([data-automation-id="searchBox"]), #wd_form input[type="tel"], #wd_form textarea').forEach(makeStrictControlled);
 
     const popup = document.getElementById('wd_popup');
+
+    // Async Workday "How Did You Hear About Us?" search widget:
+    // Immediately shows a non-matching category/loading header, then returns LinkedIn Referral + LinkedIn Website after 260ms
+    const sourceInput = document.getElementById('source--source');
+    const sourceChips = document.getElementById('source_chips');
+    sourceInput.__reactProps$test = {
+      onChange() {},
+      onKeyDown(ev) {
+        const q = String(ev?.target?.value || sourceInput.value || '').toLowerCase();
+        popup.setAttribute('data-automation-id', 'activeListContainer');
+        popup.innerHTML = '<div data-automation-id="menuItem">Search Results</div><div data-automation-id="promptOption">Employee Referral</div>';
+        popup.style.display = 'block';
+        setTimeout(() => {
+          popup.innerHTML = '';
+          if (q.includes('linkedin')) {
+            const hdr = document.createElement('div');
+            hdr.textContent = 'Search Results (2)';
+            popup.appendChild(hdr);
+            ['LinkedIn Referral', 'LinkedIn Website'].forEach((name) => {
+              const row = document.createElement('div');
+              row.setAttribute('data-automation-id', 'menuItem');
+              const radio = document.createElement('input');
+              radio.type = 'radio';
+              radio.name = 'wd_source_opt';
+              const opt = document.createElement('div');
+              opt.setAttribute('data-automation-id', 'promptOption');
+              opt.textContent = name;
+              const choose = () => {
+                radio.checked = true;
+                sourceChips.innerHTML = `<span data-automation-id="selectedItem">${name}</span>`;
+                sourceInput.value = '';
+                popup.style.display = 'none';
+              };
+              opt.addEventListener('click', choose);
+              radio.addEventListener('click', choose);
+              row.appendChild(radio);
+              row.appendChild(opt);
+              popup.appendChild(row);
+            });
+          } else {
+            popup.innerHTML = '<div data-automation-id="noItems">No Items.</div>';
+          }
+        }, 260);
+      },
+    };
     function bindPrompt(btnId, options) {
       const btn = document.getElementById(btnId);
       btn.addEventListener('click', () => {
@@ -126,7 +244,7 @@
     }
 
     bindPrompt('wd_state', ['California', 'Illinois', 'New York', 'Texas']);
-    bindPrompt('wd_dev', ['Home', 'Mobile', 'Work']);
+    bindPrompt('phoneNumber--phoneType', ['Landline', 'Mobile']);
     bindPrompt('wd_hisp', ['Yes', 'No', 'Decline to Self Identify']);
     bindPrompt('wd_race', ['Asian', 'Black or African American', 'White', 'Decline to Self Identify']);
 
@@ -200,34 +318,50 @@
       bindPrompt(`edu_deg_${eduCount}`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
     });
 
-    // Workday Skills searchable typeahead
+    // Workday Skills searchable checkbox typeahead (includes realistic EMSI/Lightcast garbage traps!)
     const skillInput = document.getElementById('wd_skills');
     const skillChips = document.getElementById('skills_chips');
     const skillCatalog = [
-      'TypeScript', 'Python', 'Rust', 'Java', 'C++', 'SQL',
-      'React', 'Next.js', 'Node.js', 'Flutter', 'Git', 'Docker', 'Postgres', 'Playwright'
+      'TypeScript',
+      'Python IDLE', 'Python (Programming Language)',
+      'Dart Guns',
+      'Rust (Programming Language)',
+      'Java Frameworks', 'Java (Programming Language)',
+      'C NMR', 'C++ (Programming Language)',
+      'U-SQL', 'SQL (Programming Language)',
+      'React', 'Next.js', 'Node.js', 'Flutter', 'Git', 'Docker', 'PostgreSQL', 'Playwright'
     ];
     skillInput.__reactProps$test = {
       onChange() {},
       onKeyDown(ev) {
         const q = String(ev?.target?.value || skillInput.value || '').toLowerCase();
-        const matches = skillCatalog.filter((s) => s.toLowerCase().includes(q));
+        const matches = skillCatalog.filter((s) => s.toLowerCase().includes(q) || (q === 'postgres' && s === 'PostgreSQL') || (q === 'c++' && s.toLowerCase().includes('c')));
         if (matches.length) {
+          popup.setAttribute('data-automation-id', 'activeListContainer');
           popup.innerHTML = '';
           popup.style.display = 'block';
           matches.forEach((name) => {
+            const row = document.createElement('div');
+            row.setAttribute('data-automation-id', 'menuItem');
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
             const o = document.createElement('div');
             o.setAttribute('data-automation-id', 'promptOption');
             o.textContent = name;
-            o.addEventListener('click', () => {
-              const chip = document.createElement('span');
-              chip.setAttribute('data-automation-id', 'selectedItem');
-              chip.textContent = name;
-              skillChips.appendChild(chip);
-              skillInput.value = '';
-              popup.style.display = 'none';
+            // Realistic WD115 checkbox toggle: only checking the checkbox (not clicking bare text twice) adds chip
+            cb.addEventListener('change', () => {
+              if (cb.checked) {
+                const chip = document.createElement('span');
+                chip.setAttribute('data-automation-id', 'selectedItem');
+                chip.textContent = name;
+                skillChips.appendChild(chip);
+                skillInput.value = '';
+                popup.style.display = 'none';
+              }
             });
-            popup.appendChild(o);
+            row.appendChild(cb);
+            row.appendChild(o);
+            popup.appendChild(row);
           });
         }
       },

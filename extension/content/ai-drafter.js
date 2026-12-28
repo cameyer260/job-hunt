@@ -15,8 +15,12 @@
     const daid = el.getAttribute('data-automation-id') || '';
     if (daid && SKIP_DAID_RE.test(daid)) return false;
 
-    // Skip Workday repeating work-experience description boxes
+    // Skip Workday repeating work-experience and education boxes (legacy daid & modern WD115 id/name)
     if (el.closest('[data-automation-id="workExperienceSection"], [data-automation-id="educationSection"]')) {
+      return false;
+    }
+    const idName = `${el.id || ''} ${el.name || ''}`;
+    if (/workexperience|education-\d+|roledescription/i.test(idName)) {
       return false;
     }
 

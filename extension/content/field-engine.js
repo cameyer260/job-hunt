@@ -77,7 +77,13 @@
           expanded: JH.expandPlaceWords(text),
         };
       })
-      .filter((i) => i.normText && !/^(select one|select|choose|please select|--)$/.test(i.normText));
+      .filter(
+        (i) =>
+          i.normText &&
+          !/^(select one|select|choose|please select|--|search results(\s+\d+)?|loading|no items|no results)$/.test(
+            i.normText
+          )
+      );
 
     if (!items.length) return null;
 
@@ -111,17 +117,20 @@
         }
       }
 
-      // 4. Every wanted word present, preferring fewest extra words
+      // 4. Every wanted word present, preferring fewest extra words and avoiding "referral" unless requested
+      const wantReferral = /\breferr/.test(wantNorm);
       let bestAll = null;
-      let bestExtra = Infinity;
+      let bestPenalty = Infinity;
       for (const item of items) {
         const words = item.expanded.split(' ').filter(Boolean);
         const padded = ` ${words.join(' ')} `;
         if (wantWords.every((w) => padded.includes(` ${w} `))) {
           const extra = words.length - wantWords.length;
-          if (extra < bestExtra) {
+          const refPenalty = !wantReferral && /\breferr/.test(item.normText) ? 100 : 0;
+          const penalty = extra + refPenalty;
+          if (penalty < bestPenalty) {
             bestAll = item.raw;
-            bestExtra = extra;
+            bestPenalty = penalty;
           }
         }
       }
@@ -196,11 +205,12 @@
 
     const target = match.el;
     const lbl = (target.id && document.querySelector(`label[for="${CSS.escape(target.id)}"]`)) || target.closest('label');
-    if (lbl) mouseClick(lbl);
-    if (!target.checked) {
-      mouseClick(target);
-      target.click();
+    if (lbl) {
+      mouseClick(lbl);
+      if (!target.checked) lbl.click();
     }
+    if (!target.checked) mouseClick(target);
+    if (!target.checked) target.click();
     highlightSuccess(lbl || target);
     return { ok: Boolean(target.checked), selectedText: match.text };
   }
@@ -212,12 +222,15 @@
       const yn = JH.parseYesNo(Array.isArray(candidates) ? candidates[0] : candidates);
       if (yn === null) return { ok: false, reason: 'non-boolean-checkbox' };
       const wantChecked = yn === 'yes';
+      const lbl = (cb.id && document.querySelector(`label[for="${CSS.escape(cb.id)}"]`)) || cb.closest('label');
       if (cb.checked !== wantChecked) {
-        const lbl = (cb.id && document.querySelector(`label[for="${CSS.escape(cb.id)}"]`)) || cb.closest('label');
-        if (lbl) mouseClick(lbl);
+        if (lbl) {
+          mouseClick(lbl);
+          if (cb.checked !== wantChecked) lbl.click();
+        }
         if (cb.checked !== wantChecked) cb.click();
       }
-      highlightSuccess(cb);
+      highlightSuccess(lbl || cb);
       return { ok: cb.checked === wantChecked, selectedText: wantChecked ? 'Checked' : 'Unchecked' };
     }
 
@@ -231,7 +244,10 @@
     const cb = match.el;
     if (!cb.checked) {
       const lbl = (cb.id && document.querySelector(`label[for="${CSS.escape(cb.id)}"]`)) || cb.closest('label');
-      if (lbl) mouseClick(lbl);
+      if (lbl) {
+        mouseClick(lbl);
+        if (!cb.checked) lbl.click();
+      }
       if (!cb.checked) cb.click();
     }
     highlightSuccess(cb);
@@ -344,57 +360,253 @@
     return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 8).map(JH.txt) };
   }
 
-  // Workday searchable typeahead (School, Field of Study, How Did You Hear nested prompt)
-  async function setWorkdaySearchable(input, candidates, label = '') {
-    const firstCand = String((Array.isArray(candidates) ? candidates[0] : candidates) || '').trim();
-    if (!firstCand) return { ok: false, reason: 'empty-value' };
+  const SKILL_TECH_QUALIFIERS =
+    /^(programming language|software|framework|web framework|library|javascript library|database|database management system|tool|operating system|version control|cloud|platform|markup language|query language|runtime|compiler|api|sdk|protocol|methodology|technology)$/i;
+
+  const SKILL_EXACT_ALIASES = {
+    postgres: ['postgresql', 'postgres'],
+    postgresql: ['postgresql', 'postgres'],
+    'node.js': ['node.js', 'nodejs', 'node js'],
+    'next.js': ['next.js', 'nextjs', 'next js'],
+    'html/css': ['html/css', 'html5', 'html', 'css'],
+    'linux/unix': ['linux/unix', 'linux', 'unix'],
+    'ci/cd': ['ci/cd', 'continuous integration and continuous delivery', 'continuous integration'],
+  };
+
+  function normSkillToken(s) {
+    // Preserve +, #, ., / so "C++" never collapses to "C" (matching e.g. "C NMR")
+    return String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9+#./\s-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function pickBestSkillOption(options, candidateValues) {
+    const candidates = Array.isArray(candidateValues) ? candidateValues : [candidateValues];
+    const items = options
+      .map((opt) => {
+        const text = String(opt.text ?? opt.textContent ?? '').replace(/\s+/g, ' ').trim();
+        const parenMatch = text.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+        return {
+          raw: opt,
+          text,
+          normFull: normSkillToken(text),
+          baseNorm: parenMatch ? normSkillToken(parenMatch[1]) : normSkillToken(text),
+          qualifier: parenMatch ? parenMatch[2].trim() : '',
+        };
+      })
+      .filter((i) => i.normFull);
+
+    if (!items.length) return null;
+
+    for (const cand of candidates) {
+      const want = normSkillToken(cand);
+      if (!want) continue;
+      const aliases = SKILL_EXACT_ALIASES[want] || [want];
+
+      // 1. Exact full match (e.g. "TypeScript", "C++", "Node.js", "PostgreSQL", "Docker")
+      const exact = items.find((i) => aliases.includes(i.normFull));
+      if (exact) return exact.raw;
+
+      // 2. Exact base match with a tech qualifier in parentheses (e.g. "Python (Programming Language)", "Dart (Programming Language)")
+      const qualified = items.find(
+        (i) => i.qualifier && aliases.includes(i.baseNorm) && SKILL_TECH_QUALIFIERS.test(i.qualifier)
+      );
+      if (qualified) return qualified.raw;
+
+      // 3. Exact phrase match for multi-word skills (e.g. "Retrieval-Augmented Generation")
+      if (want.length >= 8 && want.includes(' ')) {
+        const phrase = items.find((i) => i.normFull === want || i.baseNorm === want);
+        if (phrase) return phrase.raw;
+      }
+    }
+    return null;
+  }
+
+  // Workday searchable typeahead (School, Field of Study, Skills, How Did You Hear nested prompt)
+  async function setWorkdaySearchable(input, candidates, label = '', opts = {}) {
+    const candList = (Array.isArray(candidates) ? candidates : [candidates])
+      .map((c) => String(c || '').trim())
+      .filter(Boolean);
+    if (!candList.length) return { ok: false, reason: 'empty-value' };
+
+    const matcherFn = opts.strictSkill
+      ? (list) => pickBestSkillOption(list, candList)
+      : (list) => pickBestOption(list, candList, label);
+
+    const multiContainer = input.closest('[data-automation-id="multiSelectContainer"]');
+    const countSelectedChips = () =>
+      multiContainer ? multiContainer.querySelectorAll('[data-automation-id="selectedItem"]').length : 0;
+    const initialChips = countSelectedChips();
 
     input.scrollIntoView({ block: 'center', behavior: 'instant' });
     input.focus({ preventScroll: true });
 
-    const getOpts = () =>
-      Array.from(
-        document.querySelectorAll(
-          '[data-automation-id="promptOption"], [data-automation-id="menuItem"], [role="option"]'
-        )
-      ).filter(JH.isVisible);
-
-    const waitOpts = async (timeoutMs = 1400) => {
-      const end = Date.now() + timeoutMs;
-      while (Date.now() < end) {
-        await JH.sleep(140);
-        const found = getOpts();
-        if (found.length) return found;
-      }
-      return getOpts();
+    const NON_OPT_RE = /^(search results(\s*\(\d+\))?|loading\.{0,3}|no items\.?|no results\.?)$/i;
+    const filterValidOpts = (nodes) => {
+      const seen = new Set();
+      return nodes.filter((el) => {
+        if (!el || seen.has(el) || !JH.isVisible(el)) return false;
+        if (el.closest('header, nav, [role="navigation"]')) return false;
+        const text = JH.txt(el);
+        if (!text || NON_OPT_RE.test(text)) return false;
+        seen.add(el);
+        return true;
+      });
     };
 
-    // Try Enter first (Workday standard search trigger), then Tab fallback if needed
-    JH.bridgeCall(input, 'searchKey', { value: firstCand, key: 'Enter' });
-    let options = await waitOpts(1200);
-    if (!options.length) {
-      JH.bridgeCall(input, 'searchKey', { value: firstCand, key: 'Tab' });
-      options = await waitOpts(1200);
+    const getOpts = () => {
+      // Prefer options inside an active Workday popup/listbox container so page nav menuItems never pollute results
+      const popupContainers = Array.from(
+        document.querySelectorAll(
+          '[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"], [role="listbox"]'
+        )
+      ).filter(JH.isVisible);
+      if (popupContainers.length) {
+        const scoped = popupContainers.flatMap((c) =>
+          Array.from(
+            c.querySelectorAll(
+              '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [role="option"], [data-automation-id="menuItem"]'
+            )
+          )
+        );
+        // If inner promptOption elements exist, prefer them over outer menuItem wrappers
+        const inner = filterValidOpts(
+          scoped.filter((el) => el.getAttribute('data-automation-id') !== 'menuItem' || !el.querySelector('[data-automation-id="promptOption"]'))
+        );
+        if (inner.length) return inner;
+      }
+
+      const direct = filterValidOpts(
+        Array.from(
+          document.querySelectorAll(
+            '[data-automation-id="promptOption"], [data-automation-id="promptLeafNode"], [role="option"]'
+          )
+        )
+      );
+      if (direct.length) return direct;
+
+      return filterValidOpts(
+        Array.from(document.querySelectorAll('[data-automation-id="menuItem"]'))
+      );
+    };
+
+    const hasNoItemsNotice = () =>
+      Array.from(document.querySelectorAll('[data-automation-id="noItems"], [data-automation-id="activeListContainer"]')).some(
+        (el) => JH.isVisible(el) && /\bno\s+(items|results)\b/i.test(JH.txt(el))
+      );
+
+    // Wait until a MATCHING option appears (not just any initial category/loading item!) or timeout
+    const waitForMatch = async (timeoutMs = 2000) => {
+      const start = Date.now();
+      const end = start + timeoutMs;
+      let latestOpts = [];
+      while (Date.now() < end) {
+        await JH.sleep(140);
+        latestOpts = getOpts();
+        if (latestOpts.length) {
+          const hit = matcherFn(latestOpts);
+          if (hit) return { match: hit, options: latestOpts };
+        }
+        if (Date.now() - start >= 450 && !latestOpts.length && hasNoItemsNotice()) {
+          break;
+        }
+      }
+      latestOpts = getOpts();
+      return { match: matcherFn(latestOpts), options: latestOpts };
+    };
+
+    // Build up to 3 search queries (primary + fallback candidates or first distinctive token)
+    const queries = [];
+    const pushQuery = (q) => {
+      const t = String(q || '').trim();
+      if (t && !queries.includes(t)) queries.push(t);
+    };
+    pushQuery(candList[0]);
+    if (!opts.strictSkill) {
+      const firstToken = candList[0].split(/[\s,]+/).find((t) => t.length >= 4);
+      if (firstToken && firstToken !== candList[0]) pushQuery(firstToken);
     }
-    // Retry with first significant token if full string over-filtered
-    if (!options.length) {
-      const token = firstCand.split(/[\s,]+/).find((t) => t.length >= 4);
-      if (token && token !== firstCand) {
-        JH.bridgeCall(input, 'searchKey', { value: token, key: 'Enter' });
-        options = await waitOpts(1200);
+    for (const c of candList.slice(1)) {
+      if (queries.length >= 3) break;
+      pushQuery(c);
+    }
+
+    let match = null;
+    let lastOptions = [];
+
+    for (let qi = 0; qi < queries.length; qi++) {
+      const q = queries[qi];
+      const timeoutMs = candList.length === 1 ? 1200 : 1900;
+      JH.bridgeCall(input, 'searchKey', { value: q, key: 'Enter' });
+      let res = await waitForMatch(timeoutMs);
+      if (res.match) {
+        match = res.match;
+        lastOptions = res.options;
+        break;
+      }
+      lastOptions = res.options;
+
+      // Only try Tab fallback if Enter yielded zero options at all (some older Workday tenants trigger on Tab)
+      if (!lastOptions.length && qi === 0) {
+        JH.bridgeCall(input, 'searchKey', { value: q, key: 'Tab' });
+        res = await waitForMatch(900);
+        if (res.match) {
+          match = res.match;
+          lastOptions = res.options;
+          break;
+        }
+        lastOptions = res.options;
       }
     }
 
-    const match = pickBestOption(options, candidates, label);
     if (match) {
-      mouseClick(match);
+      const selectedText = JH.txt(match);
+      const row = match.closest('[data-automation-id="promptLeafNode"], [data-automation-id="menuItem"], [role="option"]');
+      const nativeToggle = row?.querySelector('input[type="checkbox"], input[type="radio"]');
+      const panelToggle = row?.querySelector('[data-automation-id="checkboxPanel"], [data-automation-id="radioBtn"]');
+
+      // Click the primary target ONCE (never double-click a div toggle and accidentally uncheck it!)
+      if (nativeToggle) {
+        mouseClick(nativeToggle);
+        if (!nativeToggle.checked) nativeToggle.click();
+      } else if (panelToggle) {
+        mouseClick(panelToggle);
+      } else {
+        mouseClick(match);
+      }
       await JH.sleep(220);
-      highlightSuccess(input);
-      return { ok: true, selectedText: JH.txt(match) };
+
+      // Fallback only if chip count did NOT increase AND native toggle isn't checked
+      const chipAdded = () => !multiContainer || countSelectedChips() > initialChips;
+      if (!chipAdded() && !nativeToggle?.checked && match.isConnected && JH.isVisible(match)) {
+        mouseClick(match);
+        await JH.sleep(180);
+      }
+      if (!chipAdded() && !nativeToggle?.checked && row && row !== match && row.isConnected && JH.isVisible(row)) {
+        mouseClick(row);
+        await JH.sleep(180);
+      }
+
+      // If caller requires a confirmed chip (e.g. Workday Skills), verify the chip count actually increased
+      if (opts.requireChip && multiContainer && countSelectedChips() <= initialChips) {
+        setTextValue(input, '', { noBlur: true });
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        return { ok: false, reason: 'chip-not-added', selectedText };
+      }
+
+      highlightSuccess(multiContainer || input);
+      return { ok: true, selectedText };
     }
 
+    if (opts.strictSkill) {
+      setTextValue(input, '', { noBlur: true });
+    }
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    return { ok: false, reason: 'no-wd-search-option', available: options.slice(0, 6).map(JH.txt) };
+    return { ok: false, reason: 'no-wd-search-option', available: lastOptions.slice(0, 6).map(JH.txt) };
   }
 
   // Resume PDF attachment via DataTransfer (decodes base64 locally so page CSP cannot block it)
@@ -505,6 +717,7 @@
   JH.highlightSuccess = highlightSuccess;
   JH.setTextValue = setTextValue;
   JH.pickBestOption = pickBestOption;
+  JH.pickBestSkillOption = pickBestSkillOption;
   JH.setNativeSelect = setNativeSelect;
   JH.setRadioGroup = setRadioGroup;
   JH.setCheckboxGroup = setCheckboxGroup;

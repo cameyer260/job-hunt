@@ -49,9 +49,8 @@
 
   JH.txt = (el) => String(el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
 
-  JH.isVisible = (el) => {
+  function isElementRendered(el) {
     if (!el || !el.isConnected) return false;
-    if (el.closest('#jh-autofill-root, [data-jh-ui="true"]')) return false;
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
       return false;
@@ -59,6 +58,48 @@
     if (el.offsetParent !== null) return true;
     const rects = el.getClientRects();
     return rects.length > 0 && rects[0].width > 0 && rects[0].height > 0;
+  }
+
+  function hasHiddenAncestor(el) {
+    let cur = el?.parentElement;
+    while (cur && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  JH.isVisible = (el) => {
+    if (!el || !el.isConnected) return false;
+    if (el.closest('#jh-autofill-root, [data-jh-ui="true"]')) return false;
+    if (isElementRendered(el)) return true;
+
+    // Workday Canvas Kit, MUI, Radix, and Tailwind visually hide native radio/checkbox inputs
+    // with `opacity: 0` or `sr-only` clipping while rendering a visible custom label/control.
+    if (el.tagName === 'INPUT' && (el.type === 'radio' || el.type === 'checkbox')) {
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden') return false;
+      if (hasHiddenAncestor(el)) return false;
+      const assocLabel =
+        (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)) ||
+        el.closest('label');
+      if (assocLabel && isElementRendered(assocLabel)) return true;
+      if (style.display !== 'none') {
+        const parent = el.parentElement;
+        if (
+          parent &&
+          parent !== document.body &&
+          parent !== document.documentElement &&
+          isElementRendered(parent)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   JH.normalizeText = (s) =>
@@ -145,6 +186,16 @@
     if (!box) return '';
     const legend = box.querySelector('legend');
     if (legend && JH.txt(legend)) return JH.txt(legend);
+    const labelledBy = box.getAttribute('aria-labelledby');
+    if (labelledBy) {
+      const parts = labelledBy
+        .split(/\s+/)
+        .map((id) => document.getElementById(id))
+        .filter(Boolean)
+        .map((n) => JH.txt(n))
+        .filter(Boolean);
+      if (parts.length) return parts.join(' ');
+    }
     const optionLabels = Array.from(box.querySelectorAll('input[type="radio"], input[type="checkbox"]'))
       .map((i) => i.closest('label') || (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)))
       .filter(Boolean);
@@ -154,7 +205,7 @@
     ).find((n) => {
       if (n.closest('[data-jh-ui="true"]')) return false;
       const t = JH.txt(n);
-      return t && t.length > 4 && t.length < 260 && !isOpt(n) && !n.querySelector('input, select, textarea');
+      return t && t.length > 4 && t.length < 450 && !isOpt(n) && !n.querySelector('input, select, textarea');
     });
     return cand ? JH.txt(cand) : '';
   };

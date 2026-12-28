@@ -14,6 +14,7 @@
   let mutationTimer = null;
   let mutationObserver = null;
   let dismissed = false;
+  let isAutofilling = false;
   let lastUrl = location.href;
 
   async function ensureProfileData(forceRefresh = false) {
@@ -39,13 +40,19 @@
     const trace = [];
     const startedAt = new Date().toISOString();
 
-    const filledRecords = await adapter.fill({
-      profile: data.profile,
-      answers: data.answers || {},
-      resumeVariantId: resumeVariantId || overlay?.getSelectedResumeId() || data.profile.resumes?.default,
-      jobContext: jobCtx,
-      trace,
-    });
+    let filledRecords;
+    isAutofilling = true;
+    try {
+      filledRecords = await adapter.fill({
+        profile: data.profile,
+        answers: data.answers || {},
+        resumeVariantId: resumeVariantId || overlay?.getSelectedResumeId() || data.profile.resumes?.default,
+        jobContext: jobCtx,
+        trace,
+      });
+    } finally {
+      isAutofilling = false;
+    }
 
     // 300ms post-fill read-back verification to detect controlled inputs that reverted
     const stickFailures = await JH.verifyFilledFields(filledRecords);
@@ -169,18 +176,50 @@
     }
   }
 
+  function isInsideAuthForm(el) {
+    const scope = el?.closest?.(
+      'form, [role="dialog"], [data-automation-id*="signIn" i], [data-automation-id*="createAccount" i]'
+    );
+    if (scope?.querySelector('input[type="password"]')) return true;
+    // Workday auth modals sometimes place password inputs outside the immediate form element
+    return Array.from(document.querySelectorAll('input[type="password"]')).some((p) => JH.isVisible(p));
+  }
+
+  const NON_REUSABLE_MEMORY_RE =
+    /\b(divisions?|affiliates?|subsidiaries|parent\s+company|i\s+consent|consent\s+to|terms\s+and\s+conditions|privacy\s+(policy|notice)|acknowledge\s+that|agree\s+to\s+the)\b/i;
+
+  function isCompanySpecificOrNonReusable(el, rawLabel) {
+    if (!rawLabel) return true;
+    if (NON_REUSABLE_MEMORY_RE.test(rawLabel)) return true;
+    const idName = `${el.id || ''} ${el.name || ''}`;
+    if (/workexperience|education-\d+|roledescription/i.test(idName)) return true;
+    if (el.closest('[data-automation-id="workExperienceSection"], [data-automation-id="educationSection"]')) {
+      return true;
+    }
+    const company = (JH.extractJobContext()?.company || '').trim();
+    if (company.length >= 3) {
+      const compRe = new RegExp(`\\b${JH.escapeRegex(company)}\\b`, 'i');
+      if (compRe.test(rawLabel)) return true;
+    }
+    return false;
+  }
+
   function wireAnswerMemoryCapture() {
     document.addEventListener(
       'change',
       (ev) => {
+        if (isAutofilling) return;
         const el = ev.target;
         if (!el || !el.isConnected || el.closest('#jh-autofill-root, [data-jh-ui="true"]')) return;
+        if (el.closest('[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"], [role="listbox"]')) return;
         if (!['INPUT', 'SELECT'].includes(el.tagName)) return;
         if (['file', 'hidden', 'password', 'submit', 'button'].includes(el.type)) return;
+        if (isInsideAuthForm(el)) return;
 
         const info = JH.buildFieldInfo(el);
         if (!info.rawLabel || info.rawLabel.length < 8) return;
         if (JH.mapSemanticKey(info)) return; // Already handled by standard profile rules
+        if (isCompanySpecificOrNonReusable(el, info.rawLabel)) return;
 
         let val = '';
         if (el.tagName === 'SELECT') {
@@ -202,19 +241,45 @@
     );
   }
 
+  const NON_SUBMIT_BTN_RE =
+    /\b(create\s+account|sign\s*in|sign\s*up|log\s*in|register|verify|resend|forgot|reset|password|save\s+and\s+continue|save\s+&\s+continue|continue|next|previous|back|cancel|close|search|filter|add|remove|delete|upload|apply\s+manually|autofill\s+with|use\s+my\s+last|apply\s+with|apply\s+now)\b/i;
+  const AUTH_ATTR_RE =
+    /signin|sign[-_]?in|createaccount|create[-_]?account|signup|sign[-_]?up|login|register|password|auth|forgot|verify/i;
+  const POSITIVE_SUBMIT_RE =
+    /\b(submit(\s+(my\s+)?(application|form))?|send\s+(my\s+)?application|complete\s+(my\s+)?application|finish\s+(my\s+)?application)\b|^\s*apply\s*$/i;
+  const WORKDAY_NON_FINAL_STEP_RE =
+    /\b(my\s+information|my\s+experience|application\s+questions|voluntary\s+disclosures|self\s+identify|autofill\s+with\s+resume|sign\s*in|create\s+account)\b/i;
+
+  function isFinalApplicationSubmitButton(btn, ctx) {
+    if (!btn || btn.closest('#jh-autofill-root, [data-jh-ui="true"]')) return false;
+    if (isInsideAuthForm(btn)) return false;
+
+    const text = (JH.txt(btn) || btn.value || btn.getAttribute('aria-label') || '').trim();
+    const daid = btn.getAttribute('data-automation-id') || '';
+    const attrHay = `${daid} ${btn.id || ''} ${btn.name || ''}`;
+
+    if (NON_SUBMIT_BTN_RE.test(text) || AUTH_ATTR_RE.test(attrHay)) return false;
+
+    if (ctx.ats === 'Workday') {
+      const step = JH.adapters.Workday?.detectStep?.() || '';
+      if (WORKDAY_NON_FINAL_STEP_RE.test(step) && !/\breview\b/i.test(step)) return false;
+      return /^\s*submit(\s+(my\s+)?application)?\s*$/i.test(text) || /^submitbutton$/i.test(daid);
+    }
+
+    if (POSITIVE_SUBMIT_RE.test(text)) return true;
+    if (btn.type === 'submit' && !text && JH.hasApplicationForm()) return true;
+    return false;
+  }
+
   function wireSubmitDetection() {
     // Watch for clicks on Submit Application buttons (we NEVER click them; we only notice when the USER clicks them)
     document.addEventListener(
       'click',
       (ev) => {
         const btn = ev.target?.closest?.('button, input[type="submit"]');
-        if (!btn || btn.closest('#jh-autofill-root, [data-jh-ui="true"]')) return;
-        const text = (JH.txt(btn) || btn.value || '').toLowerCase();
-        const isSubmit =
-          btn.type === 'submit' ||
-          /\bsubmit\s*(my\s*)?(application|form)?\b|\bapply\s*now\b/.test(text);
-        if (isSubmit && !/save and continue|next|previous|back|cancel/.test(text)) {
-          const ctx = JH.extractJobContext();
+        if (!btn) return;
+        const ctx = JH.extractJobContext();
+        if (isFinalApplicationSubmitButton(btn, ctx)) {
           setTimeout(() => overlay?.showSubmitToast(ctx.company, ctx.role), 900);
         }
       },
@@ -235,7 +300,13 @@
       onCaptureBug: runCaptureBug,
       onAddNextSkill: async () => {
         const data = await ensureProfileData(false);
-        const res = await JH.adapters.Workday?.addNextSkill?.(data?.profile, JH.extractJobContext());
+        isAutofilling = true;
+        let res;
+        try {
+          res = await JH.adapters.Workday?.addNextSkill?.(data?.profile, JH.extractJobContext());
+        } finally {
+          isAutofilling = false;
+        }
         if (res?.ok) {
           overlay.setStatus(`Added skill: ${res.added}`, 'ok');
           overlay.setNextSkill(res.nextSkill || null);
