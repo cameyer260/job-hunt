@@ -845,6 +845,57 @@ fn greylock_page(html: &str) -> Option<(usize, usize)> {
     Some((pair[1].parse().ok()?, pair[2].parse().ok()?))
 }
 
+/// The React error digest when a streamed Suspense boundary failed on the server.
+///
+/// Greylock renders the live list inside such a boundary. When its job backend fails
+/// (seen on every page past 1 and every filtered view in Dec 2026, in Chromium too),
+/// React streams `$RX("B:n","<digest>")` plus an `E{"digest":..}` flight row instead.
+/// Only the static first-page placeholder is left, which reads as "Page 1 of N".
+fn next_stream_error(html: &str) -> Option<String> {
+    static RX: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\$RX\("[^"]*"(?:\s*,\s*"([^"]*)")?"#).unwrap());
+    static FLIGHT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#":E\{\\?"digest\\?":\\?"([^"\\]+)"#).unwrap());
+    let caps = RX.captures(html).or_else(|| FLIGHT.captures(html))?;
+    let digest = caps.get(1).map(|m| m.as_str()).filter(|d| !d.is_empty());
+    Some(digest.unwrap_or("unknown").to_string())
+}
+
+enum GreylockPage {
+    Live(crate::http::FetchResponse),
+    /// The server streamed an error instead of the requested page (digest).
+    ServerError(String),
+    /// A different page than requested, e.g. the list changed mid-scan.
+    Mismatch(Option<(usize, usize)>),
+}
+
+/// Fetch one Greylock page. A server render failure is retried once so a single
+/// glitch does not cut the scan short.
+async fn greylock_fetch(
+    http: &HttpClient,
+    url: &str,
+    page: usize,
+    last: usize,
+) -> Result<GreylockPage, String> {
+    let mut attempt = 0;
+    loop {
+        let response = http.get_cached(url).await.map_err(|e| format!("{e:#}"))?;
+        if !(200..300).contains(&response.status) {
+            return Err(format!("HTTP {}", response.status));
+        }
+        // Accept the live list for the requested page even if an unrelated widget errored.
+        let found = greylock_page(&response.body);
+        if found == Some((page, last)) {
+            return Ok(GreylockPage::Live(response));
+        }
+        match next_stream_error(&response.body) {
+            Some(_) if attempt == 0 => attempt += 1,
+            Some(digest) => return Ok(GreylockPage::ServerError(digest)),
+            None => return Ok(GreylockPage::Mismatch(found)),
+        }
+    }
+}
+
 async fn greylock_pages(
     http: &HttpClient,
     name: &str,
@@ -868,24 +919,34 @@ async fn greylock_pages(
             .clear()
             .extend_pairs(&query)
             .append_pair("page", &page.to_string());
-        let response = match http.get_cached(url.as_str()).await {
-            Ok(response) if (200..300).contains(&response.status) => response,
-            Ok(response) => {
+        let response = match greylock_fetch(http, url.as_str(), page, last).await {
+            Ok(GreylockPage::Live(response)) => response,
+            Ok(GreylockPage::ServerError(digest)) => {
+                let kept = match page - 1 {
+                    1 => "page 1".to_string(),
+                    n => format!("pages 1-{n}"),
+                };
                 warnings.push(format!(
-                    "Greylock page {page}/{last}: HTTP {}",
-                    response.status
+                    "Greylock page {page}/{last}: greylock.com's server failed to render the job \
+                     list (upstream site error, digest {digest}); kept {} jobs from {kept}",
+                    rows.len()
+                ));
+                break;
+            }
+            Ok(GreylockPage::Mismatch(found)) => {
+                let got = found.map_or("no pagination".to_string(), |(p, n)| {
+                    format!("page {p}/{n}")
+                });
+                warnings.push(format!(
+                    "Greylock page {page}/{last} changed or repeated (got {got})"
                 ));
                 break;
             }
             Err(e) => {
-                warnings.push(format!("Greylock page {page}/{last}: {e:#}"));
+                warnings.push(format!("Greylock page {page}/{last}: {e}"));
                 break;
             }
         };
-        if greylock_page(&response.body) != Some((page, last)) {
-            warnings.push(format!("Greylock page {page}/{last} changed or repeated"));
-            break;
-        }
         let (jobs, alerts) = match parse_ssr_board_html(name, &response.final_url, &response.body) {
             Ok(parsed) => parsed,
             Err(e) => {
@@ -1337,6 +1398,139 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].title, "Intern 29");
+    }
+
+    /// A Greylock page: the static "Page 1" placeholder, then the live list for
+    /// `live` (if it rendered) and React's streamed error (if the server failed).
+    fn greylock_html(live: Option<usize>, last: usize, error: bool) -> String {
+        let list = |n: usize| {
+            format!(
+                r#"<ul aria-busy="false"><li><span class="uppercase">Acme</span>
+            <a href="/jobs/portfolio-jobs/?page={n}&amp;job=J{n}">Intern {n}</a></li></ul>
+            <nav aria-label="Pagination"><span class="sr-only">Page <!-- -->{n}<!-- --> of <!-- -->{last}</span></nav>"#
+            )
+        };
+        let mut html = list(1);
+        if let Some(n) = live {
+            html += &list(n);
+        }
+        if error {
+            html += r#"<script>$RX=function(b,c,d,e,f){};$RX("B:2","3309277806")</script>
+            <script>self.__next_f.push([1,"11e:E{\"digest\":\"3309277806\"}\n"])</script>"#;
+        }
+        html
+    }
+
+    #[test]
+    fn detects_streamed_server_errors() {
+        let digest = |html: &str| next_stream_error(html);
+        assert_eq!(
+            digest(&greylock_html(None, 30, true)).as_deref(),
+            Some("3309277806")
+        );
+        // Raw RSC responses and escaped flight rows inside the HTML.
+        assert_eq!(digest(r#"11e:E{"digest":"42"}"#).as_deref(), Some("42"));
+        assert_eq!(
+            digest(r#"self.__next_f.push([1,"7:E{\"digest\":\"7\"}\n"])"#).as_deref(),
+            Some("7")
+        );
+        assert_eq!(digest(r#"$RX("B:0")"#).as_deref(), Some("unknown"));
+        // Defining the helper is not a failure, and healthy pages have none.
+        assert_eq!(digest("<script>$RX=function(b,c,d,e,f){}</script>"), None);
+        assert_eq!(digest(&greylock_html(Some(2), 30, false)), None);
+    }
+
+    #[tokio::test]
+    async fn greylock_names_upstream_render_errors_and_retries_once() {
+        use axum::{extract::Query, response::Html as Page, routing::get, Router};
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let hits = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
+        let counter = hits.clone();
+        let route = Router::new().route(
+            "/jobs/portfolio-jobs/",
+            get(move |Query(q): Query<HashMap<String, String>>| {
+                let hits = counter.clone();
+                async move {
+                    let scenario = q.get("scenario").cloned().unwrap_or_default();
+                    let page: usize = q.get("page").and_then(|p| p.parse().ok()).unwrap_or(1);
+                    let n = {
+                        let mut hits = hits.lock().unwrap();
+                        let n = hits.entry(format!("{scenario}:{page}")).or_default();
+                        *n += 1;
+                        *n
+                    };
+                    Page(match scenario.as_str() {
+                        "down" => greylock_html(None, 3, true),
+                        "flaky" if page == 2 && n == 1 => greylock_html(None, 3, true),
+                        "repeat" => greylock_html(Some(1), 3, false),
+                        _ => greylock_html(Some(page), 3, false),
+                    })
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, route).await.unwrap() });
+        let dir = tempfile::tempdir().unwrap();
+        let http = HttpClient::new(
+            crate::config::HttpConfig {
+                request_delay_ms: 0,
+                ..Default::default()
+            },
+            dir.path().to_path_buf(),
+        )
+        .unwrap();
+
+        for (scenario, count, warning) in [
+            ("ok", 3, None),
+            ("flaky", 3, None),
+            ("down", 1, Some("server failed to render")),
+            ("repeat", 1, Some("changed or repeated (got page 1/3)")),
+        ] {
+            let first = crate::http::FetchResponse {
+                status: 200,
+                body: greylock_html(Some(1), 3, false),
+                from_cache: false,
+                final_url: format!("{host}/jobs/portfolio-jobs/?scenario={scenario}"),
+            };
+            let (jobs, _, result) = run_board(
+                "ssr:Greylock".into(),
+                greylock_pages(&http, "Greylock", &first).boxed(),
+            )
+            .await;
+            assert_eq!(jobs.len(), count, "{scenario}");
+            match warning {
+                None => {
+                    assert_eq!(
+                        result.status,
+                        SourceStatus::Ok,
+                        "{scenario}: {:?}",
+                        result.warnings
+                    )
+                }
+                Some(w) => {
+                    // Partial keeps saved Greylock roles from being closed.
+                    assert_eq!(result.status, SourceStatus::Partial, "{scenario}");
+                    assert_eq!(
+                        result.warnings.len(),
+                        1,
+                        "{scenario}: {:?}",
+                        result.warnings
+                    );
+                    assert!(result.warnings[0].contains(w), "{:?}", result.warnings);
+                }
+            }
+        }
+        let hits = hits.lock().unwrap();
+        let count = |key: &str| hits.get(key).copied().unwrap_or_default();
+        assert_eq!(count("down:2"), 2, "a server error is retried exactly once");
+        assert_eq!(count("down:3"), 0, "an outage stops the scan");
+        assert_eq!(count("flaky:2"), 2);
+        assert_eq!(count("ok:2"), 1);
+        drop(hits);
+        server.abort();
     }
 
     #[tokio::test]
