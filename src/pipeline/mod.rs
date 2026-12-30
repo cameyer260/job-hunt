@@ -1,3 +1,4 @@
+pub mod company_tags;
 pub mod dedupe;
 pub mod filter;
 pub mod normalize;
@@ -43,7 +44,7 @@ impl<I, T> DecisionBatch<I, T> {
             (None, None) => "stopped".to_string(),
         };
         Some(format!(
-            "{label}: {unanswered} {what}(s) not decided by the Decisions API ({reason}); {fallback}"
+            "{label}: {unanswered} {what}(s) left undecided — {reason}; {fallback}"
         ))
     }
 }
