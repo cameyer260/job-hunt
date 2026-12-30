@@ -13,7 +13,7 @@ pub mod site_crawler;
 use crate::ai::LlmRunner;
 use crate::config::{AiStageConfig, Config};
 use crate::http::HttpClient;
-use crate::models::{ContactCandidate, OutreachLead};
+use crate::models::{normalize_outreach_channel, ContactCandidate, OutreachLead, CHANNEL_COMPANY};
 use crate::sources::yc;
 use regex::Regex;
 use serde::Serialize;
@@ -130,6 +130,86 @@ fn target_tier(class: RoleClass, team_size: Option<u32>) -> u8 {
             RoleClass::Engineer => 4,
             RoleClass::Other => 5,
         }
+    }
+}
+
+/// Target tier at an established company (`channel = "company"`; lower is better):
+/// 0 engineering / software development managers, 1 directors or heads of engineering,
+/// 2 campus / university recruiters, 3 technical recruiters, 4 other recruiters, then
+/// technology executives and engineering leads (5), engineers (6), founders / CEO (7), other (8).
+pub fn company_contact_tier(title: &str) -> u8 {
+    static NON_OPERATOR: OnceLock<Regex> = OnceLock::new();
+    static RECRUITING: OnceLock<Regex> = OnceLock::new();
+    static MANAGER: OnceLock<Regex> = OnceLock::new();
+    static DIRECTOR: OnceLock<Regex> = OnceLock::new();
+    static CAMPUS_RECRUITER: OnceLock<Regex> = OnceLock::new();
+    static TECH_RECRUITER: OnceLock<Regex> = OnceLock::new();
+    static TECH_EXEC: OnceLock<Regex> = OnceLock::new();
+
+    let t = title.to_lowercase();
+    if t.trim().is_empty()
+        || re(
+            r"\b(investor|advisor|adviser|board member|board of directors|board director|partner at)\b",
+            &NON_OPERATOR,
+        )
+        .is_match(&t)
+    {
+        return 8;
+    }
+    // "Technical Recruiting Manager" is a recruiter, not an engineering manager.
+    let recruiting = re(r"\b(recruit\w*|sourcer|talent)\b", &RECRUITING).is_match(&t);
+    if !recruiting
+        && re(
+            r"\b(eng(ineering)?|software|software development|application development|applications development|platform|infrastructure|cloud|devops|sre|it)\s+manager\b|\bmanager,?\s+(of\s+)?(software|eng(ineering)?|application development|platform engineering|infrastructure|cloud)\b|\b(sdm|em)\b",
+            &MANAGER,
+        )
+        .is_match(&t)
+    {
+        return 0;
+    }
+    if !recruiting
+        && re(
+            r"\b(director|head),?\s+(of\s+)?(software\s+|platform\s+|cloud\s+)?(eng(ineering)?|software|technology|platform|infrastructure|cloud|devops|it|information technology|cybersecurity|security engineering)\b|\beng(ineering)?\s+director\b",
+            &DIRECTOR,
+        )
+        .is_match(&t)
+    {
+        return 1;
+    }
+    if recruiting {
+        let campus = re(
+            r"\b(campus|university|college|early[- ]career|early talent|emerging talent|intern(ship)?s?|student|new grad)\b[\w\s,&/-]{0,30}\b(recruit\w*|talent|relations|sourcer)\b|\b(recruit\w*|talent|sourcer)\b[\w\s,&/-]{0,30}\b(campus|university|college|early[- ]career|early talent|emerging talent|intern(ship)?s?|student)\b",
+            &CAMPUS_RECRUITER,
+        );
+        if campus.is_match(&t) {
+            return 2;
+        }
+        let technical = re(
+            r"\b(technical|tech|technology|engineering|software|it)\b[\w\s,&/-]{0,30}\b(recruit\w*|sourcer|talent)\b|\b(recruit\w*|sourcer|talent)\b[\w\s,&/-]{0,30}\b(technical|tech|technology|engineering|software)\b",
+            &TECH_RECRUITER,
+        );
+        return if technical.is_match(&t) { 3 } else { 4 };
+    }
+    match classify_title(&t) {
+        RoleClass::EngLeader | RoleClass::EngManager | RoleClass::Cto => 5,
+        RoleClass::Engineer => 6,
+        RoleClass::Founder | RoleClass::Ceo => 7,
+        RoleClass::Other
+            if re(r"\bcio\b|chief (information|digital) officer", &TECH_EXEC).is_match(&t) =>
+        {
+            5
+        }
+        RoleClass::Other => 8,
+    }
+}
+
+/// Target tier for a contact on a lead's outreach channel (lower is better): established
+/// companies use [`company_contact_tier`], startups the team-size tiers.
+pub fn contact_tier(title: &str, team_size: Option<u32>, channel: &str) -> u8 {
+    if normalize_outreach_channel(channel) == CHANNEL_COMPANY {
+        company_contact_tier(title)
+    } else {
+        target_tier(classify_title(title), team_size)
     }
 }
 
@@ -450,11 +530,20 @@ pub fn select_best_contact(
     pool: &[ContactCandidate],
     team_size: Option<u32>,
 ) -> Option<&ContactCandidate> {
+    select_best_contact_for_channel(pool, team_size, crate::models::CHANNEL_STARTUP)
+}
+
+/// [`select_best_contact`] on a lead's outreach channel ([`contact_tier`]).
+pub fn select_best_contact_for_channel<'a>(
+    pool: &'a [ContactCandidate],
+    team_size: Option<u32>,
+    channel: &str,
+) -> Option<&'a ContactCandidate> {
     pool.iter()
         .filter(|c| !c.name.trim().is_empty())
         .min_by_key(|c| {
             (
-                target_tier(classify_title(&c.title), team_size),
+                contact_tier(&c.title, team_size, channel),
                 c.email.is_none(),
                 !c.linkedin
                     .as_deref()
@@ -465,10 +554,11 @@ pub fn select_best_contact(
         })
 }
 
-fn sort_pool_best_first(pool: &mut [ContactCandidate], team_size: Option<u32>) {
+/// Best outreach targets first for a lead's channel and team size (stable for ties).
+pub fn sort_contacts_for_channel(pool: &mut [ContactCandidate], team_size: Option<u32>, channel: &str) {
     pool.sort_by_key(|c| {
         (
-            target_tier(classify_title(&c.title), team_size),
+            contact_tier(&c.title, team_size, channel),
             c.email.is_none(),
             c.linkedin.is_none(),
         )
@@ -489,7 +579,7 @@ fn set_if_empty(field: &mut String, value: Option<&str>) {
 pub fn apply_contacts_to_lead(lead: &mut OutreachLead, pool: &[ContactCandidate]) {
     let team_size = parse_team_size(&lead.team_size);
     let target: Option<ContactCandidate> = if lead.contact_name.trim().is_empty() {
-        select_best_contact(pool, team_size).cloned()
+        select_best_contact_for_channel(pool, team_size, &lead.channel).cloned()
     } else {
         let mut merged: Vec<ContactCandidate> = Vec::new();
         for c in pool
@@ -846,12 +936,13 @@ pub async fn enrich_lead(
         let p = preview(lead, &pool);
         if p.contact_name.is_empty() || p.email.is_empty() || p.linkedin.is_empty() {
             res.steps_run.push("site_crawl".into());
-            let crawl = site_crawler::crawl_company_site(
+            let crawl = site_crawler::crawl_company_site_for_channel(
                 http,
                 &lead.company,
                 &lead.website,
                 runner,
                 extract_cfg,
+                &lead.channel,
             )
             .await;
             res.warnings.extend(crawl.warnings.iter().cloned());
@@ -999,7 +1090,7 @@ pub async fn enrich_lead(
         }
     }
 
-    sort_pool_best_first(&mut pool, parse_team_size(&lead.team_size));
+    sort_contacts_for_channel(&mut pool, parse_team_size(&lead.team_size), &lead.channel);
     res.contacts_found = pool;
     res.updated = *lead != before;
     res
@@ -1320,5 +1411,82 @@ mod tests {
         assert_eq!(res.steps_run, vec!["existing"]);
         assert!(!res.updated);
         assert!(res.warnings.is_empty());
+    }
+
+    #[test]
+    fn company_tiers_rank_managers_then_directors_then_recruiters() {
+        let cases = [
+            ("Engineering Manager", 0),
+            ("Senior Software Engineering Manager", 0),
+            ("Software Development Manager II", 0),
+            ("VP, Software Engineering Manager", 0),
+            ("Manager, Software Engineering", 0),
+            ("IT Manager", 0),
+            ("Director of Engineering", 1),
+            ("Senior Director, Software Engineering", 1),
+            ("Head of Platform Engineering", 1),
+            ("Director of IT", 1),
+            ("University Recruiter", 2),
+            ("Campus Recruiting Lead", 2),
+            ("Recruiter, University Relations", 2),
+            ("Early Career Talent Acquisition Partner", 2),
+            ("Technical Recruiter", 3),
+            ("Technical Recruiting Manager", 3),
+            ("Talent Acquisition Partner, Engineering", 3),
+            ("Recruiter", 4),
+            ("Director of Talent Acquisition", 4),
+            ("VP of Engineering", 5),
+            ("Chief Technology Officer", 5),
+            ("CIO", 5),
+            ("Engineering Lead", 5),
+            ("Senior Software Engineer", 6),
+            ("Co-founder & CEO", 7),
+            ("Technical Account Manager", 8),
+            ("Business Development Manager", 8),
+            ("Product Manager", 8),
+            ("Board Director, Technology Committee", 8),
+            ("", 8),
+        ];
+        for (title, tier) in cases {
+            assert_eq!(company_contact_tier(title), tier, "{title}");
+        }
+        assert_eq!(contact_tier("Engineering Manager", Some(12), "company"), 0);
+        assert_eq!(contact_tier("CTO", Some(12), "company"), 5);
+        assert_eq!(contact_tier("CTO", Some(12), "startup"), 0);
+        assert_eq!(contact_tier("CTO", Some(12), ""), 0);
+    }
+
+    #[test]
+    fn best_contact_follows_the_lead_channel() {
+        let pool = vec![
+            cand("Jane Doe", "Co-founder & CTO"),
+            cand("Ann Lee", "University Recruiter"),
+            cand("Bob Ray", "Software Development Manager"),
+            cand("Cal Fox", "Director of Engineering"),
+        ];
+        let best = |channel: &str| {
+            select_best_contact_for_channel(&pool, Some(14), channel)
+                .unwrap()
+                .name
+                .clone()
+        };
+        assert_eq!(best("company"), "Bob Ray");
+        assert_eq!(best("startup"), "Jane Doe");
+        assert_eq!(select_best_contact(&pool, Some(14)).unwrap().name, "Jane Doe");
+
+        let mut sorted = pool.clone();
+        sort_contacts_for_channel(&mut sorted, Some(14), "company");
+        let names: Vec<&str> = sorted.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Bob Ray", "Cal Fox", "Ann Lee", "Jane Doe"]);
+
+        let mut lead = OutreachLead {
+            company: "Gateway Bank".into(),
+            team_size: "12000".into(),
+            channel: CHANNEL_COMPANY.into(),
+            ..Default::default()
+        };
+        apply_contacts_to_lead(&mut lead, &pool);
+        assert_eq!(lead.contact_name, "Bob Ray");
+        assert_eq!(lead.contact_title, "Software Development Manager");
     }
 }

@@ -4,7 +4,8 @@
 use crate::ai::prompts::build_brief_prompt;
 use crate::ai::{truncate_chars, LlmRequest, LlmRunner, TaskKind};
 use crate::config::AiStageConfig;
-use crate::contacts::site_crawler::{crawl_company_site, SiteCrawlResult};
+use crate::contacts::site_crawler::{crawl_company_site_for_channel, SiteCrawlResult};
+use crate::contacts::{parse_team_size, sort_contacts_for_channel};
 use crate::http::HttpClient;
 use crate::models::OutreachLead;
 use crate::storage;
@@ -41,8 +42,12 @@ pub fn build_company_context(lead: &OutreachLead, crawl: &SiteCrawlResult) -> St
         ));
     }
     if !crawl.contacts.is_empty() {
+        // Best targets for the lead's channel first: managers and recruiters at an established
+        // company, founders and engineering leaders at a startup.
+        let mut people = crawl.contacts.clone();
+        sort_contacts_for_channel(&mut people, parse_team_size(&lead.team_size), &lead.channel);
         s.push_str("People named on the website:\n");
-        for c in crawl.contacts.iter().take(6) {
+        for c in people.iter().take(6) {
             let title = if c.title.is_empty() {
                 "role unknown"
             } else {
@@ -265,7 +270,15 @@ pub async fn generate_brief(
     }
 
     // Raw website context only (no AI call) — the brief call does the reasoning.
-    let crawl = crawl_company_site(http, &lead.company, &lead.website, None, brief_cfg).await;
+    let crawl = crawl_company_site_for_channel(
+        http,
+        &lead.company,
+        &lead.website,
+        None,
+        brief_cfg,
+        &lead.channel,
+    )
+    .await;
     for w in &crawl.warnings {
         tracing::warn!(company = %lead.company, "{w}");
     }
@@ -533,6 +546,47 @@ mod tests {
         assert!(user.contains("Trusted by 200 finance teams."));
         assert!(user.contains("- Jane Doe — Co-founder & CTO"));
         assert!(user.contains("GitHub: https://github.com/acme-ai"));
+    }
+
+    #[tokio::test]
+    async fn company_leads_get_the_company_brief_and_manager_first_context() {
+        let site = spawn_test_site(vec![
+            ("/", r#"<html><body><a href="/leadership">Leadership</a></body></html>"#.to_string()),
+            (
+                "/leadership",
+                "<html><body><h3>Jane Doe</h3><p>CTO</p>\
+                 <h3>Cal Fox</h3><p>Director of Engineering</p>\
+                 <h3>Bob Ray</h3><p>Engineering Manager</p></body></html>"
+                    .to_string(),
+            ),
+        ])
+        .await;
+        let (data, cache) = setup(Some("profile"));
+        let http = fast_http(cache.path());
+        let runner = MockRunner::new([BRIEF_MD]);
+        let mut l = OutreachLead {
+            company: "Gateway Bank".into(),
+            team_size: "12000".into(),
+            contact_name: String::new(),
+            contact_title: String::new(),
+            channel: crate::models::CHANNEL_COMPANY.into(),
+            website: site,
+            ..lead()
+        };
+        generate_brief(&http, &mut l, data.path(), &runner, &test_stage_cfg(), false)
+            .await
+            .unwrap();
+
+        let req = runner.request(0);
+        assert!(req.system_prompt.contains("established company"));
+        assert!(req.system_prompt.contains("10-minute intro chat"));
+        let at = |needle: &str| {
+            req.user_prompt
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing {needle} in\n{}", req.user_prompt))
+        };
+        assert!(at("- Bob Ray — Engineering Manager") < at("- Cal Fox — Director of Engineering"));
+        assert!(at("- Cal Fox — Director of Engineering") < at("- Jane Doe — CTO"));
     }
 
     #[test]
