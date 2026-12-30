@@ -8,7 +8,7 @@
 <style>
   :root {
     --bg: #0d1117; --panel: #141b24; --panel-2: #1b2430; --line: #263241;
-    --text: #e6edf3; --muted: #8b9bb0; --accent: #5eb1ff;
+    --text: #e6edf3; --muted: #8b9bb0; --faint: #5d6b7e; --accent: #5eb1ff;
     --green: #4ade80; --yellow: #fbbf24; --red: #f87171; --purple: #c4a1ff; --teal: #2dd4bf;
     --orange: #fb923c; --pink: #f472b6;
   }
@@ -17,10 +17,10 @@
     font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
-  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px 20px;
+  header { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; padding: 12px 20px;
     border-bottom: 1px solid var(--line); }
-  h1 { font-size: 18px; margin: 0; letter-spacing: -0.02em; }
-  #counts { color: var(--muted); font-variant-numeric: tabular-nums; }
+  h1 { font-size: 17px; margin: 0; letter-spacing: -0.02em; }
+  #counts, #last-refreshed { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
   .spacer { flex: 1; }
   main { padding: 0 20px 40px; }
 
@@ -31,17 +31,159 @@
   button:hover:not(:disabled), .btn:hover { border-color: var(--accent); text-decoration: none; }
   button:disabled { opacity: .55; cursor: default; }
   .primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
-  input:focus, select:focus, textarea:focus, button:focus-visible, .btn:focus-visible {
+  button.link { background: none; border: 0; padding: 2px 4px; color: var(--accent); font-size: 12px; }
+  button.link:hover:not(:disabled) { text-decoration: underline; }
+  button.icon { padding: 3px 7px; }
+  button.danger:hover:not(:disabled) { border-color: var(--red); color: var(--red); }
+  input:focus, select:focus, textarea:focus, button:focus-visible, .btn:focus-visible, [tabindex]:focus-visible {
     outline: 2px solid var(--accent); outline-offset: -1px; }
+  [hidden] { display: none !important; }
 
-  #health { margin: 12px 20px 0; }
-  .banner { border: 1px solid; border-radius: 8px; padding: 10px 14px; margin-bottom: 8px; }
-  .banner ul { margin: 6px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; }
-  .banner.err { border-color: #7f2d2d; background: #2a1215; color: #ffc9c9; }
-  .banner.warn { border-color: #7a5a12; background: #2a2008; color: #ffe3a3; }
-  .pill-ok { border-radius: 999px; color: var(--green); border-color: #1f5133; background: #0f2418; }
-  #runs { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
-    margin-top: 8px; max-height: 340px; overflow: auto; }
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 10px 0 12px; }
+  nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+    color: var(--muted); padding: 10px 14px; }
+  nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .toolbar input[type="search"] { min-width: 300px; }
+  .shown { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .dd-btn.on { border-color: var(--accent); color: var(--text); background: rgba(94, 177, 255, .12); }
+
+  .chip-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+  .chip-label { color: var(--muted); font-size: 12px; min-width: 64px; }
+  .chip { border-radius: 999px; font-size: 12px; padding: 3px 10px; background: var(--panel);
+    color: var(--muted); border: 1px solid var(--line); }
+  .chip .cnt { font-variant-numeric: tabular-nums; opacity: .75; }
+  .chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent);
+    background: rgba(94, 177, 255, .14); font-weight: 600; }
+  .chip.track-swe[aria-pressed="true"] { color: var(--green); border-color: var(--green); background: rgba(74, 222, 128, .12); }
+  .chip.track-fde[aria-pressed="true"] { color: var(--purple); border-color: var(--purple); background: rgba(196, 161, 255, .12); }
+  .chip.track-solutions[aria-pressed="true"] { color: var(--pink); border-color: var(--pink); background: rgba(244, 114, 182, .12); }
+  .chip.track-cloud_devops[aria-pressed="true"] { color: var(--teal); border-color: var(--teal); background: rgba(45, 212, 191, .12); }
+  .chip.track-cybersecurity[aria-pressed="true"] { color: var(--red); border-color: var(--red); background: rgba(248, 113, 113, .12); }
+  .chip.track-enterprise[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); background: rgba(251, 146, 60, .12); }
+  .chip.track-data_eng[aria-pressed="true"] { color: var(--yellow); border-color: var(--yellow); background: rgba(251, 191, 36, .12); }
+  .split { display: inline-flex; }
+  .split .split-main { border-radius: 999px 0 0 999px; border-right-color: transparent; }
+  .split .split-arrow { border-radius: 0 999px 999px 0; padding: 3px 7px; }
+  .split .split-main[aria-pressed="true"] + .split-arrow { border-color: var(--accent); border-left-color: transparent;
+    background: rgba(94, 177, 255, .14); color: var(--text); }
+  .split .split-arrow[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--yellow); margin-left: 3px; }
+
+  .pop { position: absolute; z-index: 30; min-width: 250px; max-width: min(380px, calc(100vw - 16px));
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .5); padding: 10px; }
+  .pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+  .pop-list { display: flex; flex-direction: column; gap: 1px; max-height: 340px; overflow: auto; }
+  .pop-row { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; font-size: 13px; cursor: pointer; }
+  .pop-row:hover { background: var(--panel); }
+  .pop-row label { display: flex; align-items: center; gap: 8px; flex: 1; cursor: pointer; }
+  .pop-row .cnt { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pop-row.zero { opacity: .5; }
+  .pop-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .pop-foot { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .field input, .field select { color: var(--text); }
+  .tip { position: absolute; z-index: 40; max-width: 420px; background: #0b1016; border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); pointer-events: none; }
+  .tip-head { color: var(--muted); margin-bottom: 4px; }
+  .tip table { width: auto; }
+  .tip td { padding: 2px 10px 2px 0; border: 0; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+    background: var(--panel-2); white-space: nowrap; }
+  tbody tr:hover { background: #18212d; }
+  tr:last-child td { border-bottom: 0; }
+  tr.group.open td { border-bottom-color: #1e2733; }
+  tr.child td { background: rgba(94, 177, 255, .025); border-bottom-color: #1e2733; padding-top: 6px; padding-bottom: 6px; }
+  tr.child td:first-child { border-left: 2px solid rgba(94, 177, 255, .45); padding-left: 18px; color: var(--faint); }
+  td.co { min-width: 180px; }
+  .co-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .tag-btn { background: none; border: 0; padding: 0; margin-top: 3px; gap: 6px; }
+  .tag-btn .ind { color: var(--faint); font-size: 12px; }
+  .tag-btn:hover .ind { color: var(--text); text-decoration: underline dotted; }
+  .applied { color: var(--yellow); border: 1px solid #6b5313; border-radius: 999px; padding: 0 7px;
+    font-size: 11px; font-weight: 600; cursor: help; white-space: nowrap; }
+  td.role { min-width: 240px; max-width: 420px; overflow-wrap: anywhere; }
+  .role .title a { color: var(--text); font-weight: 500; }
+  .role .title a:hover { color: var(--accent); }
+  .meta { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .note { color: var(--muted); font-size: 12px; font-style: italic; margin-top: 3px; }
+  .note-input { width: 100%; margin-top: 4px; font-size: 12px; }
+  .expander { margin-top: 5px; font-size: 12px; padding: 1px 9px; border-radius: 999px; color: var(--accent); background: transparent; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .nowrap { white-space: nowrap; }
+  .clip { max-width: 260px; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px; min-width: 150px; }
+  .actions button, .actions .btn { font-size: 12px; padding: 3px 8px; }
+  td input.cell, td textarea.cell { width: 100%; min-width: 140px; background: transparent; }
+  td textarea.cell { resize: vertical; min-height: 32px; }
+  .empty { padding: 32px; text-align: center; color: var(--muted); }
+  .empty.small { padding: 14px; }
+  .more { margin-top: 10px; }
+
+  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px;
+    font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); }
+  .track-swe, .s-applied, .s-replied, .score-hi { color: var(--green); }
+  .track-cloud_devops, .s-go, .remote { color: var(--teal); }
+  .track-fde, .s-drafted { color: var(--purple); }
+  .s-new { color: var(--accent); }
+  .track-data_eng, .s-sent, .s-followed_up, .score-mid { color: var(--yellow); }
+  .track-solutions { color: var(--pink); }
+  .track-cybersecurity { color: var(--red); }
+  .track-enterprise { color: var(--orange); }
+  .s-skip, .s-skipped, .s-closed { color: var(--muted); }
+  .badge.type-fortune_500_enterprise { color: var(--orange); }
+  .badge.type-midsize_b2b_saas { color: var(--accent); }
+  .badge.type-it_consulting { color: var(--teal); }
+  .badge.type-startup { color: var(--green); }
+  .badge.type-big_tech_ai_quant { color: var(--purple); }
+  .badge.type-other { color: var(--muted); }
+  select.status { font-weight: 600; }
+
+  .subtabs { display: inline-flex; gap: 2px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 3px; margin-bottom: 10px; }
+  .subtabs button { border: 0; background: none; color: var(--muted); padding: 5px 12px; border-radius: 6px; }
+  .subtabs button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); font-weight: 600; }
+  .subtabs .cnt { font-variant-numeric: tabular-nums; opacity: .75; }
+  .drop { border: 1px dashed var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; color: var(--muted); }
+  .drop.over, .drop:hover { border-color: var(--accent); color: var(--text); }
+
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; display: flex; gap: 8px; align-items: baseline; }
+  .card h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 8px; }
+  .card h3:first-child { margin-top: 0; }
+  .card p.sub { margin: -2px 0 8px; }
+  .error-card { border-color: #7f2d2d; color: #ffc9c9; margin-bottom: 14px; }
+  .seg { display: grid; gap: 6px; }
+  .seg-opt { display: flex; gap: 10px; align-items: flex-start; padding: 7px 10px; border: 1px solid var(--line);
+    border-radius: 8px; cursor: pointer; }
+  .seg-opt:has(input:checked) { border-color: var(--accent); background: rgba(94, 177, 255, .08); }
+  .seg-opt input, .toggle input, .check input { margin-top: 3px; }
+  .seg-opt small, .toggle small { display: block; color: var(--muted); font-size: 12px; }
+  .toggle { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; cursor: pointer; }
+  .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+  .check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+  .inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .add-target { margin-top: 10px; }
+  .add-target > summary { cursor: pointer; color: var(--accent); width: max-content; }
+  td select.cell-select { font-size: 12px; padding: 2px 6px; max-width: 190px; }
+  .scroll-table { max-height: 460px; overflow: auto; }
+  .scroll-table thead th { position: sticky; top: 0; z-index: 1; }
+  #diag { margin-top: 14px; }
+  #diag > summary { cursor: pointer; font-weight: 600; }
+  #diag-issues { margin-top: 10px; }
+  .issue { border-left: 3px solid var(--line); padding: 4px 10px; margin-bottom: 8px; font-size: 12px; }
+  .issue ul { margin: 4px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
+  .issue.err { border-left-color: var(--red); }
+  .issue.warn { border-left-color: var(--yellow); }
+  #runs { margin-top: 10px; max-height: 520px; overflow: auto; }
   #runs details { margin-bottom: 6px; }
   #runs table { margin-top: 6px; }
   #runs > details > summary { cursor: pointer; }
@@ -58,61 +200,6 @@
   .run-issues { margin-top: 6px; }
   .run-issue { font-size: 12px; overflow-wrap: anywhere; }
   .anomaly { font-weight: 700; }
-
-  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 12px 0; }
-  nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
-    color: var(--muted); padding: 10px 14px; }
-  nav button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
-
-  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .toolbar input[type="search"] { min-width: 260px; }
-  .shown { color: var(--muted); font-size: 12px; }
-  .track-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
-  .track-bar .track-label { color: var(--muted); font-size: 12px; margin-right: 2px; }
-  .track-chip { border-radius: 999px; font-size: 12px; padding: 4px 10px; background: var(--panel);
-    color: var(--muted); border: 1px solid var(--line); }
-  .track-chip .cnt { font-variant-numeric: tabular-nums; opacity: .8; }
-  .track-chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent);
-    background: rgba(94, 177, 255, .14); font-weight: 600; }
-  .track-chip.track-swe[aria-pressed="true"] { color: var(--green); border-color: var(--green); background: rgba(74, 222, 128, .12); }
-  .track-chip.track-fde[aria-pressed="true"] { color: var(--purple); border-color: var(--purple); background: rgba(196, 161, 255, .12); }
-  .track-chip.track-solutions[aria-pressed="true"] { color: var(--pink); border-color: var(--pink); background: rgba(244, 114, 182, .12); }
-  .track-chip.track-cloud_devops[aria-pressed="true"] { color: var(--teal); border-color: var(--teal); background: rgba(45, 212, 191, .12); }
-  .track-chip.track-cybersecurity[aria-pressed="true"] { color: var(--red); border-color: var(--red); background: rgba(248, 113, 113, .12); }
-  .track-chip.track-enterprise[aria-pressed="true"] { color: var(--orange); border-color: var(--orange); background: rgba(251, 146, 60, .12); }
-  .track-chip.track-data_eng[aria-pressed="true"] { color: var(--yellow); border-color: var(--yellow); background: rgba(251, 191, 36, .12); }
-  .drop { border: 1px dashed var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; color: var(--muted); }
-  .drop.over, .drop:hover { border-color: var(--accent); color: var(--text); }
-
-  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-  th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
-    background: var(--panel-2); white-space: nowrap; }
-  tbody tr:hover { background: #18212d; }
-  tr:last-child td { border-bottom: 0; }
-  .sub { color: var(--muted); font-size: 12px; }
-  .nowrap { white-space: nowrap; }
-  .clip { max-width: 260px; overflow-wrap: anywhere; }
-  .actions { display: flex; flex-wrap: wrap; gap: 4px; min-width: 150px; }
-  .actions button, .actions .btn { font-size: 12px; padding: 3px 8px; }
-  td input.cell, td textarea.cell { width: 100%; min-width: 140px; background: transparent; }
-  td textarea.cell { resize: vertical; min-height: 32px; }
-  .empty { padding: 32px; text-align: center; color: var(--muted); }
-  .more { margin-top: 10px; }
-
-  .badge { display: inline-block; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px;
-    font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--muted); }
-  .t1, .track-swe, .s-applied, .s-replied, .score-hi { color: var(--green); }
-  .t2, .track-cloud_devops, .s-go, .remote { color: var(--teal); }
-  .t3, .track-fde, .s-drafted { color: var(--purple); }
-  .t4, .s-new { color: var(--accent); }
-  .t5, .track-data_eng, .s-sent, .s-followed_up, .score-mid { color: var(--yellow); }
-  .track-solutions { color: var(--pink); }
-  .track-cybersecurity { color: var(--red); }
-  .track-enterprise { color: var(--orange); }
-  .s-skip, .s-skipped, .s-closed { color: var(--muted); }
-  select.status { font-weight: 600; }
 
   .spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
     border-radius: 50%; animation: spin .7s linear infinite; }
@@ -144,18 +231,17 @@
   #new-outreach-form .modal-foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   .btn-sent { border-color: #7a5a12; color: var(--yellow); }
   .btn-draft { border-color: #5b4488; color: var(--purple); }
-  [hidden] { display: none !important; }
 
-  #toasts { position: fixed; bottom: 16px; right: 16px; z-index: 20; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+  #toasts { position: fixed; bottom: 16px; right: 16px; z-index: 50; display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
   .toast { background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--green);
     border-radius: 6px; padding: 10px 14px; box-shadow: 0 6px 20px rgba(0,0,0,.4); overflow-wrap: anywhere; }
   .toast.error { border-left-color: var(--red); }
   .toast.warn { border-left-color: var(--yellow); }
 
+  @media (max-width: 1000px) { .cards { grid-template-columns: 1fr; } }
   @media (max-width: 700px) {
     main { padding: 0 8px 32px; }
     header { padding: 10px; }
-    #health { margin: 8px 8px 0; }
     .toolbar input[type="search"] { min-width: 0; width: 100%; }
   }
 </style>
@@ -165,25 +251,21 @@
   <h1>job-hunt</h1>
   <span id="counts">Loading…</span>
   <span class="spacer"></span>
-  <button id="health-pill" class="pill-ok" hidden></button>
+  <span id="last-refreshed"></span>
   <button id="reload">Reload from disk</button>
 </header>
 
-<div id="health">
-  <div id="health-banners"></div>
-  <div id="runs" hidden></div>
-</div>
-
 <main>
-  <nav role="tablist">
+  <nav id="tabs" role="tablist">
     <button role="tab" data-tab="postings" aria-selected="true">Postings</button>
     <button role="tab" data-tab="outreach" aria-selected="false">Outreach</button>
     <button role="tab" data-tab="applications" aria-selected="false">Applications</button>
+    <button role="tab" data-tab="settings" aria-selected="false">Settings</button>
   </nav>
 
   <section id="tab-postings">
     <div class="toolbar">
-      <input type="search" id="p-search" placeholder="Search company, title, location…" aria-label="Search postings">
+      <input type="search" id="p-search" placeholder="Search company, title, location, industry…" aria-label="Search postings">
       <select id="p-status" aria-label="Status">
         <option value="new">Status: new</option>
         <option value="all">Status: all</option>
@@ -191,32 +273,25 @@
         <option value="skipped">Status: skipped</option>
         <option value="closed">Status: closed</option>
       </select>
-      <select id="p-tier" aria-label="Role tier">
-        <option value="">All role tiers</option>
-        <option value="1">1 · SWE</option>
-        <option value="2">2 · Full Stack</option>
-        <option value="3">3 · FDE / Solutions</option>
-        <option value="4">4 · Specialty eng</option>
-        <option value="5">5 · Data Eng</option>
+      <button type="button" id="p-loc-btn" class="dd-btn" data-pop-anchor aria-haspopup="true" aria-expanded="false">Locations: All ▾</button>
+      <select id="p-season" aria-label="Season">
+        <option value="">All seasons</option>
+        <option value="summer">Summer 2027</option>
+        <option value="fall">Fall 2027</option>
+        <option value="other">Co-op / Unspecified</option>
       </select>
-      <select id="p-loc" aria-label="Location rank">
-        <option value="">All locations</option>
-        <option value="1">1 · Remote</option>
-        <option value="2">2 · SF / Bay Area</option>
-        <option value="3">3 · St. Louis</option>
-        <option value="4">4 · Chicago</option>
-        <option value="5">5 · NYC</option>
-        <option value="6">6 · Elsewhere</option>
-      </select>
+      <button type="button" id="p-save-default" class="link" hidden title="Open the Postings tab with these locations, company types and season next time">Save as default view</button>
+      <span class="spacer"></span>
       <button type="button" id="p-unhide" hidden title="Restore postings hidden during this browser session"></button>
       <span class="shown" id="p-shown"></span>
     </div>
-    <div class="track-bar" id="p-tracks" role="group" aria-label="Filter by role track"></div>
-    <div class="sub" style="margin:-4px 0 8px">Actions: <strong>Hide</strong> = this session only (returns on refresh) · <strong>Skip</strong> = permanent (saved to CSV) · <strong>Applied</strong> = marks applied &amp; logs to applications.csv (if not already logged)</div>
+    <div class="chip-bar" id="p-types" role="group" aria-label="Filter by company type"></div>
+    <div class="chip-bar" id="p-tracks" role="group" aria-label="Filter by role track"></div>
     <div id="p-table"></div>
   </section>
 
   <section id="tab-outreach" hidden>
+    <div class="subtabs" id="o-channels" role="group" aria-label="Outreach channel"></div>
     <div class="toolbar">
       <input type="search" id="o-search" placeholder="Search company, city, signal, contact…" aria-label="Search outreach">
       <select id="o-status" aria-label="Status">
@@ -232,10 +307,10 @@
         <option value="skip">skip</option>
       </select>
       <button id="new-outreach-btn" class="primary">+ New Outreach</button>
-      <button id="prepare-go" disabled title="Find missing contacts, then draft missing briefs for all startups marked go. Nothing is sent.">Prepare all go</button>
+      <button id="prepare-go" disabled title="Find missing contacts, then draft missing briefs for every lead in this channel marked go. Nothing is sent.">Prepare all go</button>
       <span class="shown" id="o-shown"></span>
     </div>
-    <div class="track-bar" id="o-chips" role="group" aria-label="Filter outreach by stage"></div>
+    <div class="chip-bar" id="o-chips" role="group" aria-label="Filter outreach by stage"></div>
     <div id="o-table"></div>
   </section>
 
@@ -250,7 +325,62 @@
     </div>
     <div id="a-table"></div>
   </section>
+
+  <section id="tab-settings" hidden>
+    <div id="settings-error" class="card error-card" hidden></div>
+    <div class="cards">
+      <div class="card">
+        <h2>Duplicates &amp; grouping</h2>
+        <div id="set-grouping"></div>
+      </div>
+      <div class="card">
+        <h2>Decision-1 model &amp; role tracks</h2>
+        <div id="set-model"></div>
+      </div>
+      <div class="card wide">
+        <h2>Company tag overrides <span class="sub">settings.json</span></h2>
+        <p class="sub">Manual tags win over everything a scan infers, and apply at once. Tip: click a company's type badge on the Postings tab.</p>
+        <div id="set-overrides"></div>
+        <form id="ov-form" class="inline-form" autocomplete="off">
+          <input name="company" list="company-names" placeholder="Company" required aria-label="Company">
+          <select name="company_type" aria-label="Company type"><option value="">Type: automatic</option></select>
+          <select name="industry" aria-label="Industry"><option value="">Industry: automatic</option></select>
+          <button type="submit" class="primary">Add override</button>
+        </form>
+        <datalist id="company-names"></datalist>
+      </div>
+      <div class="card wide">
+        <h2>Target company watchlist <span class="sub">targets.json</span></h2>
+        <div class="toolbar">
+          <input type="search" id="t-search" placeholder="Search watchlist…" aria-label="Search watchlist">
+          <span class="shown" id="t-shown"></span>
+        </div>
+        <div id="t-table"></div>
+        <details class="add-target">
+          <summary>+ Add Company</summary>
+          <form id="t-form" class="inline-form" autocomplete="off">
+            <input name="name" placeholder="Company *" required aria-label="Company name">
+            <input name="city" placeholder="City (St. Louis, MO)" aria-label="City">
+            <input name="website" placeholder="Website" aria-label="Website">
+            <select name="ats" aria-label="ATS"><option value="">ATS: none (outreach only)</option></select>
+            <input name="board" placeholder="Board slug or URL" aria-label="ATS board">
+            <select name="company_type" aria-label="Company type"><option value="">Type: automatic</option></select>
+            <select name="industry" aria-label="Industry"><option value="">Industry: automatic</option></select>
+            <button type="submit" class="primary">Add company</button>
+          </form>
+        </details>
+      </div>
+    </div>
+    <details id="diag" class="card">
+      <summary>Run Log &amp; Diagnostics <span class="sub" id="diag-summary"></span></summary>
+      <div id="diag-issues"></div>
+      <div id="runs"><span class="sub">Loading…</span></div>
+    </details>
+  </section>
 </main>
+
+<div id="pop" class="pop" hidden role="dialog"></div>
+<div id="tip" class="tip" hidden role="tooltip"></div>
 
 <div id="scrim" hidden></div>
 <div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
@@ -270,6 +400,12 @@
         <option value="new">new</option>
       </select>
     </label>
+    <label>Channel
+      <select name="channel">
+        <option value="startup" selected>Startup</option>
+        <option value="company">Company (Regional / F500)</option>
+      </select>
+    </label>
     <label>Website
       <input name="website" placeholder="https://simplyconvert.com">
     </label>
@@ -285,7 +421,7 @@
     <label>Email
       <input name="email" type="email" placeholder="hr@company.com">
     </label>
-    <label>LinkedIn URL
+    <label class="full">LinkedIn URL
       <input name="linkedin" placeholder="https://linkedin.com/company/...">
     </label>
     <label class="full">Notes
@@ -324,14 +460,46 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const PAGE = 250;
+// Used until /api/settings answers, and if it cannot be read.
+const DEFAULT_SETTINGS = {
+  dedupe_level: 4, hide_applied_companies: false, applied_match_level: 2, use_decision_dedupe: true,
+  decision_model: "google/gemini-decision-2", enabled_tracks: ["swe", "fde", "cloud_devops", "cybersecurity"],
+  company_overrides: {}, default_company_types: [], default_locations: [], default_seasons: [],
+};
+const EMPTY_CATALOGS = {
+  company_types: [], industries: [], tracks: [], location_tags: [],
+  dedupe_levels: [], applied_match_levels: [], decision_models: [], ats: [],
+};
+const LOCATION_TAG_IDS = ["stl", "kc", "chicago", "remote", "midwest", "bay_area", "nyc", "other_us"];
+const LOCATION_PRESETS = [
+  { id: "regional", label: "Regional (STL + KC + CHI)", tags: ["stl", "kc", "chicago"] },
+  { id: "midwest", label: "Midwest", tags: ["midwest"] },
+  { id: "remote", label: "Remote", tags: ["remote"] },
+];
+const SEASONS = [
+  { id: "summer", label: "Summer 2027" },
+  { id: "fall", label: "Fall 2027" },
+  { id: "other", label: "Co-op / Unspecified" },
+];
 const state = {
-  postings: [], outreach: [], applications: [],
+  postings: [], outreach: [], applications: [], targets: [], health: null,
+  settings: DEFAULT_SETTINGS, catalogs: EMPTY_CATALOGS,
+  settingsError: null, targetsError: null, healthError: null, defaultsApplied: false,
   limit: { postings: PAGE, outreach: PAGE, applications: PAGE },
   preparing: false,
-  busy: new Set(),          // "enrich:<id>" / "brief:<id>"
-  hiddenPostings: new Set(), // session-only UI dismissals (cleared on refresh)
-  selectedTracks: new Set(), // empty = show all tracks
-  brief: null,              // { leadId, slug, saved }
+  busy: new Set(),              // "enrich:<id>" / "brief:<id>"
+  hiddenPostings: new Set(),    // session-only UI dismissals (cleared on refresh)
+  selectedTracks: new Set(),    // empty = every enabled track
+  selectedTypes: new Set(),     // empty = every company type
+  excludedIndustries: new Map(), // company type -> industries unchecked under it
+  locations: new Set(),         // location tags, OR-ed; empty = anywhere
+  expanded: new Set(),          // "<level>:<group key>" of open groups
+  noteOpen: new Set(),          // posting ids with the note editor open
+  groups: new Map(),            // rendered group key -> its postings
+  appliedTips: new Map(),       // company_key -> company_applied, for the tooltip
+  pop: null,                    // { kind: "loc" | "ind" | "tag", type?, id?, initial? }
+  channel: "startup",
+  brief: null,                  // { leadId, slug, saved }
 };
 const OUTREACH_STATUSES = ["new", "go", "skip", "drafted", "sent", "followed_up", "replied"];
 const isSentStatus = (s) => s === "sent" || s === "followed_up" || s === "replied";
@@ -344,18 +512,13 @@ const OUTREACH_CHIPS = [
   { id: "go", label: "Approved (go)", match: (l) => l.status === "go" },
   { id: "new", label: "New", match: (l) => l.status === "new" },
 ];
-const ROLE_TIERS = { 1: "SWE", 2: "Full Stack", 3: "FDE / Solutions", 4: "Specialty", 5: "Data Eng" };
-const ROLE_TRACKS = [
-  { id: "swe", label: "Traditional SWE" },
-  { id: "fde", label: "Forward Deployed / Impl" },
-  { id: "solutions", label: "Sales / Solutions" },
-  { id: "cloud_devops", label: "Cloud / DevOps / Infra" },
-  { id: "cybersecurity", label: "Cybersecurity / GRC" },
-  { id: "enterprise", label: "Enterprise Systems" },
-  { id: "data_eng", label: "Data / Analytics Eng" },
+const CHANNELS = [
+  { id: "startup", label: "Startup Outreach" },
+  { id: "company", label: "Company Outreach" },
+  { id: "all", label: "All" },
 ];
-const ROLE_TRACK_LABELS = Object.fromEntries(ROLE_TRACKS.map((t) => [t.id, t.label]));
-const postingTrack = (p) => (p.role_track && ROLE_TRACK_LABELS[p.role_track]) ? p.role_track : "swe";
+const leadChannel = (l) => (l.channel === "company" ? "company" : "startup");
+const inChannel = (l) => state.channel === "all" || leadChannel(l) === state.channel;
 
 // All scraped data is untrusted: escape every interpolation and allow only web/mail links.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
@@ -398,40 +561,121 @@ async function api(method, url, body) {
   return data;
 }
 
+// ---------- catalogs (labels come from /api/settings) ----------
+const humanize = (id) => String(id || "").replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const catalogEntry = (list, id) => state.catalogs[list].find((e) => e.id === id);
+const typeLabel = (id, short) => { const e = catalogEntry("company_types", id); return e ? (short ? e.short : e.label) : humanize(id); };
+const industryLabel = (id) => catalogEntry("industries", id)?.label || humanize(id);
+const trackLabel = (id) => catalogEntry("tracks", id)?.label || humanize(id);
+const locLabel = (id, short) => { const e = catalogEntry("location_tags", id); return e ? (short ? e.short : e.label) : humanize(id); };
+const distinct = (values) => [...new Set(values)].filter(Boolean).sort();
+const typeIds = () => state.catalogs.company_types.length
+  ? state.catalogs.company_types.map((e) => e.id) : distinct(state.postings.map(typeOf));
+const industryIds = () => state.catalogs.industries.length
+  ? state.catalogs.industries.map((e) => e.id) : distinct(state.postings.map(industryOf));
+const locTagIds = () => state.catalogs.location_tags.length
+  ? state.catalogs.location_tags.map((e) => e.id) : LOCATION_TAG_IDS;
+const typeEntries = () => typeIds().map((id) => ({ id, label: typeLabel(id) }));
+const industryEntries = () => industryIds().map((id) => ({ id, label: industryLabel(id) }));
+function options(entries, current) {
+  const list = entries.some((e) => e.id === current) || !current ? entries : [...entries, { id: current, label: current }];
+  return list.map((e) => `<option value="${esc(e.id)}" ${e.id === current ? "selected" : ""}>${esc(e.label)}</option>`).join("");
+}
+// Enabled tracks in catalog order: the role chips.
+function visibleTracks() {
+  const enabled = state.settings.enabled_tracks || [];
+  const all = state.catalogs.tracks.length ? state.catalogs.tracks : enabled.map((id) => ({ id, label: humanize(id) }));
+  return enabled.length ? all.filter((t) => enabled.includes(t.id)) : all;
+}
+
 // ---------- loading ----------
-async function load(name) {
+async function load(name, ready) {
   try {
-    state[name] = await api("GET", "/api/" + name);
+    const data = await api("GET", "/api/" + name);
+    if (ready) await ready;
+    state[name] = data;
     render[name]();
   } catch (e) {
-    $(name[0] + "-table").innerHTML = `<div class="table-wrap empty">Could not load ${name}: ${esc(e.message)}</div>`;
+    $(name[0] + "-table").innerHTML = `<div class="table-wrap empty">Could not load ${esc(name)}: ${esc(e.message)}</div>`;
     toast(`Could not load ${name}: ${e.message}`, "error");
   }
   renderCounts();
 }
+async function loadSettings() {
+  try {
+    applySettings(await api("GET", "/api/settings"));
+    state.settingsError = null;
+  } catch (e) {
+    state.settingsError = e.message;
+    toast(`Could not load settings: ${e.message}`, "error");
+  }
+  if (!state.defaultsApplied) applyDefaultFilters();
+  renderSettings();
+}
+function applySettings(res) {
+  state.settings = { ...DEFAULT_SETTINGS, ...res.settings };
+  if (res.catalogs) {
+    state.catalogs = { ...EMPTY_CATALOGS, ...res.catalogs };
+    fillCatalogSelects();
+  }
+  renderSettings();
+}
+async function loadTargets() {
+  try {
+    state.targets = await api("GET", "/api/targets");
+    state.targetsError = null;
+  } catch (e) { state.targetsError = e.message; }
+  renderTargets();
+}
 function loadAll() {
-  return Promise.all([load("postings"), load("outreach"), load("applications"), loadHealth()]);
+  // Postings render only once the settings are in, so grouping never flashes the wrong level.
+  const settingsReady = loadSettings();
+  return Promise.all([settingsReady, load("postings", settingsReady), load("outreach"),
+    load("applications"), loadHealth(), loadTargets()]);
 }
 function renderCounts() {
-  const open = state.postings.filter((p) => p.status === "new").length;
-  const go = state.outreach.filter((l) => l.status === "go").length;
-  const drafts = state.outreach.filter((l) => l.status === "drafted").length;
-  const sent = state.outreach.filter((l) => isSentStatus(l.status)).length;
+  const open = state.postings.filter((p) => statusOf(p) === "new" && !appliedHidden(p)).length;
+  const go = state.outreach.filter((l) => l.status === "go" && inChannel(l)).length;
   $("prepare-go").disabled = state.preparing || state.busy.size > 0 || !go;
   if (!state.preparing) $("prepare-go").textContent = `Prepare all go (${go})`;
   $("counts").textContent =
-    `${open} new of ${state.postings.length} postings · ${state.outreach.length} leads (${drafts} draft, ${sent} sent, ${go} go) · ${state.applications.length} applications`;
+    `${open} new postings · ${state.outreach.length} leads · ${state.applications.length} applications`;
 }
 
-// ---------- health ----------
+// ---------- health: header timestamp and the Run Log in Settings ----------
 async function loadHealth() {
-  const banners = $("health-banners"), pill = $("health-pill");
-  let h;
-  try { h = await api("GET", "/api/health"); }
-  catch (e) {
-    banners.innerHTML = `<div class="banner err">Could not load run health: ${esc(e.message)}</div>`;
+  try {
+    state.health = await api("GET", "/api/health");
+    state.healthError = null;
+  } catch (e) { state.healthError = e.message; }
+  renderHealth();
+}
+function fmtWhen(d) {
+  return isNaN(d) ? "unknown" : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+function renderHealth() {
+  const h = state.health, stamp = $("last-refreshed");
+  if (!h) {
+    stamp.textContent = "Last refreshed: unknown";
+    stamp.title = state.healthError || "";
+    $("diag-summary").textContent = "· unavailable";
+    $("diag-issues").innerHTML = "";
+    $("runs").innerHTML = `<span class="sub">Could not load the run log: ${esc(state.healthError)}</span>`;
     return;
   }
+  const newest = h.recent_runs[h.recent_runs.length - 1];
+  if (newest) {
+    const when = new Date(newest.finished_at || newest.started_at);
+    stamp.textContent = `Last refreshed: ${fmtWhen(when)}`;
+    stamp.title = `Newest run: ${newest.command}, finished ${isNaN(when) ? "at an unknown time" : when.toLocaleString()}`;
+  } else {
+    stamp.textContent = "No scans yet";
+    stamp.title = "Run `job-hunt scan` to fetch postings";
+  }
+  const nErr = h.latest_errors.length, nWarn = h.latest_warnings.length;
+  $("diag-summary").textContent = "· " + [nErr && `${nErr} error(s)`, nWarn && `${nWarn} warning(s)`,
+    `${h.recent_runs.length} run(s) logged`].filter(Boolean).join(" · ");
+
   const list = (cls, title, items) => {
     if (!items.length) return "";
     const ul = (xs) => `<ul>${xs.map((i) => `<li${isAnomaly(i) ? ' class="anomaly"' : ""}>${esc(i)}</li>`).join("")}</ul>`;
@@ -439,18 +683,15 @@ async function loadHealth() {
       // Mass-closure anomalies stay in view even when the rest of the list is folded away.
       const pinned = items.filter(isAnomaly), rest = items.filter((i) => !isAnomaly(i));
       const more = pinned.length ? `Show ${rest.length} more warning(s)` : `Show all ${items.length} warnings`;
-      return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>
+      return `<div class="issue ${cls}"><strong>${title}</strong>
         ${pinned.length ? ul(pinned) : ""}
         ${rest.length ? `<details><summary style="cursor:pointer;margin-top:4px">${more}</summary>${ul(rest)}</details>` : ""}</div>`;
     }
-    return `<div class="banner ${cls}"><strong>${title}</strong> <button data-runs>Inspect recent runs</button>${ul(items)}</div>`;
+    return `<div class="issue ${cls}"><strong>${title}</strong>${ul(items)}</div>`;
   };
-  banners.innerHTML =
-    list("err", `${h.latest_errors.length} source error(s) in the latest runs`, h.latest_errors) +
-    list("warn", `${h.latest_warnings.length} warning(s) / drift in the latest runs`, h.latest_warnings);
-  const healthy = !h.latest_errors.length && !h.latest_warnings.length;
-  pill.hidden = !healthy;
-  pill.textContent = h.recent_runs.length ? "● Sources healthy" : "● No runs logged yet";
+  $("diag-issues").innerHTML =
+    list("err", `${nErr} source error(s) in the latest runs`, h.latest_errors) +
+    list("warn", `${nWarn} warning(s) / drift in the latest runs`, h.latest_warnings);
 
   const runs = [...h.recent_runs].reverse();
   $("runs").innerHTML = runs.length ? runs.map((r, i) => {
@@ -468,11 +709,11 @@ async function loadHealth() {
       ${warnings.length ? `<div class="run-issues run-issue warn"><strong>Warnings (${warnings.length})</strong>
         <ul>${warnings.map((w) => `<li${isAnomaly(w) ? ' class="anomaly"' : ""}>${esc(w)}</li>`).join("")}</ul></div>` : ""}
       ${renderSampleClosed(r.deltas)}
-      ${r.sources.length ? `<table><thead><tr><th>Source</th><th>Status</th><th>HTTP</th><th>Fetched</th><th>Kept</th><th>Notes</th></tr></thead><tbody>
+      ${r.sources.length ? `<div class="table-wrap"><table><thead><tr><th>Source</th><th>Status</th><th>HTTP</th><th>Fetched</th><th>Kept</th><th>Notes</th></tr></thead><tbody>
         ${r.sources.map((s) => `<tr><td>${esc(s.source_name)}</td><td>${esc(s.status)}</td><td>${esc(s.http_status ?? "–")}</td>
           <td>${esc(s.fetched_count)}</td><td>${esc(s.kept_count)}</td>
           <td class="sub">${esc([s.error, ...s.warnings].filter(Boolean).join("; "))}</td></tr>`).join("")}
-      </tbody></table>` : ""}
+      </tbody></table></div>` : ""}
     </details>`;
   }).join("") : `<span class="sub">No runs logged yet.</span>`;
 }
@@ -495,7 +736,7 @@ function renderRunDeltas(d) {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const closed = d.newly_closed || 0;
   const tracks = ranked(d.new_by_track)
-    .map(([t, n]) => `${esc(ROLE_TRACK_LABELS[t] || t)} ${esc(n)}`).join(" · ");
+    .map(([t, n]) => `${esc(trackLabel(t))} ${esc(n)}`).join(" · ");
   const bySource = ranked(d.closed_by_source).map(([src, n]) => `${esc(src)} ${esc(n)}`).join(" · ");
   return `<div class="run-deltas">
     <div class="counts"><span class="d-new">+${esc(d.added_new || 0)} new</span>
@@ -514,6 +755,335 @@ function renderSampleClosed(d) {
   const more = closed - sample.length;
   return `<div class="run-deltas"><div class="sub">Sample closed${more > 0 ? ` (${sample.length} of ${esc(closed)})` : ""}:</div>
     <ul class="sample-closed">${sample.map((t) => `<li>${esc(t)}</li>`).join("")}</ul></div>`;
+}
+
+// ---------- postings: filters ----------
+const statusOf = (p) => String(p.status || "new").toLowerCase();
+const typeOf = (p) => p.company_type || "other";
+const industryOf = (p) => p.industry || "other";
+const postingTrack = (p) => p.role_track || "swe";
+const postingDate = (p) => (p.updated > p.posted ? p.updated : p.posted);
+// Within the chosen Applied Role Matching level of something in applications.csv.
+const isAppliedMatch = (p) => p.applied_match_level != null && p.applied_match_level <= state.settings.applied_match_level;
+function appliedHidden(p) {
+  return isAppliedMatch(p) || (state.settings.hide_applied_companies && (p.company_applied || []).length > 0);
+}
+function passesStatus(p, status) {
+  const s = statusOf(p);
+  if (status === "all") return true;
+  if (status === "new") return s === "new" && !appliedHidden(p);
+  if (status === "applied") return s === "applied" || (s === "new" && isAppliedMatch(p));
+  return s === status;
+}
+function seasonFlags(p) {
+  const s = String(p.seasons || "").toLowerCase();
+  const summer = /summer\s+2027/.test(s), fall = /(fall|autumn)\s+2027/.test(s);
+  return { summer, fall, other: !summer && !fall };
+}
+function hay(p) {
+  if (p._hay === undefined) {
+    p._hay = [p.company, p.title, p.locations, industryLabel(industryOf(p)), typeLabel(typeOf(p)),
+      trackLabel(postingTrack(p)), p.notes].join(" ").toLowerCase();
+  }
+  return p._hay;
+}
+function postingFilter() {
+  return {
+    words: $("p-search").value.toLowerCase().split(/\s+/).filter(Boolean),
+    status: $("p-status").value,
+    season: $("p-season").value,
+    enabled: new Set(state.settings.enabled_tracks || []),
+  };
+}
+// Every filter but the facet named `skip`, so each facet's counts ignore its own selection.
+function passes(p, f, skip) {
+  if (state.hiddenPostings.has(p.id) || !passesStatus(p, f.status)) return false;
+  // Tracks switched off in Settings hide unreviewed postings; reviewed history always shows.
+  if (f.enabled.size && statusOf(p) === "new" && !f.enabled.has(postingTrack(p))) return false;
+  if (f.words.length) {
+    const h = hay(p);
+    if (!f.words.every((w) => h.includes(w))) return false;
+  }
+  if (skip !== "loc" && state.locations.size && !(p.location_tags || []).some((t) => state.locations.has(t))) return false;
+  if (skip !== "season" && f.season && !seasonFlags(p)[f.season]) return false;
+  if (skip !== "type") {
+    const type = typeOf(p);
+    if (state.selectedTypes.size && !state.selectedTypes.has(type)) return false;
+    if (state.excludedIndustries.get(type)?.has(industryOf(p))) return false;
+  }
+  if (skip !== "track" && state.selectedTracks.size && !state.selectedTracks.has(postingTrack(p))) return false;
+  return true;
+}
+function countBy(rows, key) {
+  const out = {};
+  for (const p of rows) { const k = key(p); out[k] = (out[k] || 0) + 1; }
+  return out;
+}
+
+// ---------- postings: grouping ----------
+function groupKey(p, level) {
+  const company = p.company_key || String(p.company).toLowerCase();
+  if (level >= 4) return company;
+  if (level === 3) return `${company}|${postingTrack(p)}`;
+  if (level === 2) return `${company}|${p.title_key || String(p.title).toLowerCase()}`;
+  return `id|${p.id}`;
+}
+// Groups in the order of their first (freshest) posting, which becomes the group's primary row.
+function groupPostings(rows, level) {
+  const groups = new Map();
+  for (const p of rows) {
+    const key = groupKey(p, level);
+    if (!groups.has(key)) groups.set(key, { key, items: [] });
+    groups.get(key).items.push(p);
+  }
+  return [...groups.values()];
+}
+function locationSummary(items) {
+  const seen = new Map();
+  for (const p of items) {
+    for (const part of String(p.locations || "").split(/[;|]/)) {
+      const loc = part.trim();
+      if (loc && !seen.has(loc.toLowerCase())) seen.set(loc.toLowerCase(), loc);
+    }
+  }
+  const all = [...seen.values()];
+  if (!all.length) return { text: "—", full: "" };
+  return { text: all.length > 3 ? `${all.slice(0, 2).join("; ")} +${all.length - 2} more` : all.join("; "), full: all.join("; ") };
+}
+const seasonText = (p) => esc(!p.seasons || p.seasons === "unspecified" ? "—" : p.seasons);
+const savedOnly = (p) => p.sources && p.sources.split(";").every((s) => s.trim().startsWith("ats:"));
+
+function companyCell(p) {
+  const apps = p.company_applied || [];
+  const key = p.company_key || p.company;
+  const type = typeOf(p), industry = industryOf(p);
+  let applied = "";
+  if (apps.length) {
+    state.appliedTips.set(key, apps);
+    const native = apps.map((a) => `${a.role} — ${a.status || "Applied"}${a.date_applied ? " · " + a.date_applied : ""}`).join("\n");
+    applied = `<span class="applied" tabindex="0" data-applied="${esc(key)}" title="${esc(native)}" aria-label="Already applied to ${apps.length} role(s) here">Applied (${apps.length})</span>`;
+  }
+  return `<div class="co-name"><strong>${esc(p.company)}</strong>${applied}</div>
+    <button type="button" class="tag-btn" data-tag="${esc(p.id)}" data-pop-anchor title="Edit company type and industry for ${esc(p.company)}">
+      <span class="badge type-${esc(type)}">${esc(typeLabel(type, true))}</span><span class="ind">${esc(industryLabel(industry))}</span></button>`;
+}
+function roleCell(p) {
+  const url = safeUrl(p.url), track = postingTrack(p), s = statusOf(p);
+  const title = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a>` : esc(p.title);
+  const editing = state.noteOpen.has(p.id);
+  return `<div class="title">${title}</div>
+    <div class="meta"><span class="badge track-${esc(track)}">${esc(trackLabel(track))}</span>
+      ${s !== "new" ? `<span class="badge s-${esc(s)}">${esc(s)}</span>` : ""}
+      ${s === "new" && isAppliedMatch(p) ? `<span class="badge s-applied" title="Matches a role in applications.csv">applied match</span>` : ""}
+      ${savedOnly(p) ? `<span class="sub" title="Found only on the company's own careers board">verify availability</span>` : ""}</div>
+    ${p.notes && !editing ? `<div class="note">${esc(p.notes)}</div>` : ""}
+    ${editing ? `<input class="cell note-input" data-field="notes" value="${esc(p.notes)}" placeholder="Add a note…" aria-label="Note for ${esc(p.title)}">` : ""}`;
+}
+function postingActions(p, group) {
+  const url = safeUrl(p.url), s = statusOf(p);
+  return `<div class="actions">
+    ${url ? `<a class="btn primary" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Apply ↗</a>` : ""}
+    ${s !== "applied" ? `<button type="button" data-set="applied" title="Mark applied and log to applications.csv (skipped if already logged)">Applied</button>` : ""}
+    ${s !== "skipped" ? `<button type="button" data-set="skipped" title="Dismiss for good (saved as skipped in postings.csv)">Skip</button>` : ""}
+    ${s !== "new" ? `<button type="button" data-set="new" title="Restore status to new">Reset</button>` : ""}
+    <button type="button" data-hide title="${group ? "Hide this row and the roles grouped under it" : "Hide this role"} for this session only (does not edit CSVs; returns on refresh)" aria-label="Hide ${esc(p.company)} ${esc(p.title)} for this session">Hide</button>
+    <button type="button" class="icon" data-note title="Add or edit a note" aria-label="Note for ${esc(p.title)}">✎</button>
+  </div>`;
+}
+function groupHtml(g, level) {
+  const p = g.items[0], rest = g.items.slice(1), n = rest.length;
+  const expandKey = `${level}:${g.key}`;
+  const open = n > 0 && state.expanded.has(expandKey);
+  const plural = (word) => `${word}${n === 1 ? "" : "s"}`;
+  const more = level >= 4 ? `+${n} more ${plural("role")}` : level === 3 ? `+${n} similar ${plural("role")}` : `+${n} ${plural("location")}`;
+  const locs = locationSummary(g.items);
+  const remote = g.items.some((x) => x.remote) && !/remote/i.test(locs.text);
+  return `<tr class="group${open ? " open" : ""}" data-id="${esc(p.id)}" data-group="${esc(g.key)}">
+    <td class="co">${companyCell(p)}</td>
+    <td class="role">${roleCell(p)}${n ? `<button type="button" class="expander" data-expand="${esc(expandKey)}" aria-expanded="${open}">${esc(more)} ${open ? "▴" : "▾"}</button>` : ""}</td>
+    <td class="clip" title="${esc(locs.full)}">${esc(locs.text)}${remote ? ` <span class="badge remote">Remote</span>` : ""}</td>
+    <td class="nowrap">${seasonText(p)}</td>
+    <td class="nowrap">${esc(postingDate(p) || "—")}</td>
+    <td>${postingActions(p, n > 0)}</td></tr>${open ? rest.map(childHtml).join("") : ""}`;
+}
+function childHtml(p) {
+  return `<tr class="child" data-id="${esc(p.id)}">
+    <td>↳</td>
+    <td class="role">${roleCell(p)}</td>
+    <td class="clip">${esc(p.locations || "—")}${p.remote && !/remote/i.test(p.locations) ? ` <span class="badge remote">Remote</span>` : ""}</td>
+    <td class="nowrap">${seasonText(p)}</td>
+    <td class="nowrap">${esc(postingDate(p) || "—")}</td>
+    <td>${postingActions(p, false)}</td></tr>`;
+}
+
+// ---------- postings: chips, location menu, popovers ----------
+function pruneSelections() {
+  const ids = new Set(state.postings.map((p) => p.id));
+  for (const id of state.hiddenPostings) if (!ids.has(id)) state.hiddenPostings.delete(id);
+  const tracks = new Set(visibleTracks().map((t) => t.id));
+  for (const t of state.selectedTracks) if (!tracks.has(t)) state.selectedTracks.delete(t);
+}
+function renderTypeChips(base) {
+  const counts = countBy(base, typeOf);
+  const none = state.selectedTypes.size === 0;
+  $("p-types").innerHTML = `<span class="chip-label">Company</span>
+    <button type="button" class="chip" data-type-all aria-pressed="${none}">All <span class="cnt">${base.length}</span></button>`
+    + typeIds().map((id) => {
+      const narrowed = (state.excludedIndustries.get(id)?.size || 0) > 0;
+      const open = state.pop?.kind === "ind" && state.pop.type === id;
+      return `<span class="split"><button type="button" class="chip split-main" data-type="${esc(id)}" aria-pressed="${state.selectedTypes.has(id)}">${esc(typeLabel(id))} <span class="cnt">${counts[id] || 0}</span>${narrowed ? `<i class="dot" title="Industry subset narrowed"></i>` : ""}</button><button type="button" class="chip split-arrow" data-type-arrow="${esc(id)}" data-pop-anchor aria-haspopup="true" aria-expanded="${open}" aria-label="Industries in ${esc(typeLabel(id))}" title="Choose industries">▾</button></span>`;
+    }).join("");
+}
+function renderTrackChips(base) {
+  const counts = countBy(base, postingTrack);
+  const tracks = visibleTracks();
+  const none = state.selectedTracks.size === 0;
+  $("p-tracks").innerHTML = `<span class="chip-label">Roles</span>
+    <button type="button" class="chip" data-track="all" aria-pressed="${none}">All <span class="cnt">${base.length}</span></button>`
+    + tracks.map((t) => `<button type="button" class="chip track-${esc(t.id)}" data-track="${esc(t.id)}" aria-pressed="${state.selectedTracks.has(t.id)}">${esc(t.label)} <span class="cnt">${counts[t.id] || 0}</span></button>`).join("");
+}
+function renderLocButton() {
+  const order = locTagIds();
+  const names = [...state.locations].sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((id) => locLabel(id, true));
+  const text = !names.length ? "All" : names.length > 3 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ");
+  const btn = $("p-loc-btn");
+  btn.textContent = `Locations: ${text} ▾`;
+  btn.classList.toggle("on", names.length > 0);
+}
+const sameSet = (set, list) => set.size === list.length && list.every((x) => set.has(x));
+function locPopHtml() {
+  const counts = {};
+  for (const p of state.locBase || []) for (const t of p.location_tags || []) counts[t] = (counts[t] || 0) + 1;
+  return `<div class="pop-head"><strong>Locations</strong><span class="sub">checked places stack (any match)</span></div>
+    <div class="pop-presets">${LOCATION_PRESETS.map((pr) => `<button type="button" class="chip" data-loc-preset="${esc(pr.id)}" aria-pressed="${sameSet(state.locations, pr.tags)}">${esc(pr.label)}</button>`).join("")}</div>
+    <div class="pop-list">${locTagIds().map((id) => `<label class="pop-row${counts[id] ? "" : " zero"}"><input type="checkbox" data-loc="${esc(id)}" ${state.locations.has(id) ? "checked" : ""}> ${esc(locLabel(id))}<span class="cnt">${counts[id] || 0}</span></label>`).join("")}</div>
+    <div class="pop-foot"><button type="button" data-loc-clear ${state.locations.size ? "" : "disabled"}>Clear</button><span class="spacer"></span><button type="button" data-pop-close>Done</button></div>`;
+}
+function indPopHtml(type) {
+  const counts = countBy((state.typeBase || []).filter((p) => typeOf(p) === type), industryOf);
+  const excluded = state.excludedIndustries.get(type) || new Set();
+  const ids = industryIds().filter((id) => counts[id] || excluded.has(id));
+  for (const id of Object.keys(counts)) if (!ids.includes(id)) ids.push(id);
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const shown = ids.filter((id) => !excluded.has(id)).reduce((a, id) => a + (counts[id] || 0), 0);
+  return `<div class="pop-head"><strong>${esc(typeLabel(type))}</strong><span class="sub">industries</span><span class="spacer"></span>
+      <button type="button" class="link" data-ind-all ${excluded.size ? "" : "disabled"}>All</button></div>
+    ${ids.length ? `<div class="pop-list">${ids.map((id) => `<div class="pop-row${counts[id] ? "" : " zero"}"><label><input type="checkbox" data-ind="${esc(id)}" ${excluded.has(id) ? "" : "checked"}> ${esc(industryLabel(id))}</label><span class="cnt">${counts[id] || 0}</span><button type="button" class="link" data-ind-only="${esc(id)}" title="Show only ${esc(industryLabel(id))} under ${esc(typeLabel(type))}">Only</button></div>`).join("")}</div>`
+      : `<div class="sub">No ${esc(typeLabel(type))} roles match the other filters.</div>`}
+    <div class="pop-foot"><span class="sub">${shown} of ${total} role(s) shown</span><span class="spacer"></span><button type="button" data-pop-close>Done</button></div>`;
+}
+function tagPopHtml(p) {
+  return `<div class="pop-head"><strong>${esc(p.company)}</strong><span class="sub">company tags</span></div>
+    <label class="field">Company type<select id="tag-type">${options(typeEntries(), typeOf(p))}</select></label>
+    <label class="field">Industry<select id="tag-ind">${options(industryEntries(), industryOf(p))}</select></label>
+    <div class="sub">Saved as an override in settings.json; every ${esc(p.company)} posting updates at once.</div>
+    <div class="pop-foot"><button type="button" class="link" data-tag-reset title="Remove the manual override and go back to the automatic tags">Reset to automatic</button>
+      <span class="spacer"></span><button type="button" data-pop-close>Cancel</button><button type="button" class="primary" data-tag-save>Save</button></div>`;
+}
+function popAnchor() {
+  const p = state.pop;
+  if (!p) return null;
+  if (p.kind === "loc") return $("p-loc-btn");
+  if (p.kind === "ind") return document.querySelector(`[data-type-arrow="${CSS.escape(p.type)}"]`);
+  return document.querySelector(`[data-tag="${CSS.escape(p.id)}"]`);
+}
+// Absolute (document) coordinates under the anchor, kept inside the viewport.
+function placeNear(el, anchor) {
+  el.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const minLeft = window.scrollX + 8, maxLeft = window.scrollX + document.documentElement.clientWidth - w - 8;
+  el.style.left = Math.max(minLeft, Math.min(r.left + window.scrollX, maxLeft)) + "px";
+  const below = r.bottom + 6 + h <= window.innerHeight || r.top - 6 - h < 0;
+  el.style.top = (below ? r.bottom + window.scrollY + 6 : r.top + window.scrollY - h - 6) + "px";
+}
+function focusSelector(container) {
+  const a = document.activeElement;
+  if (!a || !container.contains(a)) return null;
+  for (const attr of ["data-loc", "data-ind", "data-loc-preset", "data-ind-only"]) {
+    if (a.hasAttribute(attr)) return `[${attr}="${CSS.escape(a.getAttribute(attr))}"]`;
+  }
+  return null;
+}
+// Re-renders the open popover (fresh counts) and re-anchors it after the page re-rendered.
+// The tag editor keeps its content, so a background reload never resets its selects.
+function refreshPop() {
+  const pop = $("pop"), p = state.pop;
+  if (!p) return;
+  const anchor = popAnchor();
+  if (!anchor || !anchor.getClientRects().length) return closePop();
+  const key = `${p.kind}:${p.type || p.id || ""}`;
+  if (p.kind !== "tag" || pop.dataset.key !== key) {
+    const focus = focusSelector(pop);
+    if (p.kind === "tag") {
+      const posting = state.postings.find((x) => x.id === p.id);
+      if (!posting) return closePop();
+      pop.innerHTML = tagPopHtml(posting);
+    } else {
+      pop.innerHTML = p.kind === "loc" ? locPopHtml() : indPopHtml(p.type);
+    }
+    if (pop.dataset.key !== key) pop.querySelector(p.kind === "tag" ? "select" : "input, button")?.focus();
+    else if (focus) pop.querySelector(focus)?.focus();
+    pop.dataset.key = key;
+  }
+  placeNear(pop, anchor);
+  syncPopAnchors();
+}
+function openPop(kind, extra = {}) {
+  state.pop = { kind, ...extra };
+  refreshPop();
+}
+function closePop() {
+  const pop = $("pop");
+  state.pop = null;
+  pop.hidden = true;
+  pop.innerHTML = "";
+  pop.dataset.key = "";
+  syncPopAnchors();
+}
+function syncPopAnchors() {
+  $("p-loc-btn").setAttribute("aria-expanded", String(state.pop?.kind === "loc"));
+  document.querySelectorAll("[data-type-arrow]").forEach((b) =>
+    b.setAttribute("aria-expanded", String(state.pop?.kind === "ind" && state.pop.type === b.dataset.typeArrow)));
+}
+function showTip(el) {
+  const apps = state.appliedTips.get(el.dataset.applied) || [];
+  if (!apps.length) return;
+  const tip = $("tip");
+  tip.innerHTML = `<div class="tip-head">Already applied at this company</div><table>${apps.map((a) =>
+    `<tr><td>${esc(a.role)}</td><td class="sub">${esc(a.status || "Applied")}</td><td class="sub nowrap">${esc(a.date_applied)}</td></tr>`).join("")}</table>`;
+  placeNear(tip, el);
+}
+function hideTip() { $("tip").hidden = true; }
+
+// ---------- default view (Settings: default_locations / default_company_types / default_seasons) ----------
+const ordered = (values, order) => [...new Set(values)].filter((v) => order.includes(v)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+function seasonFromStored(list) {
+  const v = String((list || [])[0] || "").toLowerCase();
+  return SEASONS.find((s) => s.id === v || s.label.toLowerCase() === v)?.id || "";
+}
+function applyDefaultFilters() {
+  state.defaultsApplied = true;
+  const s = state.settings;
+  state.locations = new Set(ordered(s.default_locations || [], locTagIds()));
+  state.selectedTypes = new Set(ordered(s.default_company_types || [], typeIds()));
+  $("p-season").value = seasonFromStored(s.default_seasons);
+}
+function currentView() {
+  const season = SEASONS.find((x) => x.id === $("p-season").value);
+  return {
+    default_locations: ordered([...state.locations], locTagIds()),
+    default_company_types: ordered([...state.selectedTypes], typeIds()),
+    default_seasons: season ? [season.label] : [],
+  };
+}
+function updateSaveDefault() {
+  const s = state.settings, v = currentView();
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const unchanged = same(v.default_locations, ordered(s.default_locations || [], locTagIds()))
+    && same(v.default_company_types, ordered(s.default_company_types || [], typeIds()))
+    && seasonFromStored(v.default_seasons) === seasonFromStored(s.default_seasons);
+  $("p-save-default").hidden = unchanged || !!state.settingsError;
 }
 
 // ---------- tables ----------
@@ -535,82 +1105,63 @@ function table(name, headers, rows, rowHtml, emptyText) {
     ${rows.length > limit ? `<button class="more" data-more="${name}">Show more (${rows.length - limit} hidden)</button>` : ""}`;
 }
 
-const postingDate = (p) => (p.updated > p.posted ? p.updated : p.posted);
 const render = {
   postings() {
-    const q = $("p-search").value, status = $("p-status").value, tier = $("p-tier").value, loc = $("p-loc").value;
-    const existingIds = new Set(state.postings.map((p) => p.id));
-    for (const id of state.hiddenPostings) {
-      if (!existingIds.has(id)) state.hiddenPostings.delete(id);
+    pruneSelections();
+    const f = postingFilter();
+    const rows = state.postings.filter((p) => passes(p, f));
+    const typeBase = state.postings.filter((p) => passes(p, f, "type"));
+    state.typeBase = typeBase;
+    state.locBase = state.postings.filter((p) => passes(p, f, "loc"));
+    renderTypeChips(typeBase);
+    renderTrackChips(state.postings.filter((p) => passes(p, f, "track")));
+    renderLocButton();
+
+    const unhide = $("p-unhide");
+    unhide.hidden = state.hiddenPostings.size === 0;
+    unhide.textContent = `Show ${state.hiddenPostings.size} hidden`;
+    const companies = new Set(rows.map((p) => p.company_key || p.company)).size;
+    $("p-shown").textContent = `${companies} ${companies === 1 ? "company" : "companies"} · ${rows.length} ${rows.length === 1 ? "role" : "roles"} shown`;
+    updateSaveDefault();
+
+    const level = Number(state.settings.dedupe_level) || 4;
+    const groups = groupPostings(rows, level);
+    state.groups = new Map(groups.map((g) => [g.key, g.items]));
+    state.appliedTips = new Map();
+    if (!rows.length) {
+      const hiddenMatch = state.postings.some((p) => state.hiddenPostings.has(p.id));
+      $("p-table").innerHTML = `<div class="table-wrap empty">${esc(!state.postings.length
+        ? "No postings yet. Run `job-hunt scan`."
+        : hiddenMatch ? "Nothing left to show: the rest are hidden for this session or filtered out." : "No postings match these filters.")}</div>`;
+    } else {
+      const limit = state.limit.postings;
+      $("p-table").innerHTML = `<div class="table-wrap"><table>
+        <thead><tr><th>Company</th><th>Role</th><th>Location</th><th>Season</th><th>Posted</th><th>Actions</th></tr></thead>
+        <tbody>${groups.slice(0, limit).map((g) => groupHtml(g, level)).join("")}</tbody></table></div>
+        ${groups.length > limit ? `<button class="more" data-more="postings">Show more (${groups.length - limit} more rows)</button>` : ""}`;
     }
-    const unhideBtn = $("p-unhide");
-    unhideBtn.hidden = state.hiddenPostings.size === 0;
-    unhideBtn.textContent = `Show ${state.hiddenPostings.size} hidden`;
-    const baseMatched = state.postings
-      .filter((p) => (status === "all" || p.status === status)
-        && (!tier || String(p.role_tier) === tier)
-        && (!loc || String(p.location_rank) === loc)
-        && matches(q, p.company, p.title, p.locations, ROLE_TRACK_LABELS[postingTrack(p)] || ""));
-    const visibleBase = baseMatched.filter((p) => !state.hiddenPostings.has(p.id));
-    const trackCounts = Object.fromEntries(ROLE_TRACKS.map((t) => [t.id, 0]));
-    for (const p of visibleBase) {
-      const tk = postingTrack(p);
-      trackCounts[tk] = (trackCounts[tk] || 0) + 1;
+    if (state.datalistFor !== state.postings) {
+      state.datalistFor = state.postings;
+      $("company-names").innerHTML = distinct(state.postings.map((p) => p.company)).slice(0, 3000)
+        .map((c) => `<option value="${esc(c)}"></option>`).join("");
     }
-    const allActive = state.selectedTracks.size === 0;
-    $("p-tracks").innerHTML = `<span class="track-label">Roles:</span>`
-      + `<button type="button" class="track-chip" data-track="all" aria-pressed="${allActive}">All <span class="cnt">${visibleBase.length}</span></button>`
-      + ROLE_TRACKS.map((t) => {
-          const active = state.selectedTracks.has(t.id);
-          return `<button type="button" class="track-chip track-${esc(t.id)}" data-track="${esc(t.id)}" aria-pressed="${active}">${esc(t.label)} <span class="cnt">${trackCounts[t.id] || 0}</span></button>`;
-        }).join("");
-    const matched = allActive
-      ? baseMatched
-      : baseMatched.filter((p) => state.selectedTracks.has(postingTrack(p)));
-    const rows = matched
-      .filter((p) => !state.hiddenPostings.has(p.id))
-      .sort((a, b) => postingDate(b).localeCompare(postingDate(a))
-        || a.role_tier - b.role_tier || a.location_rank - b.location_rank);
-    const hiddenMatched = matched.length - rows.length;
-    const emptyText = !state.postings.length
-      ? "No postings yet. Run `job-hunt scan`."
-      : hiddenMatched > 0
-        ? `All ${hiddenMatched} matching posting(s) are hidden for this session.`
-        : "No postings match these filters.";
-    table("postings",
-      ["Posted / Updated", "Company", "Title", "Role Track", "Locations", "Seasons", "Sources", "Status", "Notes", "Actions"],
-      rows, (p) => {
-        const track = postingTrack(p);
-        const trackLabel = ROLE_TRACK_LABELS[track] || "Traditional SWE";
-        return `<tr data-id="${esc(p.id)}">
-        <td class="nowrap">${esc(p.posted || "—")}${p.updated && p.updated !== p.posted ? `<div class="sub">upd ${esc(p.updated)}</div>` : ""}</td>
-        <td><strong>${esc(p.company)}</strong></td>
-        <td class="clip">${esc(p.title)}</td>
-        <td><span class="badge track-${esc(track)}">${esc(trackLabel)}</span><div class="sub">T${esc(p.role_tier)} · ${esc(ROLE_TIERS[p.role_tier] || "Other")}</div></td>
-        <td class="clip">${esc(p.locations)} ${p.remote ? `<span class="badge remote">Remote</span>` : ""}</td>
-        <td>${esc(p.seasons)}</td>
-        <td class="sub">${esc(p.sources)}${p.sources && p.sources.split(";").every(s => s.trim().startsWith("ats:")) ? "<br><strong>Saved only · verify availability</strong>" : ""}</td>
-        <td><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></td>
-        <td><input class="cell" data-field="notes" value="${esc(p.notes)}" placeholder="Add note…" aria-label="Notes"></td>
-        <td><div class="actions">
-          ${safeUrl(p.url) ? `<a class="btn primary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">Apply ↗</a>` : ""}
-          <button type="button" data-hide title="Hide for this session only (does not edit CSVs; returns on refresh)" aria-label="Hide ${esc(p.company)} ${esc(p.title)} for this session">Hide</button>
-          ${p.status !== "applied" ? `<button data-set="applied" title="Mark applied and log to applications.csv (skips duplicate if already logged)">Applied</button>` : ""}
-          ${p.status !== "skipped" ? `<button data-set="skipped" title="Permanently dismiss (saved as skipped in postings.csv)">Skip</button>` : ""}
-          ${p.status !== "new" ? `<button data-set="new" title="Restore status to new">Reset</button>` : ""}
-        </div></td></tr>`;
-      },
-      emptyText);
+    hideTip();
+    refreshPop();
   },
 
   outreach() {
     const q = $("o-search").value, status = $("o-status").value;
     const searched = state.outreach.filter((l) =>
       matches(q, l.company, l.city, l.signal, l.stage_or_batch, l.contact_name, l.email, l.notes));
-    $("o-chips").innerHTML = `<span class="track-label">View:</span>`
+    $("o-channels").innerHTML = CHANNELS.map((c) => {
+      const n = c.id === "all" ? searched.length : searched.filter((l) => leadChannel(l) === c.id).length;
+      return `<button type="button" data-channel="${esc(c.id)}" aria-pressed="${state.channel === c.id}">${esc(c.label)} <span class="cnt">${n}</span></button>`;
+    }).join("");
+    const inCh = searched.filter(inChannel);
+    $("o-chips").innerHTML = `<span class="chip-label">View</span>`
       + OUTREACH_CHIPS.map((c) => {
-          const cnt = searched.filter(c.match).length;
-          return `<button type="button" class="track-chip" data-ochip="${esc(c.id)}" aria-pressed="${status === c.id}">${esc(c.label)} <span class="cnt">${cnt}</span></button>`;
+          const cnt = inCh.filter(c.match).length;
+          return `<button type="button" class="chip" data-ochip="${esc(c.id)}" aria-pressed="${status === c.id}">${esc(c.label)} <span class="cnt">${cnt}</span></button>`;
         }).join("");
     const matchesStatus = (l) => {
       if (status === "all") return true;
@@ -618,7 +1169,7 @@ const render = {
       if (status === "sent_group") return isSentStatus(l.status);
       return l.status === status;
     };
-    const rows = searched
+    const rows = inCh
       .filter(matchesStatus)
       .sort((a, b) => b.signal_score - a.signal_score || a.location_rank - b.location_rank);
     const action = (l, kind, label) => {
@@ -631,11 +1182,14 @@ const render = {
         ? `<button data-action="toggle-sent" class="btn-draft" title="Toggle back to draft">Mark Draft</button>`
         : `<button data-action="toggle-sent" class="btn-sent" title="Mark as sent (sets sent date & updates brief)">Mark Sent</button>`;
     };
+    const emptyText = !state.outreach.length
+      ? "No leads yet. Run `job-hunt discover` or click + New Outreach."
+      : inCh.length ? "No leads match these filters." : `No ${state.channel} outreach leads yet.`;
     table("outreach",
       ["Score", "Company", "Stage / Batch", "Team", "Signal", "City", "Contact", "Status", "Notes", "Actions"],
       rows, (l) => `<tr data-id="${esc(l.id)}">
         <td><span class="badge ${l.signal_score >= 70 ? "score-hi" : l.signal_score >= 40 ? "score-mid" : ""}">${esc(Math.round(l.signal_score * 10) / 10)}</span></td>
-        <td><strong>${esc(l.company)}</strong><div class="sub">${link(l.website, "website ↗")}${l.source === "manual" ? ` <span class="badge">manual</span>` : ""}</div></td>
+        <td><strong>${esc(l.company)}</strong><div class="sub">${link(l.website, "website ↗")}${l.source === "manual" ? ` <span class="badge">manual</span>` : ""}${state.channel === "all" ? ` <span class="badge">${esc(leadChannel(l))}</span>` : ""}</div></td>
         <td>${esc(l.stage_or_batch || "—")}</td>
         <td>${esc(l.team_size || "—")}</td>
         <td class="clip">${esc(l.signal)}<div class="sub">${esc(l.signal_date)}</div></td>
@@ -656,7 +1210,7 @@ const render = {
           ${action(l, "brief", "Brief")}
           <button data-action="view">${l.brief_path ? "Open Brief" : "View/Edit Brief"}</button>
         </div></td></tr>`,
-      state.outreach.length ? "No leads match these filters." : "No leads yet. Run `job-hunt discover` or click + New Outreach.");
+      emptyText);
   },
 
   applications() {
@@ -683,23 +1237,163 @@ const render = {
   },
 };
 
+// ---------- settings tab ----------
+function fillCatalogSelects() {
+  for (const form of [$("ov-form"), $("t-form")]) {
+    form.elements.company_type.innerHTML = `<option value="">Type: automatic</option>` + options(typeEntries(), "");
+    form.elements.industry.innerHTML = `<option value="">Industry: automatic</option>` + options(industryEntries(), "");
+  }
+  $("t-form").elements.ats.innerHTML = `<option value="">ATS: none (outreach only)</option>`
+    + state.catalogs.ats.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join("");
+}
+function renderSettings() {
+  const s = state.settings, c = state.catalogs;
+  const err = $("settings-error");
+  err.hidden = !state.settingsError;
+  err.textContent = state.settingsError
+    ? `Could not load settings.json: ${state.settingsError}. Showing defaults; changes cannot be saved until the file is fixed or deleted.` : "";
+  const radios = (name, levels, current, fallback) => `<div class="seg" role="radiogroup">${levels.map((l) =>
+    `<label class="seg-opt"><input type="radio" name="${name}" value="${esc(l.level)}" ${l.level === current ? "checked" : ""}>
+      <span><strong>${esc(l.level)} · ${esc(l.label)}</strong>${l.level === fallback ? ` <span class="badge">default</span>` : ""}<small>${esc(l.description)}</small></span></label>`).join("")}</div>`;
+  const toggle = (key, label, help) => `<label class="toggle"><input type="checkbox" data-setting="${key}" ${s[key] ? "checked" : ""}>
+    <span>${esc(label)}<small>${esc(help)}</small></span></label>`;
+  $("set-grouping").innerHTML = `
+    <h3>Grouping level</h3>${radios("dedupe_level", c.dedupe_levels, s.dedupe_level, 4)}
+    <h3>Applied role matching</h3>
+    <p class="sub">Open roles at least this close to something in applications.csv are hidden from <strong>new</strong>.</p>
+    ${radios("applied_match_level", c.applied_match_levels, s.applied_match_level, 2)}
+    <h3>Behavior</h3>
+    ${toggle("hide_applied_companies", "Hide companies I've already applied to",
+      "Off: a company stays visible while it has other open roles, with an Applied (N) badge listing what you applied to.")}
+    ${toggle("use_decision_dedupe", "Use Decision-1 model for ambiguous duplicate matching",
+      "During scans, near-duplicate titles are settled by the model below. Off: deterministic matching only.")}`;
+
+  const enabled = new Set(s.enabled_tracks || []);
+  $("set-model").innerHTML = `
+    <label class="field">Decision-1 model<input id="set-decision-model" value="${esc(s.decision_model)}" spellcheck="false" autocomplete="off"></label>
+    <div class="chip-bar">${c.decision_models.map((m) => `<button type="button" class="chip" data-model-preset="${esc(m)}" aria-pressed="${m === s.decision_model}">${esc(m)}</button>`).join("")}</div>
+    <h3>Role tracks</h3>
+    <p class="sub">Checked tracks get a role chip on Postings; unchecked ones are hidden from new postings.</p>
+    <div class="checks">${c.tracks.map((t) => `<label class="check"><input type="checkbox" data-track-toggle="${esc(t.id)}" ${enabled.has(t.id) ? "checked" : ""}>
+      <span>${esc(t.label)}${t.default_enabled ? "" : ` <span class="sub">opt-in</span>`}</span></label>`).join("")}</div>`;
+
+  const overrides = Object.entries(s.company_overrides || {});
+  $("set-overrides").innerHTML = overrides.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Company</th><th>Type</th><th>Industry</th><th></th></tr></thead>
+      <tbody>${overrides.map(([name, o]) => `<tr><td><strong>${esc(name)}</strong></td>
+        <td>${o.company_type ? `<span class="badge type-${esc(o.company_type)}">${esc(typeLabel(o.company_type, true))}</span>` : `<span class="sub">automatic</span>`}</td>
+        <td>${o.industry ? esc(industryLabel(o.industry)) : `<span class="sub">automatic</span>`}</td>
+        <td><button type="button" class="icon danger" data-ov-remove="${esc(name)}" title="Remove override" aria-label="Remove override for ${esc(name)}">✕</button></td></tr>`).join("")}</tbody></table></div>`
+    : `<div class="empty small">No overrides yet.</div>`;
+}
+function renderTargets() {
+  const box = $("t-table");
+  if (state.targetsError) {
+    $("t-shown").textContent = "";
+    box.innerHTML = `<div class="table-wrap empty small">Could not load targets.json: ${esc(state.targetsError)}</div>`;
+    return;
+  }
+  const q = $("t-search").value;
+  const rows = state.targets.filter((t) =>
+    matches(q, t.name, t.city, t.website, t.ats, t.board, typeLabel(t.company_type), industryLabel(t.industry)));
+  $("t-shown").textContent = `${rows.length} of ${state.targets.length} · ${state.targets.filter((t) => t.enabled).length} enabled`;
+  if (!rows.length) {
+    box.innerHTML = `<div class="table-wrap empty small">${state.targets.length ? "No companies match your search." : "The watchlist is empty. Add a company below."}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="table-wrap scroll-table"><table>
+    <thead><tr><th>Company</th><th>City</th><th>Type</th><th>Industry</th><th>ATS</th><th>Enabled</th><th></th></tr></thead>
+    <tbody>${rows.map((t) => `<tr data-target="${esc(t.index)}" data-name="${esc(t.name)}">
+      <td><strong>${esc(t.name)}</strong>${t.website ? `<div class="sub">${link(t.website, t.website)}</div>` : ""}</td>
+      <td>${esc(t.city || "—")}</td>
+      <td><select class="cell-select" data-tfield="company_type" aria-label="Company type for ${esc(t.name)}">${options(typeEntries(), t.company_type)}</select></td>
+      <td><select class="cell-select" data-tfield="industry" aria-label="Industry for ${esc(t.name)}">${options(industryEntries(), t.industry)}</select></td>
+      <td>${t.ats ? `<span class="badge">${esc(t.ats)}</span><div class="sub clip">${esc(t.board)}</div>` : `<span class="sub" title="No supported ATS board: routed to Company Outreach">outreach only</span>`}</td>
+      <td><input type="checkbox" data-tfield="enabled" ${t.enabled ? "checked" : ""} aria-label="Scan ${esc(t.name)}"></td>
+      <td><button type="button" class="icon danger" data-tdelete title="Remove from the watchlist" aria-label="Remove ${esc(t.name)}">✕</button></td></tr>`).join("")}</tbody></table></div>`;
+}
+async function saveSettings(patch, message = "Settings saved") {
+  try {
+    applySettings(await api("PATCH", "/api/settings", patch));
+    render.postings();
+    renderCounts();
+    toast(message);
+  } catch (e) {
+    toast(e.message, "error");
+    renderSettings();
+  }
+}
+async function saveOverride(body, message) {
+  try {
+    applySettings(await api("PATCH", "/api/company-override", body));
+    await load("postings");
+    toast(message);
+    return true;
+  } catch (e) {
+    toast(e.message, "error");
+    return false;
+  }
+}
+async function saveTag(reset) {
+  const pop = state.pop;
+  if (pop?.kind !== "tag") return;
+  const p = state.postings.find((x) => x.id === pop.id);
+  if (!p) return closePop();
+  const body = { company: p.company };
+  const type = $("tag-type").value, industry = $("tag-ind").value;
+  if (reset) {
+    body.company_type = null;
+    body.industry = null;
+  } else {
+    // Only what changed: an untouched field keeps following the automatic tags.
+    if (type !== typeOf(p)) body.company_type = type;
+    if (industry !== industryOf(p)) body.industry = industry;
+    if (!("company_type" in body) && !("industry" in body)) return closePop();
+  }
+  closePop();
+  await saveOverride(body, reset ? `${p.company}: back to automatic tags`
+    : `${p.company}: ${typeLabel(type, true)} · ${industryLabel(industry)}`);
+}
+async function patchTarget(row, body) {
+  const url = `/api/targets/${encodeURIComponent(row.dataset.target)}?name=${encodeURIComponent(row.dataset.name)}`;
+  try {
+    const updated = await api("PATCH", url, body);
+    const i = state.targets.findIndex((t) => t.index === updated.index);
+    if (i >= 0) state.targets[i] = updated;
+    renderTargets();
+    toast(`${updated.name}: saved`);
+    if ("company_type" in body || "industry" in body) load("postings");
+  } catch (e) {
+    toast(e.message, "error");
+    if (e.status === 409) loadTargets(); else renderTargets();
+  }
+}
+
 // ---------- mutations ----------
 function replaceRow(name, row) {
   const i = state[name].findIndex((r) => r.id === row.id);
   if (i >= 0) state[name][i] = row;
 }
+// PATCH answers with the CSV row only; keep the computed fields until the next reload.
+function mergePosting(row) {
+  const i = state.postings.findIndex((p) => p.id === row.id);
+  if (i >= 0) state.postings[i] = { ...state.postings[i], ...row, _hay: undefined };
+}
 
 async function patchPosting(id, body) {
   try {
     const row = await api("PATCH", "/api/postings/" + encodeURIComponent(id), body);
-    replaceRow("postings", row);
-    if (body.status) {
+    mergePosting(row);
+    if (body.status === "applied") {
+      toast(`Marked applied: ${row.company}. Logged in applications.csv.`);
+      // Applied matches and Applied (N) badges are computed server-side from applications.csv.
+      await Promise.all([load("postings"), load("applications")]);
+    } else if (body.status) {
       render.postings();
-      toast(body.status === "applied" ? `Marked applied: ${row.company}. Logged in applications.csv.` : `${row.company}: ${row.status}`);
-      if (body.status === "applied") await load("applications");
+      toast(`${row.company}: ${row.status}`);
     } else toast("Note saved");
     renderCounts();
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) { toast(e.message, "error"); render.postings(); }
 }
 
 async function patchLead(id, body) {
@@ -776,10 +1470,10 @@ async function runLeadAction(kind, lead) {
   }
 }
 
-// Snapshot the approved IDs. The server checks approval and missing fields again
-// immediately before each action, even if status changes in another tab.
+// Snapshot the approved IDs in the active channel. The server checks approval and missing
+// fields again immediately before each action, even if status changes in another tab.
 $("prepare-go").addEventListener("click", async () => {
-  const pending = state.outreach.filter(l => l.status === "go");
+  const pending = state.outreach.filter((l) => l.status === "go" && inChannel(l));
   if (!pending.length || state.preparing || state.busy.size) return;
   state.preparing = true;
   renderCounts();
@@ -848,9 +1542,11 @@ function closeDrawer() {
   if ($("modal").hidden) $("scrim").hidden = true;
 }
 function openNewOutreachModal() {
-  $("new-outreach-form").reset();
+  const form = $("new-outreach-form");
+  form.reset();
+  form.elements.channel.value = state.channel === "company" ? "company" : "startup";
   $("modal").hidden = $("scrim").hidden = false;
-  $("new-outreach-form").querySelector('[name="company"]').focus();
+  form.elements.company.focus();
 }
 function closeNewOutreachModal() {
   $("modal").hidden = true;
@@ -973,37 +1669,77 @@ function upload(file) {
 }
 
 // ---------- events ----------
-document.querySelectorAll("[role=tab]").forEach((tab) => tab.addEventListener("click", () => {
-  document.querySelectorAll("[role=tab]").forEach((t) => {
+const navTabs = () => document.querySelectorAll("#tabs [role=tab]");
+navTabs().forEach((tab) => tab.addEventListener("click", () => {
+  navTabs().forEach((t) => {
     t.setAttribute("aria-selected", t === tab);
     $("tab-" + t.dataset.tab).hidden = t !== tab;
   });
+  closePop();
+  hideTip();
   history.replaceState(null, "", "#" + tab.dataset.tab);
 }));
-for (const [prefix, name] of [["p", "postings"], ["o", "outreach"], ["a", "applications"]]) {
+for (const name of ["postings", "outreach", "applications"]) {
   $("tab-" + name).querySelector(".toolbar").addEventListener("input", (e) => {
     if (e.target.type === "file") return;
     state.limit[name] = PAGE;
     render[name]();
   });
 }
+function filtersChanged() {
+  state.limit.postings = PAGE;
+  render.postings();
+}
 document.addEventListener("click", (e) => {
   const more = e.target.closest("[data-more]");
   if (more) { state.limit[more.dataset.more] += PAGE; render[more.dataset.more](); }
-  if (e.target.closest("[data-runs]")) $("runs").hidden = !$("runs").hidden;
+  // composedPath still holds the clicked element if a re-render has since detached it.
+  const inside = e.composedPath().some((el) => el === $("pop") || el.dataset?.popAnchor !== undefined);
+  if (state.pop && !inside) closePop();
 });
-$("health-pill").addEventListener("click", () => { $("runs").hidden = !$("runs").hidden; });
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[data-applied]");
+  if (el) showTip(el);
+});
+document.addEventListener("mouseout", (e) => {
+  const el = e.target.closest?.("[data-applied]");
+  if (el && !el.contains(e.relatedTarget)) hideTip();
+});
+document.addEventListener("focusin", (e) => { if (e.target.matches?.("[data-applied]")) showTip(e.target); });
+document.addEventListener("focusout", (e) => { if (e.target.matches?.("[data-applied]")) hideTip(); });
+window.addEventListener("resize", () => { hideTip(); refreshPop(); });
 $("reload").addEventListener("click", () => loadAll().then(() => toast("Reloaded from disk")));
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   const active = document.activeElement?.tagName;
-  if (active === "INPUT" || active === "TEXTAREA" || active === "SELECT") return;
+  if (active === "INPUT" || active === "TEXTAREA" || active === "SELECT" || state.pop?.kind === "tag") return;
   loadAll().catch(() => {});
 });
 
 $("p-unhide").addEventListener("click", () => {
   state.hiddenPostings.clear();
   render.postings();
+});
+$("p-loc-btn").addEventListener("click", () => (state.pop?.kind === "loc" ? closePop() : openPop("loc")));
+$("p-save-default").addEventListener("click", () => saveSettings(currentView(), "Saved as your default view"));
+$("p-types").addEventListener("click", (e) => {
+  const arrow = e.target.closest("[data-type-arrow]");
+  if (arrow) {
+    const type = arrow.dataset.typeArrow;
+    return state.pop?.kind === "ind" && state.pop.type === type ? closePop() : openPop("ind", { type });
+  }
+  if (e.target.closest("[data-type-all]")) {
+    state.selectedTypes.clear();
+    state.excludedIndustries.clear();
+    return filtersChanged();
+  }
+  const main = e.target.closest("[data-type]");
+  if (!main) return;
+  const type = main.dataset.type;
+  if (state.selectedTypes.has(type)) state.selectedTypes.delete(type);
+  else state.selectedTypes.add(type);
+  if (state.selectedTypes.size === typeIds().length) state.selectedTypes.clear();
+  filtersChanged();
 });
 $("p-tracks").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-track]");
@@ -1014,26 +1750,105 @@ $("p-tracks").addEventListener("click", (e) => {
   } else {
     if (state.selectedTracks.has(track)) state.selectedTracks.delete(track);
     else state.selectedTracks.add(track);
-    if (state.selectedTracks.size === ROLE_TRACKS.length) state.selectedTracks.clear();
+    if (state.selectedTracks.size === visibleTracks().length) state.selectedTracks.clear();
   }
-  state.limit.postings = PAGE;
-  render.postings();
+  filtersChanged();
+});
+$("pop").addEventListener("click", (e) => {
+  const t = e.target, pop = state.pop;
+  if (t.closest("[data-pop-close]")) return closePop();
+  if (t.closest("[data-tag-save]")) return saveTag(false);
+  if (t.closest("[data-tag-reset]")) return saveTag(true);
+  const preset = t.closest("[data-loc-preset]");
+  if (preset) {
+    const tags = LOCATION_PRESETS.find((p) => p.id === preset.dataset.locPreset)?.tags || [];
+    state.locations = sameSet(state.locations, tags) ? new Set() : new Set(tags);
+    return filtersChanged();
+  }
+  if (t.closest("[data-loc-clear]")) {
+    state.locations.clear();
+    return filtersChanged();
+  }
+  if (pop?.kind !== "ind") return;
+  const only = t.closest("[data-ind-only]");
+  if (only) {
+    const keep = only.dataset.indOnly;
+    const all = new Set([...industryIds(), ...(state.typeBase || []).map(industryOf)]);
+    all.delete(keep);
+    state.excludedIndustries.set(pop.type, all);
+    // "Only" focuses the view: the type itself becomes part of the company filter.
+    state.selectedTypes.add(pop.type);
+    if (state.selectedTypes.size === typeIds().length) state.selectedTypes.clear();
+    return filtersChanged();
+  }
+  if (t.closest("[data-ind-all]")) {
+    state.excludedIndustries.delete(pop.type);
+    return filtersChanged();
+  }
+});
+$("pop").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.loc) {
+    if (t.checked) state.locations.add(t.dataset.loc);
+    else state.locations.delete(t.dataset.loc);
+    return filtersChanged();
+  }
+  if (t.dataset.ind && state.pop?.kind === "ind") {
+    const type = state.pop.type;
+    const excluded = state.excludedIndustries.get(type) || new Set();
+    if (t.checked) excluded.delete(t.dataset.ind);
+    else excluded.add(t.dataset.ind);
+    if (excluded.size) state.excludedIndustries.set(type, excluded);
+    else state.excludedIndustries.delete(type);
+    filtersChanged();
+  }
+});
+$("pop").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && state.pop?.kind === "tag" && e.target.tagName === "SELECT") saveTag(false);
 });
 $("p-table").addEventListener("click", (e) => {
-  const hide = e.target.closest("[data-hide]");
-  if (hide) {
-    const id = hide.closest("tr")?.dataset.id;
-    if (id) {
-      state.hiddenPostings.add(id);
-      render.postings();
-    }
+  const t = e.target;
+  const expander = t.closest("[data-expand]");
+  if (expander) {
+    const key = expander.dataset.expand;
+    if (state.expanded.has(key)) state.expanded.delete(key);
+    else state.expanded.add(key);
+    return render.postings();
+  }
+  const tag = t.closest("[data-tag]");
+  if (tag) {
+    const id = tag.dataset.tag;
+    return state.pop?.kind === "tag" && state.pop.id === id ? closePop() : openPop("tag", { id });
+  }
+  const row = t.closest("tr[data-id]");
+  if (!row) return;
+  if (t.closest("[data-hide]")) {
+    const group = row.classList.contains("group") ? state.groups.get(row.dataset.group) : null;
+    for (const p of group || [{ id: row.dataset.id }]) state.hiddenPostings.add(p.id);
+    return render.postings();
+  }
+  if (t.closest("[data-note]")) {
+    const id = row.dataset.id;
+    if (state.noteOpen.has(id)) state.noteOpen.delete(id);
+    else state.noteOpen.add(id);
+    render.postings();
+    document.querySelector(`tr[data-id="${CSS.escape(id)}"] .note-input`)?.focus();
     return;
   }
-  const b = e.target.closest("[data-set]");
-  if (b) { b.disabled = true; patchPosting(b.closest("tr").dataset.id, { status: b.dataset.set }); }
+  const b = t.closest("[data-set]");
+  if (b) { b.disabled = true; patchPosting(row.dataset.id, { status: b.dataset.set }); }
 });
 $("p-table").addEventListener("change", (e) => {
   if (e.target.dataset.field) patchPosting(e.target.closest("tr").dataset.id, { notes: e.target.value });
+});
+
+$("o-channels").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-channel]");
+  if (!btn) return;
+  state.channel = btn.dataset.channel;
+  state.limit.outreach = PAGE;
+  render.outreach();
+  renderCounts();
 });
 $("o-chips").addEventListener("click", (e) => {
   const btn = e.target.closest("[data-ochip]");
@@ -1066,6 +1881,7 @@ $("new-outreach-form").addEventListener("submit", async (e) => {
   const payload = {
     company: fd.get("company"),
     status: fd.get("status"),
+    channel: fd.get("channel"),
     website: fd.get("website"),
     city: fd.get("city"),
     contact_name: fd.get("contact_name"),
@@ -1080,10 +1896,11 @@ $("new-outreach-form").addEventListener("submit", async (e) => {
   try {
     const created = await api("POST", "/api/outreach", payload);
     state.outreach.unshift(created);
+    if (state.channel !== "all" && leadChannel(created) !== state.channel) state.channel = leadChannel(created);
     closeNewOutreachModal();
     render.outreach();
     renderCounts();
-    toast(`Created outreach record for ${created.company} (${created.status})`);
+    toast(`Created ${leadChannel(created)} outreach record for ${created.company} (${created.status})`);
     if (created.brief_path) openBrief(created);
   } catch (err) {
     toast(err.message, "error");
@@ -1095,6 +1912,76 @@ $("a-table").addEventListener("change", (e) => {
   const field = e.target.dataset.field;
   if (field) patchApplication(e.target.closest("tr").dataset.id, field, e.target.value);
 });
+
+$("tab-settings").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.name === "dedupe_level" || t.name === "applied_match_level") {
+    const label = t.closest("label")?.querySelector("strong")?.textContent || t.value;
+    return saveSettings({ [t.name]: Number(t.value) },
+      `${t.name === "dedupe_level" ? "Grouping" : "Applied matching"}: ${label}`);
+  }
+  if (t.dataset.setting) return saveSettings({ [t.dataset.setting]: t.checked });
+  if (t.id === "set-decision-model") return saveSettings({ decision_model: t.value.trim() }, "Decision-1 model saved");
+  if (t.dataset.trackToggle) {
+    const tracks = new Set(state.settings.enabled_tracks || []);
+    if (t.checked) tracks.add(t.dataset.trackToggle);
+    else tracks.delete(t.dataset.trackToggle);
+    if (!tracks.size) {
+      t.checked = true;
+      return toast("Keep at least one role track enabled", "warn");
+    }
+    const order = state.catalogs.tracks.map((x) => x.id);
+    return saveSettings({ enabled_tracks: ordered([...tracks], order) }, "Role tracks saved");
+  }
+  const row = t.closest("tr[data-target]");
+  if (row && t.dataset.tfield) patchTarget(row, { [t.dataset.tfield]: t.type === "checkbox" ? t.checked : t.value });
+});
+$("tab-settings").addEventListener("click", async (e) => {
+  const t = e.target;
+  const preset = t.closest("[data-model-preset]");
+  if (preset) return saveSettings({ decision_model: preset.dataset.modelPreset }, `Decision-1 model: ${preset.dataset.modelPreset}`);
+  const remove = t.closest("[data-ov-remove]");
+  if (remove) {
+    const company = remove.dataset.ovRemove;
+    return saveOverride({ company, company_type: null, industry: null }, `${company}: back to automatic tags`);
+  }
+  if (t.closest("[data-tdelete]")) {
+    const row = t.closest("tr[data-target]");
+    if (!confirm(`Remove ${row.dataset.name} from the watchlist?`)) return;
+    try {
+      state.targets = await api("DELETE", `/api/targets/${encodeURIComponent(row.dataset.target)}?name=${encodeURIComponent(row.dataset.name)}`);
+      renderTargets();
+      toast(`Removed ${row.dataset.name} from the watchlist`);
+      load("postings");
+    } catch (err) {
+      toast(err.message, "error");
+      if (err.status === 409) loadTargets();
+    }
+  }
+});
+$("ov-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, fd = new FormData(form);
+  const body = { company: String(fd.get("company")).trim() };
+  if (fd.get("company_type")) body.company_type = fd.get("company_type");
+  if (fd.get("industry")) body.industry = fd.get("industry");
+  if (!body.company_type && !body.industry) return toast("Choose a company type and/or an industry", "warn");
+  const label = [body.company_type && typeLabel(body.company_type, true), body.industry && industryLabel(body.industry)].filter(Boolean).join(" · ");
+  if (await saveOverride(body, `${body.company}: ${label}`)) form.reset();
+});
+$("t-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target, body = Object.fromEntries(new FormData(form));
+  try {
+    const created = await api("POST", "/api/targets", body);
+    state.targets.push(created);
+    form.reset();
+    renderTargets();
+    toast(`Added ${created.name} to the watchlist (${typeLabel(created.company_type, true)} · ${industryLabel(created.industry)})`);
+    load("postings");
+  } catch (err) { toast(err.message, "error"); }
+});
+$("t-search").addEventListener("input", renderTargets);
 
 $("import-latest").addEventListener("click", () => runImport());
 $("import-file").addEventListener("change", (e) => { upload(e.target.files[0]); e.target.value = ""; });
@@ -1118,6 +2005,7 @@ $("scrim").addEventListener("click", () => {
   if (!$("drawer").hidden) closeDrawer();
 });
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && state.pop) { closePop(); return; }
   if (!$("modal").hidden && e.key === "Escape") { closeNewOutreachModal(); return; }
   if ($("drawer").hidden) return;
   if (e.key === "Escape") closeDrawer();
@@ -1127,7 +2015,7 @@ window.addEventListener("beforeunload", (e) => {
   if (state.brief && $("editor").value !== state.brief.saved) e.preventDefault();
 });
 
-document.querySelector(`[data-tab="${location.hash.slice(1)}"]`)?.click();
+document.querySelector(`#tabs [data-tab="${CSS.escape(location.hash.slice(1))}"]`)?.click();
 loadAll();
 </script>
 </body>
