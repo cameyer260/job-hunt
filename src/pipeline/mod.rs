@@ -229,6 +229,18 @@ pub(crate) mod test_support {
         serde_json::json!({ "model": "google/gemini-decision-2", "answers": map })
     }
 
+    /// A noul answer body: `[(question, probability that the true description holds)]`.
+    pub fn nouls(answers: &[(&str, f64)]) -> Value {
+        let mut map = serde_json::Map::new();
+        for (question, probability) in answers {
+            map.insert(
+                question.to_string(),
+                serde_json::json!({ "type": "noul", "noul": probability, "confidence": 0.9 }),
+            );
+        }
+        serde_json::json!({ "model": "google/gemini-decision-2", "answers": map })
+    }
+
     /// A 429 rate-limit body.
     pub fn rate_limited() -> (u16, Value) {
         (
