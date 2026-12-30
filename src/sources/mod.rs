@@ -3,7 +3,9 @@ pub mod funding_rss;
 pub mod github_lists;
 pub mod hn;
 mod pages;
+pub mod regional_apis;
 pub mod sec_form_d;
+pub mod targets;
 pub mod vc_boards;
 pub mod yc;
 
