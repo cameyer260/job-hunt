@@ -43,6 +43,14 @@ harness = "pi"
 model = "openrouter/openai/gpt-6-luna"
 effort = "low"
 
+[ai.decision]
+# OpenRouter Decisions API for structured choices (e.g. duplicate checks). Uses HTTP, not a CLI harness.
+# Put the key in ~/.config/job-hunt/.env (next to this file); variables already set in your shell win.
+model = "google/gemini-decision-2"
+endpoint = "https://openrouter.ai/api/v1/decisions"
+api_key_env = "OPENROUTER_API_KEY"
+enabled = true
+
 [filters]
 # The target season is Summer/Fall 2027 in the source code.
 # Seasonless postings kept if posted on or after this date
@@ -69,6 +77,11 @@ getro = [
   { name = "Scale VP", url = "https://jobs.scalevp.com/jobs?q=intern" },
   { name = "Insight Partners", url = "https://jobs.insightpartners.com/jobs?q=intern" },
   { name = "Battery Ventures", url = "https://jobs.battery.com/jobs?q=intern" },
+  # Midwest portfolios
+  { name = "Drive Capital", url = "https://jobs.drivecapital.com/jobs?q=intern" },
+  { name = "Hyde Park VP", url = "https://jobs.hydeparkvp.com/jobs?q=intern" },
+  { name = "Origin Ventures", url = "https://jobs.originventures.com/jobs?q=intern" },
+  { name = "Lightbank", url = "https://jobs.lightbank.com/jobs?q=intern" },
 ]
 consider = [
   { name = "Sequoia", host = "https://jobs.sequoiacap.com", board_id = "sequoia-capital" },
@@ -79,14 +92,25 @@ consider = [
 ]
 ssr = [
   { name = "a16z", url = "https://jobs.a16z.com/jobs?q=intern" },
-  { name = "Greylock", url = "https://jobs.greylock.com/jobs" },
+  { name = "Greylock", url = "https://greylock.com/jobs/portfolio-jobs/" },
 ]
 
 [contacts]
-# Optional API keys (read from the named environment variables)
+# Optional API keys (read from the named environment variables or ~/.config/job-hunt/.env)
 hunter_api_key_env = "HUNTER_API_KEY"
 apollo_api_key_env = "APOLLO_API_KEY"
 github_token_env = "GITHUB_TOKEN"
+
+[regional_apis]
+# Optional job APIs. Each value names the environment variable (or .env entry) holding the key.
+usajobs_api_key_env = "USAJOBS_API_KEY"
+# USAJOBS requires the email you registered the key with
+usajobs_email_env = "USAJOBS_EMAIL"
+theirstack_api_key_env = "THEIRSTACK_API_KEY"
+jooble_api_key_env = "JOOBLE_API_KEY"
+# Keyless sources: built-in regional boards and the curated target-company list
+enable_builtin = true
+enable_targets = true
 
 [ui]
 host = "127.0.0.1"
