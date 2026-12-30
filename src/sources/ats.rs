@@ -1,4 +1,5 @@
-//! Direct public ATS job-board APIs: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Rippling, Gem.
+//! Direct public ATS job-board APIs: Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Rippling,
+//! Gem and Oracle Cloud Recruiting (HCM Candidate Experience).
 //!
 //! Every posting's `source` is `ats:{company}`, matching its `SourceResult::source_name` so that
 //! closed-role detection can tie a vanished posting back to the fetch that should have seen it.
@@ -10,9 +11,37 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Every `ats` value [`fetch_company_ats`] understands.
+pub const SUPPORTED_ATS: &[&str] = &[
+    "greenhouse",
+    "lever",
+    "ashby",
+    "workday",
+    "smartrecruiters",
+    "rippling",
+    "gem",
+    "oracle_hcm",
+];
 
 const WORKDAY_PAGE: usize = 20;
+const SMARTRECRUITERS_PAGE: usize = 100;
+/// Oracle's finder accepts up to 200, but 25 keeps each response small.
+const ORACLE_PAGE: usize = 25;
+/// Workday's `searchText` and Oracle's `keyword` searches for "intern" are fuzzy: they also
+/// match "International", "Internal" and words in job descriptions, so one large employer can
+/// return thousands of jobs (NVIDIA 1,008, JPMorgan 3,105). Both rank by relevance, with real
+/// internships first. A ranked walk stops after this many pages and reports itself incomplete.
+const RANKED_MAX_PAGES: usize = 20;
+/// Three pages in a row (after the first) with no early-career titles mean the rest of the
+/// ranking is relevance noise. Two is too few: NVIDIA lists a few interns after two quiet pages.
+const RANKED_QUIET_PAGES_TO_STOP: usize = 3;
+
+/// Waits before retrying a network error or HTTP 502/503/504.
+const TRANSIENT_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+/// Waits before retrying HTTP 429. Workday rate-limits per client IP across all tenants.
+const RATE_LIMIT_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
 
 /// String (or number) field as a trimmed string; empty when absent.
 fn text(v: &Value, key: &str) -> String {
@@ -61,6 +90,32 @@ fn is_intern_label(label: &str) -> bool {
     let l = label.to_ascii_lowercase();
     (l.contains("intern") && !l.contains("internal") && !l.contains("international"))
         || l.contains("co-op")
+}
+
+/// Internship, co-op, student and campus-program titles. Used only to find where Workday's and
+/// Oracle's relevance-ranked keyword results stop containing early-career roles.
+fn is_early_career_title(title: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "intern",
+        "interns",
+        "internship",
+        "internships",
+        "co-op",
+        "coop",
+        "summer",
+        "student",
+        "students",
+        "apprentice",
+        "apprenticeship",
+        "campus",
+        "university",
+        "graduate",
+        "undergraduate",
+    ];
+    title
+        .to_ascii_lowercase()
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|word| WORDS.contains(&word))
 }
 
 fn base(company: &str, ats: &str, id: String, title: String, url: String) -> RawPosting {
@@ -408,9 +463,129 @@ pub fn parse_gem_json(company: &str, board: &str, body: &str) -> Result<Vec<RawP
     require_some("gem", jobs.len(), postings)
 }
 
+/// An Oracle Cloud Recruiting (Candidate Experience) site: the API host and its site number.
+#[derive(Debug, PartialEq, Eq)]
+struct OracleBoard {
+    host: String,
+    site: String,
+}
+
+impl OracleBoard {
+    fn api_url(&self, offset: usize) -> String {
+        format!(
+            "https://{}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true\
+             &expand=requisitionList.secondaryLocations\
+             &finder=findReqs;siteNumber={},limit={ORACLE_PAGE},offset={offset},keyword=intern",
+            self.host, self.site
+        )
+    }
+
+    fn job_url(&self, id: &str) -> String {
+        format!(
+            "https://{}/hcmUI/CandidateExperience/en/sites/{}/job/{id}",
+            self.host, self.site
+        )
+    }
+}
+
+/// Accepts `<host>/<siteNumber>` (`ekgn.fa.us2.oraclecloud.com/CX_1`) or any Candidate Experience
+/// URL with a `/sites/<siteNumber>` segment, including employer domains that front Oracle
+/// (`https://careers.example.com/en/sites/CX_1/job/42`).
+fn parse_oracle_hcm_board(board: &str) -> Option<OracleBoard> {
+    let trimmed = board.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let path = without_scheme.split(['?', '#']).next()?;
+    let mut parts = path.split('/').filter(|s| !s.is_empty());
+    let host = parts.next()?.to_ascii_lowercase();
+    if !host.contains('.') || host.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest: Vec<&str> = parts.collect();
+    let site = match rest.iter().position(|s| s.eq_ignore_ascii_case("sites")) {
+        Some(i) => *rest.get(i + 1)?,
+        None if rest.len() == 1 => rest[0],
+        None => return None,
+    };
+    let valid = !site.is_empty()
+        && site
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    valid.then(|| OracleBoard {
+        host,
+        site: site.to_string(),
+    })
+}
+
+pub fn parse_oracle_hcm_json(company: &str, board: &str, body: &str) -> Result<Vec<RawPosting>> {
+    Ok(oracle_page(company, board, body)?.rows)
+}
+
+fn oracle_page(company: &str, board: &str, body: &str) -> Result<JobPage> {
+    let site = parse_oracle_hcm_board(board)
+        .ok_or_else(|| anyhow!("oracle_hcm: unrecognized board `{board}`"))?;
+    let root = json_root("oracle_hcm", body)?;
+    let search = root
+        .get("items")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .ok_or_else(|| anyhow!("SCHEMA WARNING [oracle_hcm]: missing `items[0]` search result"))?;
+    let jobs = search
+        .get("requisitionList")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            anyhow!("SCHEMA WARNING [oracle_hcm]: missing `items[0].requisitionList` array")
+        })?;
+    let postings = jobs
+        .iter()
+        .filter_map(|j| {
+            let id = non_empty(text(j, "Id"))?;
+            let title = non_empty(text(j, "Title"))?;
+            let url = site.job_url(&id);
+            let mut p = base(company, "oracle_hcm", id, title, url);
+            push_unique(&mut p.locations, non_empty(text(j, "PrimaryLocation")));
+            for extra in j
+                .get("secondaryLocations")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                push_unique(
+                    &mut p.locations,
+                    non_empty(text(extra, "Name")).or_else(|| place(extra)),
+                );
+            }
+            let workplace = format!("{} {}", text(j, "WorkplaceType"), text(j, "WorkplaceTypeCode"))
+                .to_ascii_lowercase();
+            p.remote = if workplace.contains("remote") {
+                Some(true)
+            } else if ["on-site", "on_site", "onsite", "hybrid"]
+                .iter()
+                .any(|w| workplace.contains(w))
+            {
+                Some(false)
+            } else {
+                remote_from_locations(&p.locations)
+            };
+            p.posted = iso_date(&text(j, "PostedDate"));
+            Some(p)
+        })
+        .collect();
+    Ok(JobPage {
+        rows: require_some("oracle_hcm", jobs.len(), postings)?,
+        count: jobs.len(),
+        total: search["TotalJobsCount"].as_u64().map(|n| n as usize),
+    })
+}
+
 struct AtsError {
     http_status: Option<u16>,
     message: String,
+    /// Network failures and gateway errors are retried. Configuration errors, which also have
+    /// no HTTP status, are not.
+    retryable: bool,
 }
 
 impl AtsError {
@@ -418,6 +593,14 @@ impl AtsError {
         Self {
             http_status,
             message: format!("{message:#}"),
+            retryable: matches!(http_status, Some(502..=504)),
+        }
+    }
+
+    fn network(e: impl std::fmt::Display) -> Self {
+        Self {
+            retryable: true,
+            ..Self::new(None, e)
         }
     }
 }
@@ -428,18 +611,55 @@ struct AtsFetch {
     warnings: Vec<String>,
 }
 
-async fn get_body(http: &HttpClient, url: &str) -> Result<String, AtsError> {
-    let resp = http
-        .get_cached(url)
-        .await
-        .map_err(|e| AtsError::new(None, e))?;
-    if !(200..300).contains(&resp.status) {
-        return Err(AtsError::new(
-            Some(resp.status),
-            format!("HTTP {} from {url}", resp.status),
-        ));
+/// Network errors, HTTP 429 and gateway errors are worth retrying; anything else is final.
+fn retry_delay(e: &AtsError, attempt: usize) -> Option<Duration> {
+    match e.http_status {
+        Some(429) => RATE_LIMIT_RETRY_DELAYS.get(attempt).copied(),
+        None | Some(502..=504) if e.retryable => TRANSIENT_RETRY_DELAYS.get(attempt).copied(),
+        _ => None,
     }
-    Ok(resp.body)
+}
+
+/// Run `request`, retrying transient failures and rate limits with backoff.
+async fn with_retries<T>(
+    mut request: impl AsyncFnMut() -> Result<T, AtsError>,
+) -> Result<T, AtsError> {
+    let mut attempt = 0;
+    loop {
+        match request().await {
+            Err(e) => match retry_delay(&e, attempt) {
+                Some(delay) => {
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                }
+                None => return Err(e),
+            },
+            ok => return ok,
+        }
+    }
+}
+
+fn http_error(status: u16, url: &str) -> AtsError {
+    let reason = match status {
+        429 => " (rate limited)",
+        404 => " (board not found)",
+        _ => "",
+    };
+    AtsError::new(Some(status), format!("HTTP {status}{reason} from {url}"))
+}
+
+async fn get_body(http: &HttpClient, url: &str) -> Result<String, AtsError> {
+    with_retries(async || {
+        let resp = http
+            .get_cached(url)
+            .await
+            .map_err(AtsError::network)?;
+        if !(200..300).contains(&resp.status) {
+            return Err(http_error(resp.status, url));
+        }
+        Ok(resp.body)
+    })
+    .await
 }
 
 fn complete(parsed: Result<Vec<RawPosting>>) -> Result<AtsFetch, AtsError> {
@@ -451,68 +671,144 @@ fn complete(parsed: Result<Vec<RawPosting>>) -> Result<AtsFetch, AtsError> {
         .map_err(|e| AtsError::new(Some(200), e))
 }
 
+/// Boards whose search API is paginated by offset.
+enum PagedBoard {
+    Workday { url: String },
+    SmartRecruiters,
+    Oracle(OracleBoard),
+}
+
+impl PagedBoard {
+    fn new(ats: &str, board: &str) -> Result<Self, AtsError> {
+        let unrecognized = || AtsError::new(None, format!("{ats}: unrecognized board `{board}`"));
+        Ok(match ats {
+            "workday" => PagedBoard::Workday {
+                url: parse_workday_board(board).ok_or_else(unrecognized)?.api_url(),
+            },
+            "oracle_hcm" => PagedBoard::Oracle(parse_oracle_hcm_board(board).ok_or_else(unrecognized)?),
+            _ => PagedBoard::SmartRecruiters,
+        })
+    }
+
+    fn page_size(&self) -> usize {
+        match self {
+            PagedBoard::Workday { .. } => WORKDAY_PAGE,
+            PagedBoard::SmartRecruiters => SMARTRECRUITERS_PAGE,
+            PagedBoard::Oracle(_) => ORACLE_PAGE,
+        }
+    }
+
+    async fn page(
+        &self,
+        http: &HttpClient,
+        company: &str,
+        board: &str,
+        offset: usize,
+    ) -> Result<JobPage, AtsError> {
+        let page = match self {
+            PagedBoard::Workday { url } => {
+                let body = with_retries(async || {
+                    let mut headers = HeaderMap::new();
+                    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+                    let query = json!({"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": offset, "searchText": "intern"});
+                    let r = http
+                        .post_json_with_headers(url, &query, headers)
+                        .await
+                        .map_err(AtsError::network)?;
+                    if !(200..300).contains(&r.status) {
+                        return Err(http_error(r.status, url));
+                    }
+                    Ok(r.body)
+                })
+                .await?;
+                workday_page(company, board, &body)
+            }
+            PagedBoard::SmartRecruiters => {
+                let url = format!("https://api.smartrecruiters.com/v1/companies/{board}/postings?q=intern&limit={SMARTRECRUITERS_PAGE}&offset={offset}");
+                smartrecruiters_page(company, board, &get_body(http, &url).await?)
+            }
+            PagedBoard::Oracle(site) => {
+                oracle_page(company, board, &get_body(http, &site.api_url(offset)).await?)
+            }
+        };
+        page.map_err(|e| AtsError::new(Some(200), e))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TailVerdict {
+    Continue,
+    /// Enough quiet pages in a row: the rest of the ranking holds no early-career roles.
+    Exhausted,
+    /// Still finding early-career titles at the page cap: the scan is incomplete.
+    Capped,
+}
+
+/// Decides when to stop walking relevance-ranked `intern` search results (Workday, Oracle).
+#[derive(Default)]
+struct RelevanceTail {
+    pages: usize,
+    quiet: usize,
+}
+
+impl RelevanceTail {
+    /// Record one page that the pager says is not the last, and whether it had any
+    /// early-career titles. The first page never counts as quiet.
+    fn after_page(&mut self, early_career: bool) -> TailVerdict {
+        self.pages += 1;
+        self.quiet = if early_career || self.pages == 1 {
+            0
+        } else {
+            self.quiet + 1
+        };
+        if self.quiet >= RANKED_QUIET_PAGES_TO_STOP {
+            TailVerdict::Exhausted
+        } else if self.pages >= RANKED_MAX_PAGES {
+            TailVerdict::Capped
+        } else {
+            TailVerdict::Continue
+        }
+    }
+}
+
 async fn fetch_paged_ats(
     http: &HttpClient,
     ats: &str,
     company: &str,
     board: &str,
 ) -> Result<AtsFetch, AtsError> {
-    let workday_url = if ats == "workday" {
-        Some(
-            parse_workday_board(board)
-                .ok_or_else(|| {
-                    AtsError::new(None, format!("workday: unrecognized board `{board}`"))
-                })?
-                .api_url(),
-        )
-    } else {
-        None
-    };
-    let fetch = async |offset: usize| -> Result<JobPage, AtsError> {
-        let page = if let Some(url) = &workday_url {
-            let mut headers = HeaderMap::new();
-            headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-            let query = json!({"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": offset, "searchText": "intern"});
-            let r = http
-                .post_json_with_headers(url, &query, headers)
-                .await
-                .map_err(|e| AtsError::new(None, e))?;
-            if !(200..300).contains(&r.status) {
-                return Err(AtsError::new(
-                    Some(r.status),
-                    format!("HTTP {} from {url}", r.status),
-                ));
-            }
-            workday_page(company, board, &r.body)
-        } else {
-            let url = format!("https://api.smartrecruiters.com/v1/companies/{board}/postings?q=intern&limit=100&offset={offset}");
-            smartrecruiters_page(company, board, &get_body(http, &url).await?)
-        };
-        page.map_err(|e| AtsError::new(Some(200), e))
-    };
+    let paged = PagedBoard::new(ats, board)?;
+    // SmartRecruiters' `q=intern` results are not ranked, so only the end of the list stops it.
+    let ranked = matches!(paged, PagedBoard::Workday { .. } | PagedBoard::Oracle(_));
     let mut pages = super::pages::Pages::default();
     let mut recovered = 0;
+    let mut tail = RelevanceTail::default();
     loop {
         let offset = pages.offset;
-        let mut result = fetch(offset).await;
-        if matches!(&result, Err(e) if matches!(e.http_status, None | Some(502..=504))) {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            result = fetch(offset).await;
-        }
-        match result {
+        match paged.page(http, company, board, offset).await {
             Ok(mut page) => {
                 if pages.has_overlap(&page.rows, page.count) {
-                    let shift = if workday_url.is_some() {
-                        WORKDAY_PAGE / 2
-                    } else {
-                        50
-                    };
-                    if let Ok(extra) = fetch(offset.saturating_sub(shift)).await {
+                    let shift = paged.page_size() / 2;
+                    if let Ok(extra) = paged.page(http, company, board, offset.saturating_sub(shift)).await {
                         recovered += pages.recover_boundary(&mut page.rows, extra.rows);
                     }
                 }
+                let early_career = page.rows.iter().any(|r| is_early_career_title(&r.title));
                 if !pages.push(page.rows, page.count, page.total) {
                     break;
+                }
+                if ranked {
+                    match tail.after_page(early_career) {
+                        TailVerdict::Continue => {}
+                        // The remaining keyword matches are relevance noise, not internships.
+                        TailVerdict::Exhausted => break,
+                        TailVerdict::Capped => {
+                            pages.interrupted(format!(
+                                "stopped at the {RANKED_MAX_PAGES}-page cap; the fuzzy `intern` search still ranked early-career titles this deep"
+                            ));
+                            break;
+                        }
+                    }
                 }
             }
             Err(e) if offset == 0 => return Err(e),
@@ -566,7 +862,9 @@ async fn fetch_board(
                 &get_body(http, &url).await?,
             ))
         }
-        "workday" | "smartrecruiters" => fetch_paged_ats(http, ats, company, board).await,
+        "workday" | "smartrecruiters" | "oracle_hcm" => {
+            fetch_paged_ats(http, ats, company, board).await
+        }
         "rippling" => {
             let url = format!("https://api.rippling.com/platform/api/ats/v1/board/{board}/jobs");
             complete(parse_rippling_json(
@@ -745,9 +1043,181 @@ mod tests {
     }
 
     #[test]
+    fn oracle_hcm_board_forms() {
+        let expected = OracleBoard {
+            host: "ekgn.fa.us2.oraclecloud.com".into(),
+            site: "CX_1".into(),
+        };
+        for input in [
+            "ekgn.fa.us2.oraclecloud.com/CX_1",
+            " https://ekgn.fa.us2.oraclecloud.com/CX_1 ",
+            "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1",
+            "https://EKGN.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/210816694?utm=x",
+            "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/requisitions#top",
+        ] {
+            assert_eq!(
+                parse_oracle_hcm_board(input).as_ref(),
+                Some(&expected),
+                "{input}"
+            );
+        }
+        // Employer domains that front Oracle Candidate Experience.
+        assert_eq!(
+            parse_oracle_hcm_board("https://careers.example.com/en/sites/CX_1001/job/7"),
+            Some(OracleBoard {
+                host: "careers.example.com".into(),
+                site: "CX_1001".into()
+            })
+        );
+        assert_eq!(
+            parse_oracle_hcm_board("jpmc.fa.oraclecloud.com/CX_1001")
+                .unwrap()
+                .api_url(50),
+            "https://jpmc.fa.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions\
+             ?onlyData=true&expand=requisitionList.secondaryLocations\
+             &finder=findReqs;siteNumber=CX_1001,limit=25,offset=50,keyword=intern"
+        );
+        for bad in [
+            "",
+            "ekgn.fa.us2.oraclecloud.com",
+            "ekgn/CX_1",
+            "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/",
+            "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en",
+            "ekgn.fa.us2.oraclecloud.com/CX 1",
+        ] {
+            assert!(parse_oracle_hcm_board(bad).is_none(), "{bad}");
+        }
+    }
+
+    const ORACLE_BODY: &str = r#"{"items":[{"SearchId":1,"Keyword":"intern","TotalJobsCount":2,"SiteNumber":"CX_1",
+        "requisitionList":[
+          {"Id":"210816694","Title":"2027 Software Engineer Program - Summer Internship","PostedDate":"2026-12-28",
+           "PrimaryLocation":"Chicago, IL, United States","WorkplaceType":"","WorkplaceTypeCode":"ORA_ON_SITE",
+           "secondaryLocations":[{"RequisitionLocationId":1,"Name":"St. Louis, MO, United States"},
+                                 {"RequisitionLocationId":2,"Name":"Chicago, IL, United States"}]},
+          {"Id":"210816695","Title":"Data Engineering Intern","PostedDate":"2026-12-01","PrimaryLocation":"United States",
+           "WorkplaceType":"Remote","WorkplaceTypeCode":"ORA_REMOTE","secondaryLocations":[]},
+          {"Id":"","Title":"No id, skipped"}
+        ]}],"count":1,"hasMore":false,"limit":25,"offset":0}"#;
+
+    #[test]
+    fn oracle_hcm_json() {
+        let board = "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1";
+        let page = oracle_page("Acme Bank", board, ORACLE_BODY).unwrap();
+        assert_eq!((page.count, page.total, page.rows.len()), (3, Some(2), 2));
+        let p = &page.rows;
+        assert_eq!(p[0].source, "ats:Acme Bank");
+        assert_eq!(p[0].ats.as_deref(), Some("oracle_hcm"));
+        assert_eq!(p[0].source_id.as_deref(), Some("210816694"));
+        assert_eq!(
+            p[0].url,
+            "https://ekgn.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/210816694"
+        );
+        assert_eq!(
+            p[0].locations,
+            vec!["Chicago, IL, United States", "St. Louis, MO, United States"]
+        );
+        assert_eq!(p[0].remote, Some(false));
+        assert_eq!(p[0].posted, Some(day(2026, 12, 28)));
+        assert!(p[0].active && p[0].is_visible);
+        assert_eq!(p[1].remote, Some(true));
+        assert_eq!(p[1].locations, vec!["United States"]);
+        assert_eq!(
+            parse_oracle_hcm_json("Acme Bank", board, ORACLE_BODY).unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn oracle_hcm_schema_drift_and_bad_board() {
+        let board = "ekgn.fa.us2.oraclecloud.com/CX_1";
+        for body in [r#"{"items":[]}"#, r#"{"items":[{"TotalJobsCount":3}]}"#] {
+            let err = parse_oracle_hcm_json("A", board, body).unwrap_err();
+            assert!(err.to_string().contains("SCHEMA WARNING"), "{err}");
+        }
+        let renamed = r#"{"items":[{"TotalJobsCount":1,"requisitionList":[{"JobId":"1","JobTitle":"x"}]}]}"#;
+        assert!(parse_oracle_hcm_json("A", board, renamed).is_err());
+        let empty = r#"{"items":[{"TotalJobsCount":0,"requisitionList":[]}]}"#;
+        assert!(parse_oracle_hcm_json("A", board, empty).unwrap().is_empty());
+        assert!(parse_oracle_hcm_json("A", "not-a-board", ORACLE_BODY).is_err());
+        assert!(PagedBoard::new("oracle_hcm", "nope").is_err());
+        assert!(PagedBoard::new("oracle_hcm", board).is_ok());
+    }
+
+    #[test]
+    fn ranked_search_tail_stops_on_quiet_pages_or_cap() {
+        // Boeing on Workday: three internships on page one, then relevance noise.
+        let mut tail = RelevanceTail::default();
+        for early in [true, false, false] {
+            assert_eq!(tail.after_page(early), TailVerdict::Continue);
+        }
+        assert_eq!(tail.after_page(false), TailVerdict::Exhausted);
+
+        // NVIDIA: nine pages of interns, two quiet pages, then a few more before the noise.
+        let mut tail = RelevanceTail::default();
+        let nvidia = [true, true, true, true, true, true, true, true, true, false, false, true, false, false];
+        for (n, early) in nvidia.into_iter().enumerate() {
+            assert_eq!(tail.after_page(early), TailVerdict::Continue, "page {}", n + 1);
+        }
+        assert_eq!(tail.after_page(false), TailVerdict::Exhausted);
+
+        // A quiet first page never counts.
+        let mut tail = RelevanceTail::default();
+        for _ in 0..RANKED_QUIET_PAGES_TO_STOP {
+            assert_eq!(tail.after_page(false), TailVerdict::Continue);
+        }
+        assert_eq!(tail.after_page(false), TailVerdict::Exhausted);
+
+        // JPMorgan on Oracle: summer programs scattered through thousands of fuzzy matches.
+        let mut tail = RelevanceTail::default();
+        for n in 1..RANKED_MAX_PAGES {
+            assert_eq!(tail.after_page(n % 2 == 1), TailVerdict::Continue, "page {n}");
+        }
+        assert_eq!(tail.after_page(true), TailVerdict::Capped);
+    }
+
+    #[test]
+    fn early_career_titles() {
+        for t in [
+            "2027 Software Engineer Program - Summer Internship",
+            "Software Engineer Intern",
+            "Co-op, Embedded Systems",
+            "Student Trainee (IT)",
+            "Campus Hire - Technology Analyst",
+        ] {
+            assert!(is_early_career_title(t), "{t}");
+        }
+        for t in [
+            "Lead Software Engineer - International Private Banking",
+            "Internal Audit Manager",
+            "Senior Analyst",
+        ] {
+            assert!(!is_early_career_title(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn only_transient_failures_and_rate_limits_are_retried() {
+        let rate_limited = AtsError::new(Some(429), "HTTP 429");
+        assert_eq!(retry_delay(&rate_limited, 0), Some(RATE_LIMIT_RETRY_DELAYS[0]));
+        assert_eq!(retry_delay(&rate_limited, 1), Some(RATE_LIMIT_RETRY_DELAYS[1]));
+        assert_eq!(retry_delay(&rate_limited, 2), None);
+        assert_eq!(
+            retry_delay(&AtsError::network("connection reset"), 0),
+            Some(TRANSIENT_RETRY_DELAYS[0])
+        );
+        assert!(retry_delay(&AtsError::new(Some(503), "HTTP 503"), 1).is_some());
+        assert!(retry_delay(&AtsError::new(Some(404), "HTTP 404"), 0).is_none());
+        assert!(retry_delay(&AtsError::new(Some(200), "SCHEMA WARNING"), 0).is_none());
+        // Configuration mistakes have no HTTP status but are never retried.
+        assert!(retry_delay(&AtsError::new(None, "unsupported ATS"), 0).is_none());
+        assert!(http_error(429, "https://x.test").message.contains("rate limited"));
+    }
+
+    #[test]
     fn drift_and_malformed_bodies_error() {
         type Parser = fn(&str, &str, &str) -> Result<Vec<RawPosting>>;
-        let parsers: [Parser; 7] = [
+        let parsers: [Parser; 8] = [
             parse_greenhouse_json,
             parse_lever_json,
             parse_ashby_json,
@@ -755,6 +1225,7 @@ mod tests {
             parse_smartrecruiters_json,
             parse_rippling_json,
             parse_gem_json,
+            parse_oracle_hcm_json,
         ];
         for parse in parsers {
             let board = "t.wd1.myworkdayjobs.com/s";
