@@ -1462,6 +1462,15 @@ pub fn passes_us_location(locations: &str) -> bool {
     )
 }
 
+/// True when one location segment is in the US or names no country at all (`Austin`), and
+/// false for non-US places and bare work-model tags (`Remote`, `Hybrid`).
+pub fn is_us_or_unplaced_location(segment: &str) -> bool {
+    matches!(
+        classify_location_segment(segment),
+        SegmentLocation::Us | SegmentLocation::Neutral
+    ) && !segment.trim().is_empty()
+}
+
 pub fn passes_us_locations(locations: &[String]) -> bool {
     passes_us_segments(
         locations

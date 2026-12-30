@@ -1,6 +1,8 @@
-//! Exact 3-level postings sort and outreach signal scoring/ranking.
+//! Postings sort (freshness, role, season), location rank and tags, and outreach signal
+//! scoring/ranking.
 
 use crate::models::{OutreachLead, Posting, RawStartupLead};
+use crate::pipeline::filter::{infer_role_track, is_us_or_unplaced_location, RoleTrack};
 use chrono::NaiveDate;
 use regex::Regex;
 use std::cmp::{Ordering, Reverse};
@@ -29,6 +31,12 @@ static ST_LOUIS: LazyLock<Regex> = LazyLock::new(|| {
         r"\b(st\.? louis|saint louis|stl|edwardsville|creve coeur|(clayton|chesterfield|o'fallon|maryland heights|kirkwood|brentwood|webster groves), (mo|missouri))\b",
     )
 });
+/// Kansas City metro on both sides of the state line.
+static KANSAS_CITY: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(kansas city|overland park|olathe|lenexa|leawood|shawnee|lee'?s summit|mission, (ks|kansas)|prairie village)\b",
+    )
+});
 static CHICAGO: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(chicago|evanston|naperville|oak brook|schaumburg|deerfield, (il|illinois))\b")
 });
@@ -46,6 +54,8 @@ const LOOKALIKES: &[&str] = &[
     "manhattan, kansas",
     "san jose, costa rica",
     "san josé, costa rica",
+    "shawnee, ok",
+    "shawnee, oklahoma",
 ];
 
 /// "New York" as a city (`New York, NY`, `US-NY-New York`), not as the state in
@@ -65,7 +75,7 @@ fn single_location_rank(lowered: &str) -> u8 {
         1
     } else if BAY_AREA.is_match(&s) {
         2
-    } else if ST_LOUIS.is_match(&s) {
+    } else if ST_LOUIS.is_match(&s) || KANSAS_CITY.is_match(&s) {
         3
     } else if CHICAGO.is_match(&s) {
         4
@@ -76,8 +86,9 @@ fn single_location_rank(lowered: &str) -> u8 {
     }
 }
 
-/// `1` Remote, `2` SF/Bay Area, `3` St. Louis, `4` Chicago, `5` NYC, `6` anywhere else
-/// (including international). Multi-location postings take the best (lowest) rank.
+/// `1` Remote, `2` SF/Bay Area, `3` St. Louis or Kansas City, `4` Chicago, `5` NYC, `6`
+/// anywhere else (including international). Multi-location postings take the best (lowest)
+/// rank. Used to order outreach leads; postings are not sorted by location.
 pub fn location_rank(locations: &str, remote: bool) -> u8 {
     if remote {
         return 1;
@@ -88,6 +99,95 @@ pub fn location_rank(locations: &str, remote: bool) -> u8 {
         .map(single_location_rank)
         .min()
         .unwrap_or(6)
+}
+
+// ---------------------------------------------------------------------------
+// Location tags
+// ---------------------------------------------------------------------------
+
+/// Every tag [`posting_location_tags`] can return, in the order it returns them.
+pub const LOCATION_TAGS: [&str; 8] = [
+    "stl", "kc", "chicago", "remote", "midwest", "bay_area", "nyc", "other_us",
+];
+
+/// Midwest state codes (`Columbus, OH`, `US-MN-Minneapolis`), matched case-sensitively.
+static MIDWEST_STATE_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(,\s*|\bUS[-/\s]+)(MO|KS|IL|IA|IN|WI|MN|MI|OH|NE)\b")
+});
+/// Lowercase codes only at the end of a segment (`waterloo, ia`), so `, in the US` is not Indiana.
+static MIDWEST_STATE_CODE_END: LazyLock<Regex> =
+    LazyLock::new(|| re(r",\s*(mo|ks|il|ia|in|wi|mn|mi|oh|ne)\s*$"));
+static MIDWEST_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\b(missouri|kansas|illinois|iowa|indiana|wisconsin|minnesota|michigan|ohio|nebraska|indianapolis|cincinnati|cleveland|detroit|ann arbor|minneapolis|milwaukee|omaha|des moines|wichita|grand rapids)\b",
+    )
+});
+
+/// Region tags for a posting's locations, for UI filters:
+///
+/// - `stl`, `kc`, `chicago`: the St. Louis, Kansas City and Chicago metros (suburbs included,
+///   e.g. Edwardsville, Overland Park, Naperville); each also implies `midwest`.
+/// - `midwest`: also any place in MO, KS, IL, IA, IN, WI, MN, MI, OH or NE.
+/// - `remote`, `bay_area`, `nyc`.
+/// - `other_us`: a US (or unplaced) location outside all of the above.
+///
+/// Tags follow [`LOCATION_TAGS`] order without repeats; non-US places get none.
+pub fn posting_location_tags(locations: &str, remote: bool) -> Vec<&'static str> {
+    let mut found = [false; LOCATION_TAGS.len()];
+    let mut tag = |name: &str| {
+        if let Some(i) = LOCATION_TAGS.iter().position(|t| *t == name) {
+            found[i] = true;
+        }
+    };
+    if remote {
+        tag("remote");
+    }
+    for segment in locations.split([';', '|', '\n']) {
+        let original = segment.trim();
+        if original.is_empty() {
+            continue;
+        }
+        let mut s = original.to_lowercase().replace(['’', '‘'], "'");
+        for lookalike in LOOKALIKES {
+            s = s.replace(lookalike, " ");
+        }
+        let mut placed = false;
+        if REMOTE_LOC.is_match(&NEGATED_REMOTE_LOC.replace_all(&s, " ")) {
+            tag("remote");
+            placed = true;
+        }
+        for (metro, name) in [(&ST_LOUIS, "stl"), (&KANSAS_CITY, "kc"), (&CHICAGO, "chicago")] {
+            if metro.is_match(&s) {
+                tag(name);
+                tag("midwest");
+                placed = true;
+            }
+        }
+        if MIDWEST_STATE_CODE.is_match(original)
+            || MIDWEST_STATE_CODE_END.is_match(&s)
+            || MIDWEST_PLACE.is_match(&s)
+        {
+            tag("midwest");
+            placed = true;
+        }
+        if BAY_AREA.is_match(&s) {
+            tag("bay_area");
+            placed = true;
+        }
+        if NYC.is_match(&s) || mentions_new_york_city(&s) {
+            tag("nyc");
+            placed = true;
+        }
+        if !placed && is_us_or_unplaced_location(original) {
+            tag("other_us");
+        }
+    }
+    LOCATION_TAGS
+        .iter()
+        .zip(found)
+        .filter(|(_, hit)| *hit)
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -106,20 +206,53 @@ fn latest_date(posted: &str, updated: &str) -> Option<NaiveDate> {
     parse_date(posted).max(parse_date(updated))
 }
 
-/// Exact 3-level sort:
-/// 1. `max(posted, updated)` DESC (undated rows last)
-/// 2. `role_tier` ASC
-/// 3. `location_rank` ASC
+/// Role priority for sorting: `1` SWE and FDE, `2` Cloud / DevOps, `3` Cybersecurity, `4`
+/// anything else. A blank track (rows older than the column) is inferred from the title.
+pub fn role_priority(role_track: &str, title: &str) -> u8 {
+    let track = match role_track.trim() {
+        "" => Some(infer_role_track(title)),
+        key => RoleTrack::from_key(key),
+    };
+    track.map_or(4, RoleTrack::priority)
+}
+
+/// Season priority for sorting: `1` Summer 2027, `2` Fall 2027, `3` a co-op or a bare 2027,
+/// `4` unspecified. A posting listing several seasons takes its best.
+pub fn season_priority(seasons: &str) -> u8 {
+    seasons
+        .split(';')
+        .map(|s| {
+            let s = s.trim().to_ascii_lowercase();
+            if s.contains("summer 2027") {
+                1
+            } else if s.contains("fall 2027") || s.contains("autumn 2027") {
+                2
+            } else if s.contains("co-op") || s.contains("coop") || s.contains("2027") {
+                3
+            } else {
+                4
+            }
+        })
+        .min()
+        .unwrap_or(4)
+}
+
+/// Default postings order:
+/// 1. freshness: `max(posted, updated)` DESC (undated rows last)
+/// 2. role: [`role_priority`] ASC, then `role_tier` ASC (Full Stack after general SWE, ...)
+/// 3. season: [`season_priority`] ASC
 ///
 /// then `company` (case-insensitive), `title`, `id` ascending as deterministic tie-breakers.
+/// Location does not affect the order.
 pub fn sort_postings(postings: &mut [Posting]) {
     postings.sort_by_cached_key(|p| {
         let date = latest_date(&p.posted, &p.updated);
         (
             date.is_none(),
             Reverse(date),
+            role_priority(&p.role_track, &p.title),
             p.role_tier,
-            p.location_rank,
+            season_priority(&p.seasons),
             p.company.to_lowercase(),
             p.title.to_lowercase(),
             p.id.clone(),
@@ -374,6 +507,63 @@ mod tests {
     }
 
     #[test]
+    fn kansas_city_metro_ranks_with_st_louis() {
+        for loc in [
+            "Kansas City, MO",
+            "Kansas City, KS",
+            "Overland Park, KS",
+            "Olathe, KS",
+            "Lenexa, Kansas",
+            "Leawood, KS",
+            "Shawnee, KS",
+            "Lee's Summit, MO",
+            "Lee’s Summit, MO",
+            "Mission, KS",
+            "Prairie Village, KS",
+        ] {
+            assert_eq!(location_rank(loc, false), 3, "{loc}");
+            assert_eq!(posting_location_tags(loc, false), ["kc", "midwest"], "{loc}");
+        }
+        assert_eq!(location_rank("Shawnee, OK", false), 6);
+        assert_eq!(location_rank("Mission Viejo, CA", false), 6);
+    }
+
+    #[test]
+    fn location_tags_cover_metros_regions_and_other_us() {
+        let tags = |loc: &str| posting_location_tags(loc, false);
+        assert_eq!(tags("St. Louis, MO"), ["stl", "midwest"]);
+        assert_eq!(tags("Edwardsville, IL"), ["stl", "midwest"]);
+        assert_eq!(tags("Chicago, IL"), ["chicago", "midwest"]);
+        assert_eq!(tags("Naperville, IL"), ["chicago", "midwest"]);
+        assert_eq!(tags("Columbus, OH"), ["midwest"]);
+        assert_eq!(tags("Minneapolis, Minnesota"), ["midwest"]);
+        assert_eq!(tags("US-MN-Eagan"), ["midwest"]);
+        assert_eq!(tags("Waterloo, ia"), ["midwest"]);
+        assert_eq!(tags("San Francisco, CA"), ["bay_area"]);
+        assert_eq!(tags("New York, NY"), ["nyc"]);
+        assert_eq!(tags("Remote - US"), ["remote"]);
+        assert_eq!(tags("Austin, TX"), ["other_us"]);
+        assert_eq!(tags("Austin"), ["other_us"]);
+        assert_eq!(tags("Little Rock, Arkansas"), ["other_us"]);
+        assert_eq!(tags("St. Louis Park, MN"), ["midwest"]);
+        assert!(tags("London, UK").is_empty());
+        assert!(tags("Toronto, ON, Canada").is_empty());
+        assert!(tags("").is_empty());
+        assert_eq!(
+            tags("St. Louis, MO; Kansas City, MO; Seattle, WA; Remote"),
+            ["stl", "kc", "remote", "midwest", "other_us"]
+        );
+        assert_eq!(
+            posting_location_tags("Chicago, IL", true),
+            ["chicago", "remote", "midwest"]
+        );
+        assert!(tags("San Francisco, CA (Not Remote)") == ["bay_area"]);
+        for tag in tags("St. Louis, MO; Overland Park, KS; Chicago; Remote; SF; NYC; Dallas, TX") {
+            assert!(LOCATION_TAGS.contains(&tag));
+        }
+    }
+
+    #[test]
     fn multi_location_takes_best_rank() {
         assert_eq!(location_rank("Austin, TX; San Francisco, CA", false), 2);
         assert_eq!(
@@ -385,44 +575,79 @@ mod tests {
         assert_eq!(location_rank("Buffalo, New York; New York, NY", false), 5);
     }
 
-    fn posting(id: &str, company: &str, date: &str, tier: u8, loc: u8) -> Posting {
+    fn posting(id: &str, company: &str, date: &str, track: &str, tier: u8, seasons: &str) -> Posting {
         Posting {
             id: id.into(),
             company: company.into(),
             title: "Software Engineer Intern".into(),
             role_tier: tier,
-            location_rank: loc,
+            role_track: track.into(),
+            seasons: seasons.into(),
             posted: date.into(),
             ..Default::default()
         }
     }
 
     #[test]
-    fn exact_three_level_sort() {
+    fn sort_is_freshness_then_role_then_season() {
+        const S: &str = "Summer 2027";
         let mut v = vec![
-            posting("a", "Zeta", "2026-11-01", 1, 1),
-            posting("b", "Acme", "2026-12-01", 5, 1),
-            posting("c", "Acme", "2026-12-01", 1, 6),
-            posting("d", "Acme", "2026-12-01", 1, 2),
-            posting("e", "Beta", "", 1, 1),
-            posting("f", "acme", "2026-12-01", 1, 2),
-            posting("g", "Gamma", "2026-12-01", 3, 1),
+            posting("a", "Zeta", "2026-11-01", "swe", 1, S),
+            posting("b", "Acme", "2026-12-01", "data_eng", 5, S),
+            posting("c", "Acme", "2026-12-01", "cybersecurity", 4, S),
+            posting("d", "Acme", "2026-12-01", "cloud_devops", 4, S),
+            posting("e", "Beta", "", "swe", 1, S),
+            posting("f", "Acme", "2026-12-01", "fde", 3, S),
+            posting("g", "Gamma", "2026-12-01", "swe", 1, "unspecified"),
+            posting("h", "Gamma", "2026-12-01", "swe", 1, "Fall 2027"),
+            posting("i", "Gamma", "2026-12-01", "swe", 1, "Co-op 2027"),
+            posting("j", "Gamma", "2026-12-01", "swe", 1, "Fall 2027; Summer 2027"),
+            posting("k", "acme", "2026-12-01", "swe", 2, S),
+            posting("l", "Acme", "2026-12-01", "swe", 1, "2027"),
         ];
         // `updated` newer than `posted` counts as the row's date.
         v[0].updated = "2026-12-05".into();
+        // Location no longer orders postings.
+        v[6].location_rank = 1;
+        v[9].location_rank = 6;
         sort_postings(&mut v);
         let ids: Vec<&str> = v.iter().map(|p| p.id.as_str()).collect();
-        // a (Dec 5 via updated) -> Dec 1 rows by tier then location (d/f tie -> company, then id)
-        // -> undated last.
-        assert_eq!(ids, vec!["a", "d", "f", "c", "g", "b", "e"]);
+        // a (Dec 5 via updated), then Dec 1: SWE tier 1 by season (j summer, h fall, l/i 2027 /
+        // co-op by company, g unspecified), SWE tier 2, FDE, Cloud, Cyber, other; undated last.
+        assert_eq!(
+            ids,
+            vec!["a", "j", "h", "l", "i", "g", "k", "f", "d", "c", "b", "e"]
+        );
+    }
+
+    #[test]
+    fn role_and_season_priorities() {
+        assert_eq!(role_priority("swe", ""), 1);
+        assert_eq!(role_priority("fde", ""), 1);
+        assert_eq!(role_priority("cloud_devops", ""), 2);
+        assert_eq!(role_priority("cybersecurity", ""), 3);
+        for other in ["data_eng", "solutions", "enterprise", "unknown"] {
+            assert_eq!(role_priority(other, ""), 4, "{other}");
+        }
+        // Rows saved before `role_track` existed are inferred from the title.
+        assert_eq!(role_priority("", "Site Reliability Engineer Intern"), 2);
+        assert_eq!(role_priority(" ", "Software Engineer Intern"), 1);
+
+        assert_eq!(season_priority("Summer 2027"), 1);
+        assert_eq!(season_priority("Fall 2027"), 2);
+        assert_eq!(season_priority("Co-op 2027"), 3);
+        assert_eq!(season_priority("2027"), 3);
+        assert_eq!(season_priority("unspecified"), 4);
+        assert_eq!(season_priority(""), 4);
+        assert_eq!(season_priority("Fall 2027; Summer 2027"), 1);
     }
 
     #[test]
     fn sort_is_deterministic_for_ties() {
         let mut v1 = vec![
-            posting("2", "Beta", "2026-12-01", 1, 1),
-            posting("1", "beta", "2026-12-01", 1, 1),
-            posting("3", "Alpha", "2026-12-01", 1, 1),
+            posting("2", "Beta", "2026-12-01", "swe", 1, "Summer 2027"),
+            posting("1", "beta", "2026-12-01", "swe", 1, "Summer 2027"),
+            posting("3", "Alpha", "2026-12-01", "swe", 1, "Summer 2027"),
         ];
         let mut v2 = v1.clone();
         v2.reverse();

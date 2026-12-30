@@ -626,12 +626,13 @@ fn scan() -> Vec<Posting> {
     postings
 }
 
-fn sort_key(p: &Posting) -> (std::cmp::Reverse<&str>, u8, u8) {
+fn sort_key(p: &Posting) -> (std::cmp::Reverse<&str>, u8, u8, u8) {
     // ISO dates compare correctly as strings; undated ("") sorts last under `Reverse`.
     (
         std::cmp::Reverse(p.posted.as_str().max(p.updated.as_str())),
+        rank::role_priority(&p.role_track, &p.title),
         p.role_tier,
-        p.location_rank,
+        rank::season_priority(&p.seasons),
     )
 }
 
@@ -721,7 +722,7 @@ fn end_to_end_jobright_rows_have_clean_urls_and_remote_rank() {
 }
 
 #[test]
-fn end_to_end_sort_is_date_then_tier_then_location() {
+fn end_to_end_sort_is_date_then_role_then_season() {
     let postings = scan();
     assert!(postings.len() > 15);
     for pair in postings.windows(2) {
@@ -733,7 +734,7 @@ fn end_to_end_sort_is_date_then_tier_then_location() {
         );
     }
 
-    // Force date ties over the real rows so levels 2 and 3 actually decide the order.
+    // Force date ties over the real rows so role and season actually decide the order.
     let mut tied = postings.clone();
     for (i, p) in tied.iter_mut().enumerate() {
         p.posted = if i % 2 == 0 { "2026-12-01" } else { "2026-11-01" }.to_string();
@@ -744,10 +745,12 @@ fn end_to_end_sort_is_date_then_tier_then_location() {
     for pair in tied.windows(2) {
         assert!(sort_key(&pair[0]) <= sort_key(&pair[1]), "{pair:?}");
     }
-    assert!(tied.windows(2).any(|w| w[0].posted == w[1].posted && w[0].role_tier < w[1].role_tier));
+    let role = |p: &Posting| (rank::role_priority(&p.role_track, &p.title), p.role_tier);
+    let season = |p: &Posting| rank::season_priority(&p.seasons);
+    assert!(tied.windows(2).any(|w| w[0].posted == w[1].posted && role(&w[0]) < role(&w[1])));
     assert!(tied.windows(2).any(|w| w[0].posted == w[1].posted
-        && w[0].role_tier == w[1].role_tier
-        && w[0].location_rank < w[1].location_rank));
+        && role(&w[0]) == role(&w[1])
+        && season(&w[0]) < season(&w[1])));
 
     // `updated` counts when it is newer than `posted`.
     let mut bumped = tied.clone();
