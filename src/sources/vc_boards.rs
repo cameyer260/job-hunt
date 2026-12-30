@@ -904,6 +904,64 @@ async fn greylock_pages(
     Ok((rows, Vec::new(), warnings))
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(serde::Deserialize)]
+struct A16zBrowserResult {
+    initial_total: Option<usize>,
+    total: usize,
+    #[serde(default = "default_true")]
+    exact: bool,
+    #[serde(default)]
+    exhausted: bool,
+    html: String,
+    warning: Option<String>,
+}
+
+fn parse_a16z_browser_result(
+    name: &str,
+    url: &str,
+    data: A16zBrowserResult,
+) -> Result<(Vec<RawPosting>, Vec<String>)> {
+    let (rows, mut warnings) = parse_ssr_board_html(name, url, &data.html)?;
+    if let Some(warning) = data.warning {
+        warnings.push(warning);
+    }
+    let initial = data.initial_total.unwrap_or(data.total);
+    let tolerance = (initial / 100).max(5);
+    if data.total < initial && initial - data.total > tolerance {
+        warnings.push(format!(
+            "a16z live count dropped from {initial} to {} during pagination",
+            data.total
+        ));
+    }
+    if !data.exhausted && warnings.is_empty() {
+        warnings.push(format!(
+            "a16z pagination did not exhaust the list ({} of {} listings)",
+            rows.len(),
+            data.total
+        ));
+    }
+    if data.exact {
+        if rows.len() != data.total {
+            warnings.push(format!(
+                "a16z parsed {} distinct listings of {}",
+                rows.len(),
+                data.total
+            ));
+        }
+    } else if rows.len() < data.total {
+        warnings.push(format!(
+            "a16z parsed {} distinct listings of {}+",
+            rows.len(),
+            data.total
+        ));
+    }
+    Ok((rows, warnings))
+}
+
 async fn a16z_full(
     http: &HttpClient,
     name: &str,
@@ -943,25 +1001,8 @@ async fn a16z_full(
             last.chars().take(180).collect::<String>()
         ));
     }
-    #[derive(serde::Deserialize)]
-    struct BrowserResult {
-        total: usize,
-        html: String,
-        warning: Option<String>,
-    }
-    let data: BrowserResult = serde_json::from_slice(&output.stdout)?;
-    let (rows, mut warnings) = parse_ssr_board_html(name, url, &data.html)?;
-    if let Some(warning) = data.warning {
-        warnings.push(warning);
-    }
-    if rows.len() != data.total {
-        warnings.push(format!(
-            "a16z parsed {} distinct listings of {}",
-            rows.len(),
-            data.total
-        ));
-    }
-    Ok((rows, warnings))
+    let data: A16zBrowserResult = serde_json::from_slice(&output.stdout)?;
+    parse_a16z_browser_result(name, url, data)
 }
 
 async fn load_ssr(http: &HttpClient, board: &SsrBoardConfig) -> Result<BoardData, BoardError> {
@@ -1485,5 +1526,103 @@ mod tests {
             }
         });
         assert!(pages.warnings[0].contains("empty or repeated page"));
+    }
+
+    fn a16z_html(count: usize) -> String {
+        (0..count)
+            .map(|i| {
+                format!(
+                    r#"<article><div><a href="/jobs/co{i}">Co {i}</a></div><h2><a href="/jobs/co{i}/{i}--swe-intern">SWE Intern {i}</a></h2></article>"#
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a16z_mid_scan_expiry_and_growth_finish_cleanly() {
+        // One job expired during pagination (386 -> 385): within tolerance, all live rows present.
+        let (rows, warnings) = parse_a16z_browser_result(
+            "a16z",
+            "https://jobs.a16z.com/jobs?q=intern",
+            A16zBrowserResult {
+                initial_total: Some(386),
+                total: 385,
+                exact: true,
+                exhausted: true,
+                html: a16z_html(385),
+                warning: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 385);
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        // One job added during pagination (386 -> 387): all live rows present.
+        let (rows, warnings) = parse_a16z_browser_result(
+            "a16z",
+            "https://jobs.a16z.com/jobs?q=intern",
+            A16zBrowserResult {
+                initial_total: Some(386),
+                total: 387,
+                exact: true,
+                exhausted: true,
+                html: a16z_html(387),
+                warning: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 387);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a16z_mismatch_large_drop_and_unexhausted_stay_partial() {
+        // Large live count drop (> max(5, 1%)) warns even when all remaining rows are parsed.
+        let (_, warnings) = parse_a16z_browser_result(
+            "a16z",
+            "https://jobs.a16z.com/jobs?q=intern",
+            A16zBrowserResult {
+                initial_total: Some(386),
+                total: 300,
+                exact: true,
+                exhausted: true,
+                html: a16z_html(300),
+                warning: None,
+            },
+        )
+        .unwrap();
+        assert!(warnings.iter().any(|w| w.contains("dropped from 386 to 300")));
+
+        // Exhausted but still missing a listing against live total warns conservatively.
+        let (_, warnings) = parse_a16z_browser_result(
+            "a16z",
+            "https://jobs.a16z.com/jobs?q=intern",
+            A16zBrowserResult {
+                initial_total: Some(386),
+                total: 386,
+                exact: true,
+                exhausted: true,
+                html: a16z_html(385),
+                warning: None,
+            },
+        )
+        .unwrap();
+        assert!(warnings.iter().any(|w| w.contains("385 distinct listings of 386")));
+
+        // Non-exhausted run warns even if counts happen to match.
+        let (_, warnings) = parse_a16z_browser_result(
+            "a16z",
+            "https://jobs.a16z.com/jobs?q=intern",
+            A16zBrowserResult {
+                initial_total: Some(10),
+                total: 10,
+                exact: true,
+                exhausted: false,
+                html: a16z_html(10),
+                warning: None,
+            },
+        )
+        .unwrap();
+        assert!(warnings.iter().any(|w| w.contains("did not exhaust")));
     }
 }
