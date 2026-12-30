@@ -265,6 +265,20 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     Ok(())
 }
 
+/// Read a JSON file written by [`write_json_atomic`]. A missing or blank file gives
+/// `T::default()`; a file that does not parse is an error.
+pub fn read_json_or_default<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(e).with_context(|| format!("Failed to read {}", path.display())),
+    };
+    if raw.trim().is_empty() {
+        return Ok(T::default());
+    }
+    serde_json::from_str(&raw).with_context(|| format!("Failed to parse {}", path.display()))
+}
+
 /// Convert any company name or slug into a safe lowercase filename slug (`[a-z0-9-]`).
 pub fn sanitize_slug(input: &str) -> String {
     let mut out = String::new();
