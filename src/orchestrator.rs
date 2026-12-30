@@ -71,6 +71,7 @@ pub fn raw_to_posting(raw: &RawPosting, meta: filter::FilteredPostingMeta, today
         status: "new".to_string(),
         first_seen: today.to_string(),
         notes: String::new(),
+        ..Default::default()
     }
 }
 
@@ -120,6 +121,7 @@ pub fn raw_to_outreach(raw: &RawStartupLead, today: NaiveDate) -> OutreachLead {
         sent_date: String::new(),
         follow_up_date: String::new(),
         notes,
+        channel: crate::models::normalize_outreach_channel(&raw.channel).to_string(),
     }
 }
 
