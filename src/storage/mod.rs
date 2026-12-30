@@ -140,6 +140,8 @@ pub fn write_postings(data_dir: &Path, postings: &[Posting]) -> Result<()> {
             "status",
             "first_seen",
             "notes",
+            "company_type",
+            "industry",
         ],
     )
 }
@@ -176,6 +178,7 @@ pub fn write_outreach(data_dir: &Path, leads: &[OutreachLead]) -> Result<()> {
             "sent_date",
             "follow_up_date",
             "notes",
+            "channel",
         ],
     )
 }
@@ -286,6 +289,83 @@ pub fn sanitize_slug(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OLD_POSTINGS_HEADER: &str = "id,company,title,role_tier,role_track,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes";
+    const OLD_OUTREACH_HEADER: &str = "id,company,website,city,location_rank,stage_or_batch,team_size,signal,signal_date,signal_score,source,yc_slug,contact_name,contact_title,email,email_confidence,linkedin,x,brief_path,status,sent_date,follow_up_date,notes";
+
+    #[test]
+    fn postings_without_company_tag_columns_load_and_save_with_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(POSTINGS_FILE);
+        fs::write(
+            &path,
+            format!(
+                "{OLD_POSTINGS_HEADER}\np1,Acme,SWE Intern,1,swe,\"St. Louis, MO\",3,false,Summer 2027,2026-12-01,,simplify,https://acme.com/jobs/1,,new,2026-12-01,\n"
+            ),
+        )
+        .unwrap();
+        let mut rows = read_postings(dir.path()).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].company, "Acme");
+        assert_eq!(rows[0].locations, "St. Louis, MO");
+        assert!(rows[0].company_type.is_empty() && rows[0].industry.is_empty());
+
+        rows[0].company_type = "startup".into();
+        rows[0].industry = "ai_devtools".into();
+        write_postings(dir.path(), &rows).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        let header = saved.lines().next().unwrap();
+        assert_eq!(header, format!("{OLD_POSTINGS_HEADER},company_type,industry"));
+        assert_eq!(read_postings(dir.path()).unwrap(), rows);
+
+        write_postings(dir.path(), &[]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap().trim_end(),
+            format!("{OLD_POSTINGS_HEADER},company_type,industry")
+        );
+    }
+
+    #[test]
+    fn outreach_without_channel_column_loads_as_startup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(OUTREACH_FILE);
+        let row = |id: &str| format!("{id},Acme,https://acme.ai,St. Louis,3,Seed,12,Raised,2026-12-01,90.5,sec_form_d,,,,,,,,,new,,,");
+        fs::write(&path, format!("{OLD_OUTREACH_HEADER}\n{}\n", row("a"))).unwrap();
+        let mut leads = read_outreach(dir.path()).unwrap();
+        assert_eq!(leads.len(), 1);
+        assert_eq!(leads[0].channel, "startup");
+        assert!(!leads[0].is_company_channel());
+
+        leads[0].channel = "company".into();
+        write_outreach(dir.path(), &leads).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            saved.lines().next().unwrap(),
+            format!("{OLD_OUTREACH_HEADER},channel")
+        );
+        assert!(saved.lines().nth(1).unwrap().ends_with(",company"));
+        let reloaded = read_outreach(dir.path()).unwrap();
+        assert_eq!(reloaded, leads);
+        assert!(reloaded[0].is_company_channel());
+
+        // A blank or unknown channel cell reads as `startup`; any case of `company` is kept.
+        fs::write(
+            &path,
+            format!(
+                "{OLD_OUTREACH_HEADER},channel\n{},\n{},COMPANY\n{},enterprise\n",
+                row("b"),
+                row("c"),
+                row("d")
+            ),
+        )
+        .unwrap();
+        let channels: Vec<String> = read_outreach(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|l| l.channel)
+            .collect();
+        assert_eq!(channels, ["startup", "company", "startup"]);
+    }
 
     #[test]
     fn sanitize_slug_blocks_path_traversal() {

@@ -152,6 +152,16 @@ fn merge_group(mut members: Vec<Posting>) -> Posting {
             out.ats = m.ats.clone();
         }
     }
+    if out.company_type.trim().is_empty() {
+        if let Some(m) = members.iter().find(|m| !m.company_type.trim().is_empty()) {
+            out.company_type = m.company_type.clone();
+        }
+    }
+    if out.industry.trim().is_empty() {
+        if let Some(m) = members.iter().find(|m| !m.industry.trim().is_empty()) {
+            out.industry = m.industry.clone();
+        }
+    }
     out.role_tier = members
         .iter()
         .map(|m| m.role_tier)

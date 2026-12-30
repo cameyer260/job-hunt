@@ -59,6 +59,13 @@ pub fn merge_postings(
             if !prev.notes.is_empty() && incoming.notes.is_empty() {
                 incoming.notes = prev.notes.clone();
             }
+            // Company tags: a fresh classification wins, an earlier one fills a gap.
+            if incoming.company_type.trim().is_empty() {
+                incoming.company_type = prev.company_type.clone();
+            }
+            if incoming.industry.trim().is_empty() {
+                incoming.industry = prev.industry.clone();
+            }
             // Sticky status preservation
             if is_sticky_posting_status(&prev.status) {
                 incoming.status = prev.status.clone();
@@ -239,6 +246,12 @@ pub fn merge_outreach(existing: Vec<OutreachLead>, fresh: Vec<OutreachLead>) -> 
             if !prev.notes.is_empty() {
                 incoming.notes = prev.notes.clone();
             }
+            // A lead once marked `company` (by the user or a company source) stays so when a
+            // startup source finds it again.
+            if prev.is_company_channel() {
+                incoming.channel = prev.channel.clone();
+            }
+            incoming.channel = crate::models::normalize_outreach_channel(&incoming.channel).into();
             // Refresh recurring signals, including downward corrections and decay.
             let same_event = prev.signal_date == incoming.signal_date
                 && (prev.signal == incoming.signal || prev.source == incoming.source);
@@ -284,6 +297,54 @@ mod tests {
             first_seen: "2026-12-01".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn company_tags_and_outreach_channel_survive_rescans() {
+        let tagged = Posting {
+            company_type: "fortune_500_enterprise".into(),
+            industry: "aerospace".into(),
+            ..mk_posting("p1", "simplify", "new")
+        };
+        let untagged_rescan = mk_posting("p1", "simplify", "new");
+        let merged = merge_postings(
+            vec![tagged.clone()],
+            vec![untagged_rescan],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(merged[0].company_type, "fortune_500_enterprise");
+        assert_eq!(merged[0].industry, "aerospace");
+
+        let retagged = Posting {
+            company_type: "big_tech_ai_quant".into(),
+            industry: "ai_devtools".into(),
+            ..mk_posting("p1", "simplify", "new")
+        };
+        let merged = merge_postings(vec![tagged], vec![retagged], &HashSet::new(), &HashSet::new());
+        assert_eq!(merged[0].company_type, "big_tech_ai_quant");
+        assert_eq!(merged[0].industry, "ai_devtools");
+
+        let company = OutreachLead {
+            id: "a".into(),
+            channel: "company".into(),
+            ..Default::default()
+        };
+        let startup_rescan = OutreachLead {
+            id: "a".into(),
+            ..Default::default()
+        };
+        assert_eq!(startup_rescan.channel, "startup");
+        let lead = merge_outreach(vec![company], vec![startup_rescan.clone()])
+            .pop()
+            .unwrap();
+        assert_eq!(lead.channel, "company");
+        let promoted = OutreachLead {
+            channel: "company".into(),
+            ..startup_rescan.clone()
+        };
+        let lead = merge_outreach(vec![startup_rescan], vec![promoted]).pop().unwrap();
+        assert_eq!(lead.channel, "company");
     }
 
     #[test]

@@ -387,6 +387,7 @@ async fn create_outreach(
         sent_date,
         follow_up_date,
         notes: body.notes.trim().to_string(),
+        ..Default::default()
     };
 
     let data_dir = state.config.data_dir();
