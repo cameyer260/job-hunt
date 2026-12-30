@@ -14,12 +14,20 @@ pub fn is_sticky_outreach_status(status: &str) -> bool {
     !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
+/// Search-result sources that return a capped slice of matches rather than an employer's whole
+/// list: USAJobs, Jooble (top results per query), TheirStack (one capped daily search) and
+/// Built In (first few pages).
+const REGIONAL_SEARCH_SOURCES: [&str; 4] = ["usajobs", "jooble", "theirstack", "builtin"];
+
 /// Rolling-window sources that only keep the newest slice of rows: every Jobright list
-/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, and Zapply keeps 100 rows under two weeks
-/// old per section. Aging off such a feed is not evidence that the job has closed.
+/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, Zapply keeps 100 rows under two weeks
+/// old per section, and the regional searches ([`REGIONAL_SEARCH_SOURCES`]) return capped
+/// result pages. Dropping off such a feed is not evidence that the job has closed.
 fn is_rolling_window_source(source: &str) -> bool {
     let source = source.trim().to_ascii_lowercase();
-    source.starts_with("jobright") || source == "zapply"
+    source.starts_with("jobright")
+        || source == "zapply"
+        || REGIONAL_SEARCH_SOURCES.contains(&source.as_str())
 }
 
 /// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
@@ -461,7 +469,13 @@ mod tests {
         ] {
             assert!(is_rolling_window_source(source), "{source}");
         }
-        for source in ["simplify", "notify", "cyberjobs", "ats:jobright", "my-jobright"] {
+        for source in [
+            "simplify",
+            "notify",
+            "cyberjobs",
+            "ats:jobright",
+            "my-jobright",
+        ] {
             assert!(!is_rolling_window_source(source), "{source}");
         }
 
@@ -489,6 +503,58 @@ mod tests {
         assert_eq!(status("lists_only"), "new");
         assert_eq!(status("with_full_list"), "closed");
         assert_eq!(status("full_list_partial"), "new");
+    }
+
+    #[test]
+    fn capped_regional_searches_never_auto_close_their_postings() {
+        for source in ["usajobs", "jooble", "theirstack", "builtin", " Jooble "] {
+            assert!(is_rolling_window_source(source), "{source}");
+        }
+        for source in ["ats:Jooble", "builtin_extra", "usajobs.gov"] {
+            assert!(!is_rolling_window_source(source), "{source}");
+        }
+
+        // Every regional search succeeded and none of these came back: a capped top-N reply
+        // that no longer includes a role says nothing about whether it closed.
+        let rows = vec![
+            mk_posting("usajobs_solo", "usajobs", "new"),
+            mk_posting("jooble_solo", "jooble", "new"),
+            mk_posting("theirstack_solo", "theirstack", "new"),
+            mk_posting("builtin_solo", "builtin", "new"),
+            mk_posting("searches_only", "jooble; theirstack; builtin", "new"),
+            mk_posting("with_full_list", "builtin; simplify", "new"),
+            mk_posting("full_list_failed", "jooble; applyguy", "new"),
+        ];
+        let before = rows.clone();
+        let succeeded = HashSet::from(
+            ["usajobs", "jooble", "theirstack", "builtin", "simplify"].map(String::from),
+        );
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &succeeded,
+            &HashSet::from(["applyguy".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        for id in [
+            "usajobs_solo",
+            "jooble_solo",
+            "theirstack_solo",
+            "builtin_solo",
+            "searches_only",
+            "full_list_failed",
+        ] {
+            assert_eq!(status(id), "new", "{id}");
+        }
+        // A complete list that also carried the role still decides.
+        assert_eq!(status("with_full_list"), "closed");
+
+        let deltas = compute_posting_deltas(&before, &merged);
+        assert_eq!(deltas.newly_closed, 1);
+        assert_eq!(
+            deltas.closed_by_source,
+            BTreeMap::from([("simplify".to_string(), 1)])
+        );
     }
 
     #[test]

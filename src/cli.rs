@@ -111,14 +111,21 @@ pub struct ScanArgs {
     #[arg(long)]
     pub no_llm_dedupe: bool,
 
-    /// Comma-separated subset of sources to run (e.g. simplify,applyguy,vanshb03,speedyapply,jobright,cyberjobs,zapply,notify,vc)
+    /// Comma-separated subset of sources to run. GitHub lists: github (all), simplify,
+    /// applyguy, vanshb03, speedyapply, cyberjobs, zapply, notify, jobright (or one list:
+    /// jobright_data, jobright_eng, jobright_ba, jobright_consultant, jobright_sales). VC
+    /// boards: vc (all), getro, consider, ssr. Target-company watchlist boards: targets (alias
+    /// ats). Regional searches: regional (all), usajobs, jooble, theirstack, builtin; the keyed
+    /// ones are skipped without their API keys. Omitted: every source, with targets and
+    /// builtin following [regional_apis] enable_targets / enable_builtin
     #[arg(long, value_delimiter = ',', value_parser = parse_scan_source)]
     pub sources: Option<Vec<String>>,
 }
 
 #[derive(Debug, Args)]
 pub struct DiscoverArgs {
-    /// Comma-separated subset of sources to run (e.g. sec,rss,yc,hn)
+    /// Comma-separated subset of sources to run (sec, rss, yc, hn, targets). `targets` routes
+    /// the watchlist's outreach-only employers (no ATS board) into Company Outreach
     #[arg(long, value_delimiter = ',')]
     pub sources: Option<Vec<String>>,
 
@@ -161,15 +168,46 @@ pub struct HealthArgs {
     pub last: usize,
 }
 
+/// Every name `scan --sources` accepts: single feeds and the groups `github`, `vc`
+/// (`vc_boards`) and `regional`.
+pub const SCAN_SOURCE_NAMES: &[&str] = &[
+    "github",
+    "simplify",
+    "applyguy",
+    "vanshb03",
+    "speedyapply",
+    "jobright",
+    "jobright_data",
+    "jobright_eng",
+    "jobright_ba",
+    "jobright_consultant",
+    "jobright_sales",
+    "cyberjobs",
+    "zapply",
+    "notify",
+    "vc",
+    "vc_boards",
+    "getro",
+    "consider",
+    "ssr",
+    "targets",
+    "ats",
+    "regional",
+    "usajobs",
+    "jooble",
+    "theirstack",
+    "builtin",
+];
+
 fn parse_scan_source(s: &str) -> Result<String, String> {
-    match s.trim().to_ascii_lowercase().as_str() {
-        "github" | "simplify" | "applyguy" | "vanshb03" | "speedyapply" | "jobright"
-        | "jobright_data" | "jobright_eng" | "jobright_ba" | "jobright_consultant"
-        | "jobright_sales" | "cyberjobs" | "zapply" | "notify" | "vc" | "vc_boards" | "getro"
-        | "consider" | "ssr" => Ok(s.trim().to_lowercase()),
-        _ => Err(format!(
-            "Invalid scan sources selected. Unknown source '{s}'"
-        )),
+    let name = s.trim().to_ascii_lowercase();
+    if SCAN_SOURCE_NAMES.contains(&name.as_str()) {
+        Ok(name)
+    } else {
+        Err(format!(
+            "Invalid scan sources selected. Unknown source '{s}'; use one of {}",
+            SCAN_SOURCE_NAMES.join(", ")
+        ))
     }
 }
 
@@ -253,13 +291,72 @@ mod tests {
         let jobright = crate::sources::github_lists::JOBRIGHT_FEEDS
             .iter()
             .map(|(name, _)| *name);
-        for name in ["github", "cyberjobs", "zapply", "notify", "vc"]
-            .into_iter()
-            .chain(jobright)
+        for name in [
+            "github",
+            "cyberjobs",
+            "zapply",
+            "notify",
+            "vc",
+            "targets",
+            "ats",
+            "regional",
+            "usajobs",
+            "jooble",
+            "theirstack",
+            "builtin",
+        ]
+        .into_iter()
+        .chain(jobright)
         {
             assert_eq!(parse_scan_source(name).as_deref(), Ok(name));
         }
         assert_eq!(parse_scan_source(" Zapply ").as_deref(), Ok("zapply"));
-        assert!(parse_scan_source("jobright_unknown").is_err());
+        assert_eq!(parse_scan_source("BuiltIn").as_deref(), Ok("builtin"));
+        assert_eq!(
+            parse_scan_source(" TheirStack ").as_deref(),
+            Ok("theirstack")
+        );
+        for unknown in [
+            "jobright_unknown",
+            "ats-resolve",
+            "builtin_chicago",
+            "regionals",
+            "",
+        ] {
+            assert!(parse_scan_source(unknown).is_err(), "{unknown}");
+        }
+    }
+
+    #[test]
+    fn scan_sources_flag_takes_new_groups_and_names_together() {
+        use clap::Parser;
+        let cli = super::Cli::try_parse_from([
+            "job-hunt",
+            "scan",
+            "--sources",
+            "Targets,regional,USAJobs,jooble,theirstack,builtin,simplify",
+        ])
+        .unwrap();
+        let super::Commands::Scan(args) = cli.command else {
+            panic!("not a scan");
+        };
+        assert_eq!(
+            args.sources.as_deref(),
+            Some(
+                &[
+                    "targets",
+                    "regional",
+                    "usajobs",
+                    "jooble",
+                    "theirstack",
+                    "builtin",
+                    "simplify"
+                ]
+                .map(String::from)[..]
+            )
+        );
+        assert!(
+            super::Cli::try_parse_from(["job-hunt", "scan", "--sources", "github,bogus"]).is_err()
+        );
     }
 }
