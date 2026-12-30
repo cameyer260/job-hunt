@@ -518,15 +518,30 @@ async fn usajobs_with(
 // ---------------------------------------------------------------------------
 
 const JOOBLE_SOURCE: &str = "jooble";
+/// The location of the nationwide remote search.
+const JOOBLE_REMOTE_LOCATION: &str = "Remote";
 /// Jooble allows about 100 requests a day, so a scan runs only these focused searches.
 pub const JOOBLE_QUERIES: &[(&str, &str)] = &[
     ("software engineer intern", "St. Louis, MO"),
     ("software engineer intern", "Kansas City, MO"),
     ("software engineer intern", "Chicago, IL"),
-    ("software developer intern", "Remote"),
+    ("software developer intern", JOOBLE_REMOTE_LOCATION),
 ];
 pub const JOOBLE_MAX_REQUESTS_PER_SCAN: usize = 6;
 const _: () = assert!(JOOBLE_QUERIES.len() <= JOOBLE_MAX_REQUESTS_PER_SCAN);
+/// Search radius in km around a metro search's city, one of the steps Jooble accepts (0, 4, 8,
+/// 16, 26, 40, 80). Without it Jooble pads a city's results with far-away places (McLean, VA
+/// for St. Louis). The `Remote` search has no place to measure from, so it goes without.
+const JOOBLE_RADIUS_KM: &str = "40";
+
+/// The request body for one search.
+fn jooble_query(keywords: &str, location: &str) -> Value {
+    let mut body = json!({"keywords": keywords, "location": location, "page": "1"});
+    if location != JOOBLE_REMOTE_LOCATION {
+        body["radius"] = json!(JOOBLE_RADIUS_KM);
+    }
+    body
+}
 
 /// Returns the postings and the number of jobs in the response.
 pub fn parse_jooble_json(body: &str) -> Result<(Vec<RawPosting>, usize)> {
@@ -577,7 +592,7 @@ async fn jooble_with(
 ) -> (Vec<RawPosting>, SourceResult) {
     let mut run = Run::new(JOOBLE_SOURCE);
     for (i, (keywords, location)) in JOOBLE_QUERIES.iter().enumerate() {
-        let body = json!({"keywords": keywords, "location": location, "page": "1"});
+        let body = jooble_query(keywords, location);
         let label = format!("\"{keywords}\" in {location}");
         match send(&body).await {
             Ok(reply) if is_rate_limited(&reply) || reply.status == 403 => {
@@ -1387,9 +1402,19 @@ mod tests {
             3,
             "no requests after the quota reply"
         );
+        // Metro searches stay inside a 40 km radius, so Jooble cannot pad them with far-away
+        // cities; the remote search has no place to measure from.
         assert_eq!(
             bodies.borrow()[0],
-            json!({"keywords": "software engineer intern", "location": "St. Louis, MO", "page": "1"})
+            json!({"keywords": "software engineer intern", "location": "St. Louis, MO", "page": "1", "radius": "40"})
+        );
+        assert!(bodies
+            .borrow()
+            .iter()
+            .all(|b| b["radius"] == "40" && b["location"] != "Remote"));
+        assert_eq!(
+            jooble_query("software developer intern", "Remote"),
+            json!({"keywords": "software developer intern", "location": "Remote", "page": "1"})
         );
         assert_eq!(
             postings.len(),

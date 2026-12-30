@@ -301,6 +301,23 @@ static HARDWARE_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Transportation, water, power-grid, plant, instrumentation and controls engineering: the roles
+/// engineering firms (HNTB, Sargent & Lundy, AECOM, Jacobs) post as "Engineering Intern"
+/// variants. Dropped like [`HARDWARE_EXCLUDE`], except that a title which also says
+/// "software" or names a security role stays ("Software/Controls Engineering Intern",
+/// "Cybersecurity Intern - Systems and Organizations Controls").
+static CIVIL_POWER_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"\b(roadway|highway|bridge|rail|railway|railroad|track design|traffic|transit|tunnel|drainage",
+        r"|hydraulics|water|wastewater|piping|fire protection|design build|architectural|surveying",
+        r"|land development|substation|transmission|power (generation|systems|delivery)",
+        r"|instrumentation|controls|control systems|plant optimization|commissioning",
+        r"|project engineer(ing)?|industrial (and )?systems)\b",
+    ))
+});
+
+static SOFTWARE_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\bsoftware\b"));
+
 static NON_ENG_EXCLUDE: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"\b(product manag(er|ement)|associate product|apm|product intern|product owner|program manag(er|ement)|technical program|tpm|project manag(er|ement)|ux|user experience|(product|ux|ui|graphic|visual|interaction|industrial|game|motion|brand|web) design|design intern|marketing|sales|finance|financial|accounting|pr|public relations|communications?|legal|hr|human resources|people (ops|operations|team)|recruit(ing|ment)|talent|operations|ops|business|strategy|consulting|customer success|account (manager|executive)|content|technical writing|editorial|journalism|journalist|social media|community|partnerships?|investment|banking|actuarial|economics|policy|compliance|audit|tax|supply chain|procurement|logistics|administrative|clinical|nursing|pharmacy|customer service|underwriting|competitive intelligence|market (research|intelligence))\b",
@@ -601,10 +618,15 @@ pub fn classify_role(title: &str, category: Option<&str>) -> Option<(u8, RoleTra
     }
 
     // Hardware exclusions (including bare Hardware SoC = System on Chip) are only overridden by
-    // core SWE, explicit "Software Intern/Co-op", or AI engineering role titles.
+    // core SWE, explicit "Software Intern/Co-op", or AI engineering role titles. Civil, power
+    // and controls work also stays when the title says "software" or names a security role.
     let hardware_soc = HARDWARE_SOC_RE.is_match(&s) && !cyber_role;
     let hardware_override = core || SOFTWARE_INTERN_RE.is_match(&s) || AI_ENG_ROLE.is_match(&s);
     if (HARDWARE_EXCLUDE.is_match(&s) || hardware_soc) && !hardware_override {
+        return None;
+    }
+    let civil_power_override = hardware_override || cyber_role || SOFTWARE_WORD.is_match(&s);
+    if CIVIL_POWER_EXCLUDE.is_match(&s) && !civil_power_override {
         return None;
     }
 
@@ -690,13 +712,23 @@ pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
 // ---------------------------------------------------------------------------
 
 /// Words that say nothing about the role ("Summer 2027 Technology Intern" is "technology").
+/// Numbers (years, requisition ids) are dropped as well.
 #[rustfmt::skip]
 const TITLE_FILLER: &[&str] = &[
     "intern", "interns", "internship", "internships", "co", "op", "coop", "student", "students",
     "summer", "fall", "autumn", "spring", "winter", "program", "programme", "undergraduate",
     "undergrad", "position", "opportunity", "role", "the", "and", "of", "for", "in", "a", "an",
-    "early", "career", "careers", "2026", "2027", "2028", "26", "27", "28",
+    "early", "career", "careers", "req", "requisition",
 ];
+
+/// The words of a [`role_text`] title that name the role, in order: "Engineering Intern -
+/// Summer 2027" and "Summer Engineering Internship" are both "engineering".
+fn title_residual(s: &str) -> String {
+    s.split_whitespace()
+        .filter(|w| !TITLE_FILLER.contains(w) && !w.chars().all(|c| c.is_ascii_digit()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// Titles that name no specific discipline once filler is removed.
 static BROAD_TITLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -714,17 +746,28 @@ pub fn is_ambiguous_role_title(title: &str) -> bool {
     if s.is_empty() || FDE_ROLE.is_match(&s) {
         return false;
     }
-    let residual: Vec<&str> = s
-        .split_whitespace()
-        .filter(|w| !TITLE_FILLER.contains(w))
-        .collect();
-    BROAD_TITLE.is_match(&residual.join(" "))
+    BROAD_TITLE.is_match(&title_residual(&s))
         || IMPL_ENGINEER.is_match(&s)
         || IMPL_GENERIC.is_match(&s)
 }
 
-/// `<data_dir>/role_decisions.json`: one Decision-1 answer per broad title, kept forever.
+/// Track and tier the current title rules give a row already saved in `postings.csv`, or
+/// `None` when they reject it. Saved rows keep neither their source nor its category, so the
+/// level check assumes an internship-only source and the role check Simplify's permissive
+/// Software category: only a title the rules reject on its own words is turned away.
+pub fn reclassify_saved_title(title: &str) -> Option<(u8, RoleTrack)> {
+    if !passes_level_and_degree(title, &[], true) {
+        return None;
+    }
+    classify_role(title, Some("Software"))
+}
+
+/// `<data_dir>/role_decisions.json`: one Decision-1 answer per company and broad title, kept
+/// forever.
 pub const ROLE_DECISIONS_FILE: &str = "role_decisions.json";
+
+/// Separates the company from the title in a [`role_decision_key`].
+const ROLE_DECISION_KEY_SEPARATOR: char = '|';
 
 /// Answers below this confidence are cached but leave the rule-based track in place.
 pub const ROLE_DECISION_MIN_CONFIDENCE: f64 = 0.5;
@@ -745,7 +788,7 @@ pub struct RoleDecision {
     pub updated_at: String,
 }
 
-/// Decision-1 answers keyed by normalized title ([`role_decision_key`]).
+/// Decision-1 answers keyed by company and normalized title ([`role_decision_key`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RoleDecisionCache {
@@ -757,8 +800,14 @@ impl RoleDecisionCache {
         data_dir.join(ROLE_DECISIONS_FILE)
     }
 
+    /// Answers keyed by title alone, from before keys named the company, are left out: no key
+    /// matches them any more, and the next save drops them.
     pub fn load(data_dir: &Path) -> anyhow::Result<Self> {
-        read_json_or_default(&Self::path(data_dir))
+        let mut cache: Self = read_json_or_default(&Self::path(data_dir))?;
+        cache
+            .titles
+            .retain(|key, _| key.contains(ROLE_DECISION_KEY_SEPARATOR));
+        Ok(cache)
     }
 
     pub fn save(&self, data_dir: &Path) -> anyhow::Result<()> {
@@ -766,9 +815,20 @@ impl RoleDecisionCache {
     }
 }
 
-/// Cache key for a title: lowercase, aliases expanded, punctuation removed.
-pub fn role_decision_key(title: &str) -> String {
-    role_text(title)
+/// Cache key for a broad title at one company: the company's [`company_key`], `|`, then the
+/// title's role words ([`title_residual`]: lowercase, aliases expanded, punctuation, years,
+/// seasons and intern / co-op boilerplate removed). "Engineering Intern" means civil work at
+/// HNTB and software at Stripe, but the same thing in every season's wording at either.
+///
+/// [`company_key`]: crate::pipeline::company_tags::company_key
+pub fn role_decision_key(company: &str, title: &str) -> String {
+    let s = role_text(title);
+    let residual = title_residual(&s);
+    let title = if residual.is_empty() { s } else { residual };
+    format!(
+        "{}{ROLE_DECISION_KEY_SEPARATOR}{title}",
+        crate::pipeline::company_tags::company_key(company)
+    )
 }
 
 fn role_track_question() -> BTreeMap<String, DecisionQuestion> {
@@ -776,7 +836,8 @@ fn role_track_question() -> BTreeMap<String, DecisionQuestion> {
         "role_track".to_string(),
         DecisionQuestion::choice(
             "Which track best describes this internship for a computer science undergraduate? \
-             Judge the work the intern would do, using the title and the companies posting it.",
+             Judge the work the intern would do, using the title, the company posting it and \
+             what that company does.",
             [
                 ("swe", "Software engineering: building software, applications, web, mobile, backend, or general programming, including engineering titles that do not name a discipline at software or tech companies."),
                 ("fde", "Forward deployed engineering: software engineers embedded with customers to deploy and adapt the product."),
@@ -785,16 +846,18 @@ fn role_track_question() -> BTreeMap<String, DecisionQuestion> {
                 ("data_eng", "Data engineering: pipelines, ETL, data integration, warehouses, analytics engineering."),
                 ("solutions", "Solutions, sales or implementation engineering: customer-facing technical pre-sales or rollout work."),
                 ("enterprise", "Enterprise systems: configuring or integrating ERP, CRM or HR platforms such as SAP, Salesforce, Workday, Oracle or ServiceNow."),
-                (NON_TARGET_TRACK, "Not a software internship: IT help desk or support, hardware, mechanical or other non-software engineering, business, analyst, operations or consulting work."),
+                (NON_TARGET_TRACK, "Not a software internship: IT help desk or support, hardware, mechanical, civil, transportation, power, utility or other non-software engineering (including untitled engineering internships at engineering, construction or utility firms), business, analyst, operations or consulting work."),
             ],
         ),
     )])
 }
 
 /// Ask Decision-1 which track each broad title ([`is_ambiguous_role_title`]) belongs to, at most
-/// once per title (answers are kept in `<data_dir>/role_decisions.json`), then move those
-/// postings to that track. Postings Decision-1 calls non-target, or whose track is not in
-/// `enabled_tracks`, are removed; `applied` and `skipped` postings are always kept.
+/// once per company and title ([`role_decision_key`]; answers are kept in
+/// `<data_dir>/role_decisions.json`), then move those postings to that track. The question
+/// names the company and, when the postings carry them, its type and industry. Postings
+/// Decision-1 calls non-target, or whose track is not in `enabled_tracks`, are removed;
+/// `applied` and `skipped` postings are always kept.
 ///
 /// Without a client, on a rate limit, or when the client is unavailable, the rule-based tracks
 /// stay as they are and at most one warning is returned. Answers below
@@ -811,7 +874,7 @@ pub async fn refine_ambiguous_role_tracks(
     for (i, p) in postings.iter().enumerate() {
         if is_ambiguous_role_title(&p.title) {
             by_title
-                .entry(role_decision_key(&p.title))
+                .entry(role_decision_key(&p.company, &p.title))
                 .or_default()
                 .push(i);
         }
@@ -930,15 +993,20 @@ fn set_track(p: &mut Posting, track: RoleTrack) {
     }
 }
 
-/// Context for one title: the title plus up to three companies and locations posting it.
+/// Context for one company's broad title: the title (and up to two other wordings of it), the
+/// company, its type and industry when known, and up to three locations.
 fn role_decision_state(postings: &[Posting], indexes: &[usize]) -> String {
+    use crate::pipeline::company_tags::{company_type_description, industry_description};
     let first = &postings[indexes[0]];
-    let mut companies: Vec<&str> = Vec::new();
+    let mut titles: Vec<&str> = Vec::new();
     let mut locations: Vec<&str> = Vec::new();
+    let mut company_type = None;
+    let mut industry = None;
     for &i in indexes {
         let p = &postings[i];
-        if companies.len() < 3 && !companies.contains(&p.company.as_str()) {
-            companies.push(&p.company);
+        let title = p.title.trim();
+        if titles.len() < 3 && !titles.contains(&title) {
+            titles.push(title);
         }
         if locations.len() < 3
             && !p.locations.trim().is_empty()
@@ -946,9 +1014,20 @@ fn role_decision_state(postings: &[Posting], indexes: &[usize]) -> String {
         {
             locations.push(&p.locations);
         }
+        company_type = company_type.or_else(|| company_type_description(&p.company_type));
+        industry = industry.or_else(|| industry_description(&p.industry));
     }
-    let mut state = format!("Internship title: {}\n", first.title.trim());
-    state.push_str(&format!("Companies posting it: {}\n", companies.join("; ")));
+    let mut state = format!("Internship title: {}\n", titles[0]);
+    if titles.len() > 1 {
+        state.push_str(&format!("Also posted as: {}\n", titles[1..].join("; ")));
+    }
+    state.push_str(&format!("Company: {}\n", first.company.trim()));
+    if let Some(company_type) = company_type {
+        state.push_str(&format!("Company type: {company_type}\n"));
+    }
+    if let Some(industry) = industry {
+        state.push_str(&format!("Company industry: {industry}\n"));
+    }
     if !locations.is_empty() {
         state.push_str(&format!("Locations: {}\n", locations.join(" | ")));
     }
@@ -962,8 +1041,12 @@ fn role_decision_state(postings: &[Posting], indexes: &[usize]) -> String {
 static INTERN_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(interns?|internships?|winternship|co-?ops?|co op|students?|undergrad(uate)?s?)\b")
 });
+/// Apprenticeships, returning new-grad roles, and roles open only to the company's own current
+/// or former interns ("(For Current/Former HNTB Interns Only)").
 static NON_INTERNSHIP_RE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(apprentices?|apprenticeships?|returning new grad|previous .*interns? only)\b")
+    re(
+        r"\b(apprentices?|apprenticeships?|returning new grad|previous .*interns? only|(current|former|prior|returning)[^()]{0,30}interns?\s+only)\b",
+    )
 });
 static SENIOR_RE: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -2157,6 +2240,121 @@ mod tests {
         }
     }
 
+    /// False positives found in `swe` by a live scan: civil, transportation, water, power-grid,
+    /// plant and controls internships at engineering firms, and roles open only to returning
+    /// interns.
+    #[test]
+    fn civil_power_controls_and_returning_only_roles_are_dropped() {
+        let filters = FiltersConfig::default();
+        let dropped: &[(&str, &str)] = &[
+            ("Sargent & Lundy", "Substation Engineering Intern - Grid (Summer 2027)"),
+            ("Sargent & Lundy", "Transmission & Distribution Engineering Intern - Grid (Summer 2027)"),
+            ("Sargent & Lundy", "Instrumentation & Controls Engineering Intern - Energy & Industrial (Summer 2027)"),
+            ("HNTB", "Intern Engineer: Bridge Design – Summer 2027"),
+            ("HNTB", "Intern Engineer: Bridge Inspection – Summer 2027"),
+            ("HNTB", "Co-op Engineer: Track Design/Rail - Spring/Summer 2027"),
+            ("HNTB", "Design Build Intern Engineer - Summer 2027"),
+            ("HNTB", "Intern Engineer: Highway and Traffic - Summer 2027"),
+            ("HNTB", "Intern Engineer - Summer 2027 - Central Division (For Current/Former HNTB Interns Only)"),
+            ("HNTB", "Returning Intern Engineer - Summer 2027 (For current/former HNTB Interns Only)"),
+            ("HNTB", "Strategic Technology Intern – Summer 2027- SED Division (For Current/Former HNTB Interns Only)"),
+            ("HNTB", "WED - 2027 New Grad Engineer I (For Current & Recent HNTB Interns Only)"),
+            ("STV", "Roadway Engineering Intern"),
+            ("AECOM", "Roadway Engineering Intern"),
+            ("Patel, Greene & Associates", "Roadway Engineer Intern"),
+            ("STV", "Transit/Rail Engineering Intern - Summer 2027"),
+            ("Jacobs", "Water/ Wastewater Engineering Intern"),
+            ("RS&H", "Traffic Engineering Intern"),
+            ("Dematic", "Controls Engineering Intern"),
+            ("Hatch", "Controls & Automation Engineering Intern"),
+            ("Johnson Controls", "Controls Systems Engineer Intern"),
+            ("Packaging Corporation of America", "Plant Optimization Engineer INTERN"),
+            ("Corsair", "Industrial and Systems Engineering Intern"),
+            ("Acme", "Industrial & Systems Engineering Intern"),
+            ("Emerson", "Project Engineering Co-op"),
+            ("GE Vernova", "Project Engineer Intern - Summer 2027"),
+            ("Leidos", "Power Delivery Engineering Intern"),
+            ("Base Power", "Power Systems Engineering Intern"),
+            ("Coffman Engineers", "Fire Protection Engineering Intern"),
+            ("Walter P Moore", "Engineering Intern - Water Resources"),
+        ];
+        for (company, title) in dropped {
+            let mut posting = raw(title);
+            posting.company = (*company).into();
+            assert!(
+                filter_posting(&posting, &filters).is_none(),
+                "{company}: {title} must be dropped"
+            );
+            assert_eq!(reclassify_saved_title(title), None, "{company}: {title}");
+        }
+
+        // Software and security work at the same firms, or in the same domains, stays.
+        #[rustfmt::skip]
+        let kept: &[(&str, &str, RoleTrack)] = &[
+            ("Sargent & Lundy", "Software Engineer Intern - Summer 2027", RoleTrack::Swe),
+            ("Sargent & Lundy", "AI & Automation Intern", RoleTrack::Swe),
+            ("Sargent & Lundy", "Cyber Security Intern (Summer 2027)", RoleTrack::Cybersecurity),
+            ("HNTB", "Technology Intern", RoleTrack::Swe),
+            ("Progress Rail", "Software Engineer Intern, Advanced Rail Technology", RoleTrack::Swe),
+            ("Rivian", "Software Engineer Intern - Vehicle Controls", RoleTrack::Swe),
+            ("ByteDance", "Software Engineer Intern (Traffic Infrastructure) - 2027 Summer", RoleTrack::Swe),
+            ("Boston Dynamics", "Software Intern, Controls — Logistics Robotics", RoleTrack::Swe),
+            ("BETA Technologies", "Software, Controls & Autonomy Intern", RoleTrack::Swe),
+            ("Jbtm", "Software/Controls Engineering Intern", RoleTrack::Swe),
+            ("Tevora", "Cybersecurity Internship Summer 2027 - Systems and Organizations Controls (SOC)", RoleTrack::Cybersecurity),
+        ];
+        for (company, title, track) in kept {
+            let mut posting = raw(title);
+            posting.company = (*company).into();
+            let meta = filter_posting(&posting, &filters)
+                .unwrap_or_else(|| panic!("{company}: {title} must be kept"));
+            assert_eq!(meta.role_track, *track, "{company}: {title}");
+        }
+        // HNTB's "Technology Intern" is settled by Decision-1 with the company in view.
+        assert!(is_ambiguous_role_title("Technology Intern"));
+
+        // Only the returning-intern restriction is rejected, not every mention of interns.
+        assert!(passes_level_and_degree(
+            "Intern Engineer - Summer 2027 - Central Division",
+            &[],
+            false
+        ));
+        assert!(passes_level_and_degree(
+            "Software Engineer Intern (Open to Returning and New Interns)",
+            &[],
+            false
+        ));
+    }
+
+    /// Rows already in `postings.csv` are judged on their title alone.
+    #[test]
+    fn saved_rows_are_reclassified_by_the_current_rules() {
+        let cases: &[(&str, Option<RoleTrack>)] = &[
+            // Explicit Software Engineer titles that older rules left on `cloud_devops`.
+            ("Software Engineer Intern (AI Infra Compute) - 2027 Summer", Some(RoleTrack::Swe)),
+            ("Software Engineer Intern, Infrastructure", Some(RoleTrack::Swe)),
+            ("Internship, SI Software Engineer, Core Infrastructure (Summer 2027)", Some(RoleTrack::Swe)),
+            ("Software Engineer, Internship - Production Infrastructure", Some(RoleTrack::Swe)),
+            ("Intern Application Developer - Oracle - 2027", Some(RoleTrack::Swe)),
+            // Generic integration titles are not FDE.
+            ("Technology Integration Solutions Intern, Summer 2027 (REQ#43549)", Some(RoleTrack::Enterprise)),
+            // The source's internship guarantee and Software category are assumed.
+            ("Software Engineer", Some(RoleTrack::Swe)),
+            ("Summer 2027 Intern", Some(RoleTrack::Swe)),
+            ("Senior Software Engineer", None),
+            ("Substation Engineering Intern - Grid (Summer 2027)", None),
+            ("Returning Toll Technology Intern - Summer 2027 (For Current/Former HNTB Interns Only)", None),
+            ("Marketing Intern", None),
+        ];
+        for (title, track) in cases {
+            assert_eq!(
+                reclassify_saved_title(title).map(|(_, t)| t),
+                *track,
+                "{title}"
+            );
+        }
+    }
+
     #[test]
     fn category_gates() {
         assert_eq!(
@@ -2721,9 +2919,35 @@ mod tests {
         ] {
             assert!(!is_ambiguous_role_title(title), "{title}");
         }
+        // Years, seasons, requisition numbers and intern boilerplate are filler too.
+        for title in [
+            "Engineering Intern 2029",
+            "Engineering Intern (REQ 48213)",
+            "Summer '27 Engineering Co-op",
+        ] {
+            assert!(is_ambiguous_role_title(title), "{title}");
+        }
+
+        // One key per company and role: the season wording never splits it, the company does.
+        let key = role_decision_key("HNTB", "Engineering Intern");
+        assert_eq!(key, "hntb|engineering");
+        for title in [
+            "Engineering Intern - Summer 2027",
+            "Summer 2027 Engineering Internship",
+            "Engineering Co-op (Fall 2026 / Spring 2027)",
+            "Undergraduate Engineering Intern Program",
+        ] {
+            assert_eq!(role_decision_key("HNTB", title), key, "{title}");
+        }
         assert_eq!(
-            role_decision_key("Tech Intern - Summer 2027"),
-            role_decision_key("tech intern summer 2027")
+            role_decision_key("HNTB Corporation", "Engineering Intern"),
+            key
+        );
+        assert_ne!(role_decision_key("Stripe", "Engineering Intern"), key);
+        assert_ne!(role_decision_key("HNTB", "Technology Intern"), key);
+        assert_eq!(
+            role_decision_key("Acme", "Tech Intern - Summer 2027"),
+            role_decision_key("Acme", "tech intern summer 2027")
         );
     }
 
@@ -2766,16 +2990,22 @@ mod tests {
         )
         .await;
         assert!(warnings.is_empty(), "{warnings:?}");
-        // One call per distinct broad title; the explicit SWE title is never sent.
+        // One call per company and broad title (the applied Boeing posting shares one); the
+        // explicit SWE title is never sent.
         let requests = mock.requests();
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
         assert!(requests
             .iter()
             .all(|r| r["model"] == "google/gemini-decision-2"));
-        assert!(requests.iter().any(|r| r["state"]
-            .as_str()
-            .unwrap()
-            .contains("Companies posting it: Walmart; Target")));
+        for company in ["Walmart", "Target"] {
+            assert!(
+                requests.iter().any(|r| r["state"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("Company: {company}\n"))),
+                "{company}"
+            );
+        }
         assert_eq!(
             tracks(&postings),
             [
@@ -2792,9 +3022,9 @@ mod tests {
         assert_eq!(postings[2].status, "applied");
 
         let cache = RoleDecisionCache::load(dir.path()).unwrap();
-        assert_eq!(cache.titles.len(), 4);
-        assert_eq!(cache.titles["technology intern"].track, "swe");
-        assert_eq!(cache.titles["software consultant intern"].confidence, 0.3);
+        assert_eq!(cache.titles.len(), 5);
+        assert_eq!(cache.titles["walmart|technology"].track, "swe");
+        assert_eq!(cache.titles["credera|software consultant"].confidence, 0.3);
 
         // A second pass is answered from the cache, and opting into Solutions keeps the
         // implementation role on that track.
@@ -2814,7 +3044,7 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(
             mock.requests().len(),
-            4,
+            5,
             "cached titles are not asked again"
         );
         assert_eq!(
@@ -2822,6 +3052,90 @@ mod tests {
             [("Implementation Engineer Intern".into(), "solutions".into())]
         );
         assert_eq!(again[0].role_tier, 3);
+    }
+
+    /// "Engineering Intern" is civil work at HNTB and software at Stripe: each company gets its
+    /// own answer, asked once for every season's wording of the title.
+    #[tokio::test]
+    async fn tie_breaker_judges_a_broad_title_by_the_company_posting_it() {
+        use crate::pipeline::test_support::{choices, serve};
+        let mock = serve(|body| {
+            let state = body["state"].as_str().unwrap_or_default();
+            let track = if state.contains("Company: HNTB\n") {
+                NON_TARGET_TRACK
+            } else {
+                "swe"
+            };
+            (200, choices(&[("role_track", track, 0.9)]))
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        // An answer saved under the old title-only key no longer decides anything.
+        std::fs::write(
+            RoleDecisionCache::path(dir.path()),
+            r#"{"engineering intern": {"track": "swe", "confidence": 0.9}}"#,
+        )
+        .unwrap();
+        let tagged =
+            |company: &str, title: &str, company_type: &str, industry: &str, at: &str| Posting {
+                company_type: company_type.into(),
+                industry: industry.into(),
+                locations: at.into(),
+                ..posting(company, title)
+            };
+        #[rustfmt::skip]
+        let mut postings = vec![
+            tagged("HNTB", "Engineering Intern - Summer 2027", "other", "manufacturing_industrial", "Kansas City, MO"),
+            tagged("HNTB", "Summer 2027 Engineering Internship", "", "", "Chicago, IL"),
+            tagged("Stripe", "Engineering Intern", "big_tech_ai_quant", "banking_fintech", "Chicago, IL"),
+        ];
+        let defaults = crate::settings::default_enabled_tracks();
+        let warnings = refine_ambiguous_role_tracks(
+            &mut postings,
+            Some(&mock.client),
+            None,
+            dir.path(),
+            &defaults,
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let states: Vec<String> = mock
+            .requests()
+            .iter()
+            .map(|r| r["state"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(states.len(), 2, "{states:?}");
+        let hntb = states.iter().find(|s| s.contains("Company: HNTB")).unwrap();
+        assert_eq!(
+            hntb.as_str(),
+            "Internship title: Engineering Intern - Summer 2027\n\
+             Also posted as: Summer 2027 Engineering Internship\n\
+             Company: HNTB\n\
+             Company industry: Manufacturing, automotive, industrial equipment, logistics, construction.\n\
+             Locations: Kansas City, MO | Chicago, IL\n"
+        );
+        let stripe = states
+            .iter()
+            .find(|s| s.contains("Company: Stripe"))
+            .unwrap();
+        assert!(
+            stripe.contains("Company type: Big Tech / FAANG-scale company"),
+            "{stripe}"
+        );
+        assert!(!stripe.contains("HNTB"), "{stripe}");
+
+        assert_eq!(
+            tracks(&postings),
+            [("Engineering Intern".to_string(), "swe".to_string())]
+        );
+        let saved = std::fs::read_to_string(RoleDecisionCache::path(dir.path())).unwrap();
+        let saved: BTreeMap<String, serde_json::Value> = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            saved.keys().collect::<Vec<_>>(),
+            ["hntb|engineering", "stripe|engineering"]
+        );
+        assert_eq!(saved["hntb|engineering"]["track"], NON_TARGET_TRACK);
     }
 
     #[tokio::test]
