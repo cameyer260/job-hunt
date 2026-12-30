@@ -111,9 +111,8 @@ pub const LOCATION_TAGS: [&str; 8] = [
 ];
 
 /// Midwest state codes (`Columbus, OH`, `US-MN-Minneapolis`), matched case-sensitively.
-static MIDWEST_STATE_CODE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(,\s*|\bUS[-/\s]+)(MO|KS|IL|IA|IN|WI|MN|MI|OH|NE)\b")
-});
+static MIDWEST_STATE_CODE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(,\s*|\bUS[-/\s]+)(MO|KS|IL|IA|IN|WI|MN|MI|OH|NE)\b"));
 /// Lowercase codes only at the end of a segment (`waterloo, ia`), so `, in the US` is not Indiana.
 static MIDWEST_STATE_CODE_END: LazyLock<Regex> =
     LazyLock::new(|| re(r",\s*(mo|ks|il|ia|in|wi|mn|mi|oh|ne)\s*$"));
@@ -156,7 +155,11 @@ pub fn posting_location_tags(locations: &str, remote: bool) -> Vec<&'static str>
             tag("remote");
             placed = true;
         }
-        for (metro, name) in [(&ST_LOUIS, "stl"), (&KANSAS_CITY, "kc"), (&CHICAGO, "chicago")] {
+        for (metro, name) in [
+            (&ST_LOUIS, "stl"),
+            (&KANSAS_CITY, "kc"),
+            (&CHICAGO, "chicago"),
+        ] {
             if metro.is_match(&s) {
                 tag(name);
                 tag("midwest");
@@ -522,7 +525,11 @@ mod tests {
             "Prairie Village, KS",
         ] {
             assert_eq!(location_rank(loc, false), 3, "{loc}");
-            assert_eq!(posting_location_tags(loc, false), ["kc", "midwest"], "{loc}");
+            assert_eq!(
+                posting_location_tags(loc, false),
+                ["kc", "midwest"],
+                "{loc}"
+            );
         }
         assert_eq!(location_rank("Shawnee, OK", false), 6);
         assert_eq!(location_rank("Mission Viejo, CA", false), 6);
@@ -575,7 +582,14 @@ mod tests {
         assert_eq!(location_rank("Buffalo, New York; New York, NY", false), 5);
     }
 
-    fn posting(id: &str, company: &str, date: &str, track: &str, tier: u8, seasons: &str) -> Posting {
+    fn posting(
+        id: &str,
+        company: &str,
+        date: &str,
+        track: &str,
+        tier: u8,
+        seasons: &str,
+    ) -> Posting {
         Posting {
             id: id.into(),
             company: company.into(),
@@ -601,7 +615,14 @@ mod tests {
             posting("g", "Gamma", "2026-12-01", "swe", 1, "unspecified"),
             posting("h", "Gamma", "2026-12-01", "swe", 1, "Fall 2027"),
             posting("i", "Gamma", "2026-12-01", "swe", 1, "Co-op 2027"),
-            posting("j", "Gamma", "2026-12-01", "swe", 1, "Fall 2027; Summer 2027"),
+            posting(
+                "j",
+                "Gamma",
+                "2026-12-01",
+                "swe",
+                1,
+                "Fall 2027; Summer 2027",
+            ),
             posting("k", "acme", "2026-12-01", "swe", 2, S),
             posting("l", "Acme", "2026-12-01", "swe", 1, "2027"),
         ];

@@ -189,6 +189,7 @@ const OTHER: &str = "other";
 
 /// `(names, company_type, industry)`. Names are matched with [`company_key`], so case,
 /// punctuation and legal suffixes do not matter.
+#[rustfmt::skip]
 const CURATED: &[(&[&str], &str, &str)] = &[
     // Big Tech, frontier AI labs, quant / HFT.
     (&["Google", "Alphabet", "Google DeepMind", "DeepMind", "YouTube"], BIG, "ai_devtools"),
@@ -370,6 +371,7 @@ const CURATED: &[(&[&str], &str, &str)] = &[
 
 /// Words a company name may add after a curated name and still be that company
 /// ("Ford Motor Company", "Goldman Sachs Group", "Capital One Financial").
+#[rustfmt::skip]
 const CORPORATE_FILLER: &[&str] = &[
     "company", "companies", "group", "holdings", "holding", "financial", "services", "bank",
     "bancorp", "bancshares", "na", "usa", "us", "america", "north", "international", "of", "and",
@@ -415,6 +417,7 @@ pub fn curated_company_tag(name: &str) -> Option<(&'static str, &'static str)> {
 // ---------------------------------------------------------------------------
 
 /// Job boards and ATS hosts whose domain says nothing about the employer.
+#[rustfmt::skip]
 const JOB_BOARD_DOMAINS: &[&str] = &[
     "linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "simplify.jobs",
     "jobright.ai", "vansh.nyc", "applyguy.ai", "wellfound.com", "angel.co", "ycombinator.com",
@@ -488,7 +491,8 @@ struct CompanyEvidence {
 
 fn push_capped(list: &mut Vec<String>, value: &str, cap: usize) {
     let value = value.trim();
-    if !value.is_empty() && list.len() < cap && !list.iter().any(|v| v.eq_ignore_ascii_case(value)) {
+    if !value.is_empty() && list.len() < cap && !list.iter().any(|v| v.eq_ignore_ascii_case(value))
+    {
         list.push(value.to_string());
     }
 }
@@ -500,11 +504,13 @@ fn gather_evidence(postings: &[Posting]) -> BTreeMap<String, CompanyEvidence> {
         if key.is_empty() {
             continue;
         }
-        let e = by_key.entry(key.clone()).or_insert_with(|| CompanyEvidence {
-            key,
-            name: p.company.trim().to_string(),
-            ..Default::default()
-        });
+        let e = by_key
+            .entry(key.clone())
+            .or_insert_with(|| CompanyEvidence {
+                key,
+                name: p.company.trim().to_string(),
+                ..Default::default()
+            });
         e.postings += 1;
         if e.domain.is_none() {
             e.domain = employer_domain(&p.url);
@@ -543,10 +549,16 @@ impl CompanyEvidence {
             self.domain.as_deref().unwrap_or("unknown")
         ));
         if !self.ats.is_empty() {
-            s.push_str(&format!("Applicant tracking system: {}\n", self.ats.join("; ")));
+            s.push_str(&format!(
+                "Applicant tracking system: {}\n",
+                self.ats.join("; ")
+            ));
         }
         if !self.titles.is_empty() {
-            s.push_str(&format!("Open internship titles: {}\n", self.titles.join("; ")));
+            s.push_str(&format!(
+                "Open internship titles: {}\n",
+                self.titles.join("; ")
+            ));
         }
         if !self.locations.is_empty() {
             s.push_str(&format!("Locations: {}\n", self.locations.join(" | ")));
@@ -739,7 +751,11 @@ async fn classify_with_decision(
         };
         if let Some(homepage) = homepage {
             match client
-                .decide(Some(model), &evidence.state(Some(&homepage)), company_questions())
+                .decide(
+                    Some(model),
+                    &evidence.state(Some(&homepage)),
+                    company_questions(),
+                )
                 .await
                 .and_then(|r| read_answer(&r))
             {
@@ -805,12 +821,16 @@ struct NameMap {
 
 impl NameMap {
     fn insert(&mut self, name: &str, partial: Partial) {
-        self.core.entry(core_key(name)).or_insert_with(|| partial.clone());
+        self.core
+            .entry(core_key(name))
+            .or_insert_with(|| partial.clone());
         self.exact.insert(company_key(name), partial);
     }
 
     fn get(&self, key: &str, name: &str) -> Option<&Partial> {
-        self.exact.get(key).or_else(|| self.core.get(&core_key(name)))
+        self.exact
+            .get(key)
+            .or_else(|| self.core.get(&core_key(name)))
     }
 }
 
@@ -834,7 +854,10 @@ impl KnownTags {
                     .company_type
                     .as_deref()
                     .and_then(|v| canonical_id(v, is_company_type)),
-                industry: ov.industry.as_deref().and_then(|v| canonical_id(v, is_industry)),
+                industry: ov
+                    .industry
+                    .as_deref()
+                    .and_then(|v| canonical_id(v, is_industry)),
             };
             overrides.insert(name, partial);
         }
@@ -962,7 +985,11 @@ pub async fn classify_postings_companies_with(
     fetcher: &dyn HomepageFetcher,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let mut known = KnownTags::new(settings, watchlist_tags, load_cache(data_dir, &mut warnings));
+    let mut known = KnownTags::new(
+        settings,
+        watchlist_tags,
+        load_cache(data_dir, &mut warnings),
+    );
     let evidence = gather_evidence(postings);
 
     let mut resolved: HashMap<String, Partial> = HashMap::new();
@@ -1021,7 +1048,9 @@ pub async fn classify_postings_companies_with(
         if let Some(prev) = existing.get(key) {
             tags.fill(prev.company_type.clone(), prev.industry.clone());
         }
-        let fallback = evidence.get(key).map_or("other", CompanyEvidence::fallback_type);
+        let fallback = evidence
+            .get(key)
+            .map_or("other", CompanyEvidence::fallback_type);
         tags.fill(Some(fallback.to_string()), Some("other".to_string()));
     }
     write_tags(postings, &resolved);
@@ -1050,7 +1079,13 @@ mod tests {
     fn tags(postings: &[Posting]) -> Vec<(&str, &str, &str)> {
         postings
             .iter()
-            .map(|p| (p.company.as_str(), p.company_type.as_str(), p.industry.as_str()))
+            .map(|p| {
+                (
+                    p.company.as_str(),
+                    p.company_type.as_str(),
+                    p.industry.as_str(),
+                )
+            })
             .collect()
     }
 
@@ -1103,10 +1138,20 @@ mod tests {
             assert_eq!(curated_company_tag(name), Some((ty, ind)), "{name}");
         }
         // A curated name followed by distinguishing words is a different company.
-        for name in ["Ford Foundation", "Bain Capital", "Mercy Corps", "Spire Global", "Acme Robotics", ""] {
+        for name in [
+            "Ford Foundation",
+            "Bain Capital",
+            "Mercy Corps",
+            "Spire Global",
+            "Acme Robotics",
+            "",
+        ] {
             assert_eq!(curated_company_tag(name), None, "{name}");
         }
-        assert_eq!(canonical_id("Big-Tech AI Quant", is_company_type), Some(BIG.into()));
+        assert_eq!(
+            canonical_id("Big-Tech AI Quant", is_company_type),
+            Some(BIG.into())
+        );
         assert_eq!(core_key("The Boeing Company"), core_key("Boeing"));
         assert_eq!(core_key("Capital One Financial Corp."), "capitalone");
         assert_eq!(core_key("Bank of America"), "bank");
@@ -1134,7 +1179,14 @@ mod tests {
             ats_hint("https://boards.greenhouse.io/acme/jobs/1").as_deref(),
             Some("greenhouse (boards.greenhouse.io/acme)")
         );
-        for s in ["getro:Accel", "consider:Sequoia", "ssr:a16z", "ssr:Greylock", "yc", "yc_directory"] {
+        for s in [
+            "getro:Accel",
+            "consider:Sequoia",
+            "ssr:a16z",
+            "ssr:Greylock",
+            "yc",
+            "yc_directory",
+        ] {
             assert!(is_vc_board_source(s), "{s}");
         }
         for s in ["simplify", "jobright", "ats:acme", "cycle"] {
@@ -1142,8 +1194,18 @@ mod tests {
         }
 
         let postings = vec![
-            posting("Nimbus", "SWE Intern", "https://jobs.ashbyhq.com/nimbus/1", "getro:Accel"),
-            posting("Nimbus Inc.", "Platform Intern", "https://nimbus.dev/careers/2", "simplify"),
+            posting(
+                "Nimbus",
+                "SWE Intern",
+                "https://jobs.ashbyhq.com/nimbus/1",
+                "getro:Accel",
+            ),
+            posting(
+                "Nimbus Inc.",
+                "Platform Intern",
+                "https://nimbus.dev/careers/2",
+                "simplify",
+            ),
         ];
         let evidence = gather_evidence(&postings);
         let e = &evidence["nimbus"];
@@ -1188,9 +1250,15 @@ mod tests {
         let mock = serve(|body| {
             let state = body["state"].as_str().unwrap_or_default();
             let answer = if state.contains("Company: Nimbus") {
-                choices(&[("company_type", "startup", 0.92), ("industry", "ai_devtools", 0.81)])
+                choices(&[
+                    ("company_type", "startup", 0.92),
+                    ("industry", "ai_devtools", 0.81),
+                ])
             } else {
-                choices(&[("company_type", "midsize_b2b_saas", 0.88), ("industry", "b2b_saas", 0.77)])
+                choices(&[
+                    ("company_type", "midsize_b2b_saas", 0.88),
+                    ("industry", "b2b_saas", 0.77),
+                ])
             };
             (200, answer)
         })
@@ -1213,15 +1281,43 @@ mod tests {
         );
         let watchlist = HashMap::from([(
             "Gateway Health Partners".to_string(),
-            ("fortune_500_enterprise".to_string(), "healthcare_biotech".to_string()),
+            (
+                "fortune_500_enterprise".to_string(),
+                "healthcare_biotech".to_string(),
+            ),
         )]);
         let mut postings = vec![
-            posting("The Boeing Company", "SWE Intern", "https://jobs.boeing.com/job/1", "simplify"),
-            posting("Ledgerly", "SWE Intern", "https://ledgerly.io/jobs/1", "simplify"),
+            posting(
+                "The Boeing Company",
+                "SWE Intern",
+                "https://jobs.boeing.com/job/1",
+                "simplify",
+            ),
+            posting(
+                "Ledgerly",
+                "SWE Intern",
+                "https://ledgerly.io/jobs/1",
+                "simplify",
+            ),
             posting("Gateway Health Partners", "SWE Intern", "", "simplify"),
-            posting("Nimbus", "SWE Intern", "https://jobs.ashbyhq.com/nimbus/1", "getro:Accel"),
-            posting("Nimbus", "Infra Intern", "https://jobs.ashbyhq.com/nimbus/2", "getro:Accel"),
-            posting("Quarry Software", "SWE Intern", "https://quarry.com/jobs/9", "simplify"),
+            posting(
+                "Nimbus",
+                "SWE Intern",
+                "https://jobs.ashbyhq.com/nimbus/1",
+                "getro:Accel",
+            ),
+            posting(
+                "Nimbus",
+                "Infra Intern",
+                "https://jobs.ashbyhq.com/nimbus/2",
+                "getro:Accel",
+            ),
+            posting(
+                "Quarry Software",
+                "SWE Intern",
+                "https://quarry.com/jobs/9",
+                "simplify",
+            ),
         ];
         let homepages = FixedHomepages::default();
         let warnings = classify_postings_companies_with(
@@ -1253,16 +1349,32 @@ mod tests {
             assert_eq!(r["model"], "google/gemini-decision-2");
             let questions = r["questions"].as_object().unwrap();
             assert_eq!(questions.len(), 2);
-            assert_eq!(questions["company_type"]["criteria"].as_object().unwrap().len(), 6);
-            assert_eq!(questions["industry"]["criteria"].as_object().unwrap().len(), 15);
+            assert_eq!(
+                questions["company_type"]["criteria"]
+                    .as_object()
+                    .unwrap()
+                    .len(),
+                6
+            );
+            assert_eq!(
+                questions["industry"]["criteria"].as_object().unwrap().len(),
+                15
+            );
         }
-        assert!(homepages.fetched.lock().unwrap().is_empty(), "confident answers skip the homepage");
+        assert!(
+            homepages.fetched.lock().unwrap().is_empty(),
+            "confident answers skip the homepage"
+        );
 
         let cache = CompanyTagCache::load(dir.path()).unwrap();
         assert_eq!(cache.companies.len(), 2);
         let nimbus = cache.get("Nimbus, Inc.").unwrap();
         assert_eq!(
-            (nimbus.company_type.as_str(), nimbus.industry.as_str(), nimbus.source.as_str()),
+            (
+                nimbus.company_type.as_str(),
+                nimbus.industry.as_str(),
+                nimbus.source.as_str()
+            ),
             ("startup", "ai_devtools", "decision")
         );
         assert_eq!(nimbus.confidence, 0.92);
@@ -1276,11 +1388,15 @@ mod tests {
                 industry: None,
             },
         );
-        let mut again: Vec<Posting> = postings.iter().cloned().map(|mut p| {
-            p.company_type.clear();
-            p.industry.clear();
-            p
-        }).collect();
+        let mut again: Vec<Posting> = postings
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                p.company_type.clear();
+                p.industry.clear();
+                p
+            })
+            .collect();
         let warnings = classify_postings_companies_with(
             &mut again,
             &settings,
@@ -1295,11 +1411,15 @@ mod tests {
         assert_eq!(tags(&again)[5], ("Quarry Software", CONSULT, "b2b_saas"));
 
         // The sync helper gives the same answer without any network.
-        let mut synced: Vec<Posting> = again.iter().cloned().map(|mut p| {
-            p.company_type.clear();
-            p.industry.clear();
-            p
-        }).collect();
+        let mut synced: Vec<Posting> = again
+            .iter()
+            .cloned()
+            .map(|mut p| {
+                p.company_type.clear();
+                p.industry.clear();
+                p
+            })
+            .collect();
         apply_cached_and_override_tags(&mut synced, &settings, &watchlist, dir.path());
         assert_eq!(tags(&synced), tags(&again));
     }
@@ -1308,12 +1428,23 @@ mod tests {
     async fn unsure_answers_add_the_homepage_then_fall_back() {
         let mock = serve(|body| {
             let state = body["state"].as_str().unwrap_or_default();
-            let answer = match (state.contains("Company: Lumen Grid"), state.contains("Homepage")) {
+            let answer = match (
+                state.contains("Company: Lumen Grid"),
+                state.contains("Homepage"),
+            ) {
                 // First ask: unsure. With the homepage: sure.
-                (true, false) => choices(&[("company_type", "other", 0.41), ("industry", "other", 0.4)]),
-                (true, true) => choices(&[("company_type", "startup", 0.83), ("industry", "energy_utilities", 0.9)]),
+                (true, false) => {
+                    choices(&[("company_type", "other", 0.41), ("industry", "other", 0.4)])
+                }
+                (true, true) => choices(&[
+                    ("company_type", "startup", 0.83),
+                    ("industry", "energy_utilities", 0.9),
+                ]),
                 // Never sure, even with the homepage.
-                (false, _) => choices(&[("company_type", "midsize_b2b_saas", 0.3), ("industry", "b2b_saas", 0.45)]),
+                (false, _) => choices(&[
+                    ("company_type", "midsize_b2b_saas", 0.3),
+                    ("industry", "b2b_saas", 0.45),
+                ]),
             };
             (200, answer)
         })
@@ -1339,9 +1470,24 @@ mod tests {
             ..Default::default()
         };
         let mut postings = vec![
-            posting("Lumen Grid", "SWE Intern", "https://lumengrid.com/careers/1", "simplify"),
-            posting("Fogbank", "SWE Intern", "https://fogbank.io/jobs/1", "ssr:a16z"),
-            posting("Fogbank Labs", "SWE Intern", "https://fogbanklabs.com/jobs/1", "simplify"),
+            posting(
+                "Lumen Grid",
+                "SWE Intern",
+                "https://lumengrid.com/careers/1",
+                "simplify",
+            ),
+            posting(
+                "Fogbank",
+                "SWE Intern",
+                "https://fogbank.io/jobs/1",
+                "ssr:a16z",
+            ),
+            posting(
+                "Fogbank Labs",
+                "SWE Intern",
+                "https://fogbanklabs.com/jobs/1",
+                "simplify",
+            ),
         ];
         let warnings = classify_postings_companies_with(
             &mut postings,
@@ -1369,22 +1515,45 @@ mod tests {
         assert_eq!(mock.requests().len(), 5);
         let cache = CompanyTagCache::load(dir.path()).unwrap();
         assert_eq!(cache.get("Lumen Grid").unwrap().source, "decision+homepage");
-        assert_eq!(cache.get("Fogbank").unwrap().source, "decision_low_confidence");
+        assert_eq!(
+            cache.get("Fogbank").unwrap().source,
+            "decision_low_confidence"
+        );
     }
 
     #[tokio::test]
     async fn rate_limits_and_missing_clients_fall_back_without_failing() {
         let dir = tempfile::tempdir().unwrap();
         let fresh = || {
-            let mut kept = posting("Orbit Labs", "SWE Intern", "https://orbit.dev/jobs/1", "simplify");
+            let mut kept = posting(
+                "Orbit Labs",
+                "SWE Intern",
+                "https://orbit.dev/jobs/1",
+                "simplify",
+            );
             kept.company_type = "midsize_b2b_saas".into();
             kept.industry = "ai_devtools".into();
             vec![
                 posting("Google", "SWE Intern", "", "simplify"),
-                posting("Pebble AI", "SWE Intern", "https://pebble.ai/jobs/1", "getro:Accel"),
-                posting("Riverbend Co", "SWE Intern", "https://riverbend.com/jobs/1", "simplify"),
+                posting(
+                    "Pebble AI",
+                    "SWE Intern",
+                    "https://pebble.ai/jobs/1",
+                    "getro:Accel",
+                ),
+                posting(
+                    "Riverbend Co",
+                    "SWE Intern",
+                    "https://riverbend.com/jobs/1",
+                    "simplify",
+                ),
                 kept,
-                posting("Orbit Labs", "Infra Intern", "https://orbit.dev/jobs/2", "simplify"),
+                posting(
+                    "Orbit Labs",
+                    "Infra Intern",
+                    "https://orbit.dev/jobs/2",
+                    "simplify",
+                ),
             ]
         };
         let expected = [
@@ -1422,7 +1591,10 @@ mod tests {
         )
         .await;
         assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(warnings[0].starts_with("company tags: 3 company(s)"), "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("company tags: 3 company(s)"),
+            "{warnings:?}"
+        );
         assert!(warnings[0].contains("rate limited"), "{warnings:?}");
         assert_eq!(tags(&postings), expected);
         assert!(mock.requests().len() <= crate::pipeline::DECISION_CONCURRENCY);

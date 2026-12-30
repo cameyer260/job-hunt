@@ -72,7 +72,10 @@ fn stops_pass(err: &DecisionError) -> bool {
 /// that made two calls can keep the first answer when the second fails. A rate limit, an
 /// unavailable client, or [`MAX_TRANSPORT_FAILURES`] transport failures stop the pass: items not
 /// started yet come back in `skipped` and are never sent.
-pub(crate) async fn run_decision_batch<I, T, F, Fut>(items: Vec<I>, decide: F) -> DecisionBatch<I, T>
+pub(crate) async fn run_decision_batch<I, T, F, Fut>(
+    items: Vec<I>,
+    decide: F,
+) -> DecisionBatch<I, T>
 where
     F: Fn(I) -> Fut,
     Fut: Future<Output = (I, Option<T>, Option<DecisionError>)>,
@@ -108,10 +111,9 @@ where
             match (answer, err) {
                 (Some(answer), _) => Outcome::Done(item, answer),
                 (None, Some(err)) => Outcome::Failed(item, err),
-                (None, None) => Outcome::Failed(
-                    item,
-                    DecisionError::InvalidResponse("no answer".into()),
-                ),
+                (None, None) => {
+                    Outcome::Failed(item, DecisionError::InvalidResponse("no answer".into()))
+                }
             }
         })
         .buffer_unordered(DECISION_CONCURRENCY)
@@ -199,8 +201,13 @@ pub(crate) mod test_support {
             endpoint,
             ..Default::default()
         };
-        let client = DecisionClient::with_client(&cfg, reqwest::Client::new(), Some("sk-test".into()));
-        MockDecisions { client, seen, server }
+        let client =
+            DecisionClient::with_client(&cfg, reqwest::Client::new(), Some("sk-test".into()));
+        MockDecisions {
+            client,
+            seen,
+            server,
+        }
     }
 
     /// A client that is configured but has no API key: every call fails as unavailable.
@@ -286,7 +293,9 @@ mod tests {
         assert!(calls.load(Ordering::SeqCst) <= 2 + DECISION_CONCURRENCY);
         assert_eq!(batch.done.len() + batch.skipped.len(), 20);
         assert!(batch.failed.is_empty());
-        let warning = batch.warning("company tags", "company", "kept rule-based tags").unwrap();
+        let warning = batch
+            .warning("company tags", "company", "kept rule-based tags")
+            .unwrap();
         assert!(warning.starts_with("company tags: "), "{warning}");
         assert!(warning.contains("rate limited (HTTP 429)"), "{warning}");
         assert!(warning.ends_with("kept rule-based tags"), "{warning}");
@@ -298,7 +307,14 @@ mod tests {
             match i {
                 1 => (i, Some("a"), None),
                 // An answer with a later non-fatal error still counts as done.
-                2 => (i, Some("b"), Some(DecisionError::Http { status: 500, message: String::new() })),
+                2 => (
+                    i,
+                    Some("b"),
+                    Some(DecisionError::Http {
+                        status: 500,
+                        message: String::new(),
+                    }),
+                ),
                 _ => (i, None, Some(DecisionError::InvalidResponse("bad".into()))),
             }
         })
@@ -308,7 +324,10 @@ mod tests {
         done.sort();
         assert_eq!(done, [1, 2]);
         assert_eq!(batch.failed.len(), 1);
-        assert!(batch.warning("x", "item", "y").unwrap().contains("1 item(s)"));
+        assert!(batch
+            .warning("x", "item", "y")
+            .unwrap()
+            .contains("1 item(s)"));
 
         let ok = run_decision_batch(vec![1], |i| async move { (i, Some(()), None) }).await;
         assert!(ok.warning("x", "item", "y").is_none());
@@ -317,7 +336,11 @@ mod tests {
     #[tokio::test]
     async fn repeated_transport_failures_stop_the_pass() {
         let batch = run_decision_batch((0..30).collect::<Vec<u32>>(), |i| async move {
-            (i, None::<()>, Some(DecisionError::Transport("could not connect".into())))
+            (
+                i,
+                None::<()>,
+                Some(DecisionError::Transport("could not connect".into())),
+            )
         })
         .await;
         assert!(matches!(batch.stopped, Some(DecisionError::Transport(_))));

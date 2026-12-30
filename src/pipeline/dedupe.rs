@@ -11,9 +11,8 @@ use crate::config::AiStageConfig;
 use crate::models::{Application, Posting};
 use crate::pipeline::filter::{infer_role_track, RoleTrack};
 use crate::pipeline::normalize::{
-    canonicalize_url, company_match_key, is_aggregator_url, is_specific_job_url,
-    normalize_company, normalize_location, normalize_location_list, normalize_title,
-    title_match_key, url_match_key,
+    canonicalize_url, company_match_key, is_aggregator_url, is_specific_job_url, normalize_company,
+    normalize_location, normalize_location_list, normalize_title, title_match_key, url_match_key,
 };
 use crate::pipeline::run_decision_batch;
 use crate::pipeline::simplify_import::{MatchIndex, MatchKey};
@@ -420,7 +419,15 @@ pub async fn dedupe_against_applications(
         }
     }
 
-    run_llm_tie_breaker(postings, &pairs, &pair_targets, runner, extract_cfg, &mut stats).await;
+    run_llm_tie_breaker(
+        postings,
+        &pairs,
+        &pair_targets,
+        runner,
+        extract_cfg,
+        &mut stats,
+    )
+    .await;
     stats
 }
 
@@ -577,6 +584,7 @@ pub fn applied_roles_by_company(apps: &[Application]) -> HashMap<String, Vec<App
 }
 
 /// Words a title segment can be made of and still only name a place or work arrangement.
+#[rustfmt::skip]
 const LOCATION_WORDS: &[&str] = &[
     "remote", "hybrid", "onsite", "on", "site", "office", "in", "or", "and", "nationwide",
     "multiple", "locations", "location", "various", "anywhere", "united", "states", "usa", "us",
@@ -584,6 +592,7 @@ const LOCATION_WORDS: &[&str] = &[
 ];
 
 /// Well-known US metros whose names show up in titles of multi-location postings.
+#[rustfmt::skip]
 const PLACE_WORDS: &[&str] = &[
     "new", "york", "nyc", "san", "francisco", "sf", "bay", "jose", "diego", "los", "angeles",
     "la", "seattle", "bellevue", "redmond", "austin", "dallas", "houston", "chicago", "boston",
@@ -594,6 +603,7 @@ const PLACE_WORDS: &[&str] = &[
     "lake", "toronto", "london",
 ];
 
+#[rustfmt::skip]
 const US_STATE_CODES: &[&str] = &[
     "al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia",
     "ks", "ky", "la", "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj",
@@ -602,6 +612,7 @@ const US_STATE_CODES: &[&str] = &[
 ];
 
 /// Words that, with digits, make up a requisition tag ("Req #1234", "Job ID: 5678").
+#[rustfmt::skip]
 const REQ_WORDS: &[&str] = &["req", "requisition", "reqid", "job", "id", "no", "number"];
 
 static TITLE_SEGMENT_SPLIT: LazyLock<Regex> =
@@ -731,10 +742,12 @@ fn season_terms(text: &str) -> BTreeSet<(Option<String>, u16)> {
         .captures_iter(text)
         .filter_map(|c| {
             let year: u16 = c.get(2)?.as_str().parse().ok()?;
-            let season = c.get(1).map(|m| match m.as_str().to_ascii_lowercase().as_str() {
-                "autumn" => "fall".to_string(),
-                other => other.to_string(),
-            });
+            let season = c
+                .get(1)
+                .map(|m| match m.as_str().to_ascii_lowercase().as_str() {
+                    "autumn" => "fall".to_string(),
+                    other => other.to_string(),
+                });
             // A bare two-digit number ("Engineer II 25") is not a year.
             let whole = c.get(0)?.as_str();
             (season.is_some() || whole.trim_start_matches([' ', '\'', '’', '-']).len() == 4)
@@ -1003,7 +1016,8 @@ pub async fn dedupe_against_applications_v2(
 
     let mut unresolved = ambiguous;
     let mut decided_by_decisions = false;
-    if let (true, Some(client), false) = (use_decision_dedupe, decision_client, unresolved.is_empty())
+    if let (true, Some(client), false) =
+        (use_decision_dedupe, decision_client, unresolved.is_empty())
     {
         decided_by_decisions = true;
         let mut grouped: BTreeMap<(String, String, String), PairQuestion> = BTreeMap::new();
@@ -1101,21 +1115,25 @@ pub async fn dedupe_against_applications_v2(
                 candidate_title: postings[pi].title.clone(),
             });
         }
-        run_llm_tie_breaker(postings, &pairs, &pair_targets, runner, extract_cfg, &mut stats)
-            .await;
+        run_llm_tie_breaker(
+            postings,
+            &pairs,
+            &pair_targets,
+            runner,
+            extract_cfg,
+            &mut stats,
+        )
+        .await;
     }
 
     stats.broad_match_ids = postings
         .iter()
         .zip(&levels)
-        .filter(|(p, level)| {
-            p.status != "applied" && level.is_some_and(|l| l >= MATCH_SAME_TRACK)
-        })
+        .filter(|(p, level)| p.status != "applied" && level.is_some_and(|l| l >= MATCH_SAME_TRACK))
         .map(|(p, _)| p.id.clone())
         .collect();
     stats
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -1556,7 +1574,10 @@ mod tests {
             "engineer learning machine software"
         );
         assert_eq!(v("Acme", "Engineering Intern (ME)", ""), "engineer me");
-        assert_eq!(v("Acme", "Cloud Engineer Intern", "St. Cloud, MN"), "cloud engineer");
+        assert_eq!(
+            v("Acme", "Cloud Engineer Intern", "St. Cloud, MN"),
+            "cloud engineer"
+        );
         assert_eq!(v("Acme", "Intern", ""), "intern");
     }
 
@@ -1569,14 +1590,30 @@ mod tests {
         );
         assert_eq!(terms("Software Engineer II 25"), BTreeSet::new());
         assert_eq!(terms("2027 Intern"), BTreeSet::from([(None, 2027)]));
-        let app = |role: &str, date: &str| application_seasons(&applied_at("A", role, "", date, ""));
-        assert_eq!(app("SWE Intern", "2026-09-15"), BTreeSet::from([(None, 2027)]));
-        assert_eq!(app("SWE Intern", "2026-03-01"), BTreeSet::from([(None, 2026)]));
+        let app =
+            |role: &str, date: &str| application_seasons(&applied_at("A", role, "", date, ""));
+        assert_eq!(
+            app("SWE Intern", "2026-09-15"),
+            BTreeSet::from([(None, 2027)])
+        );
+        assert_eq!(
+            app("SWE Intern", "2026-03-01"),
+            BTreeSet::from([(None, 2026)])
+        );
         assert_eq!(app("SWE Intern", ""), BTreeSet::new());
-        assert!(seasons_compatible(&terms("Summer 2027"), &app("SWE Intern", "2026-10-01")));
+        assert!(seasons_compatible(
+            &terms("Summer 2027"),
+            &app("SWE Intern", "2026-10-01")
+        ));
         assert!(seasons_compatible(&terms("Summer 2027"), &BTreeSet::new()));
-        assert!(!seasons_compatible(&terms("Summer 2027"), &terms("Summer 2026")));
-        assert!(!seasons_compatible(&terms("Summer 2027"), &terms("Fall 2027")));
+        assert!(!seasons_compatible(
+            &terms("Summer 2027"),
+            &terms("Summer 2026")
+        ));
+        assert!(!seasons_compatible(
+            &terms("Summer 2027"),
+            &terms("Fall 2027")
+        ));
     }
 
     fn level_fixture() -> (Vec<Application>, Vec<Posting>) {
@@ -1601,15 +1638,40 @@ mod tests {
             ..posting(company, title, location, url, "simplify")
         };
         let postings = vec![
-            p("Acme", "Different Title", "Austin, TX", "https://boards.greenhouse.io/acme/jobs/1"),
-            p("Acme", "Software Engineer Intern - Austin, TX", "Austin, TX", ""),
-            p("Acme", "Software Engineer Intern - Seattle, WA", "Seattle, WA", ""),
-            p("Acme", "Software Engineer Intern (R0012345)", "Austin, TX", ""),
+            p(
+                "Acme",
+                "Different Title",
+                "Austin, TX",
+                "https://boards.greenhouse.io/acme/jobs/1",
+            ),
+            p(
+                "Acme",
+                "Software Engineer Intern - Austin, TX",
+                "Austin, TX",
+                "",
+            ),
+            p(
+                "Acme",
+                "Software Engineer Intern - Seattle, WA",
+                "Seattle, WA",
+                "",
+            ),
+            p(
+                "Acme",
+                "Software Engineer Intern (R0012345)",
+                "Austin, TX",
+                "",
+            ),
             p("Acme", "Backend Engineer Intern", "Austin, TX", ""),
             p("Acme", "Security Engineer Intern", "Austin, TX", ""),
             p("Beta", "Platform Engineer Intern", "Remote", ""),
             p("Gamma", "Software Engineer Intern", "Austin, TX", ""),
-            p("Acme", "Software Engineer Intern - Backend", "Austin, TX", ""),
+            p(
+                "Acme",
+                "Software Engineer Intern - Backend",
+                "Austin, TX",
+                "",
+            ),
         ];
         (apps, postings)
     }
@@ -1641,7 +1703,14 @@ mod tests {
             let mut postings = fresh.clone();
             async move {
                 let stats = dedupe_against_applications_v2(
-                    &mut postings, &apps, None, None, None, &cfg(), level, true,
+                    &mut postings,
+                    &apps,
+                    None,
+                    None,
+                    None,
+                    &cfg(),
+                    level,
+                    true,
                 )
                 .await;
                 (postings, stats)
@@ -1655,7 +1724,10 @@ mod tests {
         );
         assert_eq!(stats.exact_matches, 2);
         assert!(stats.broad_match_ids.is_empty());
-        assert!(stats.warnings.is_empty(), "level 1 never looks for near misses");
+        assert!(
+            stats.warnings.is_empty(),
+            "level 1 never looks for near misses"
+        );
 
         let (postings, stats) = run(2).await;
         assert_eq!(
@@ -1683,20 +1755,41 @@ mod tests {
         let mut postings = fresh.clone();
         postings[0].status = "skipped".into();
         postings[4].status = "skipped".into();
-        let stats = dedupe_against_applications_v2(
-            &mut postings, &apps, None, None, None, &cfg(), 4, true,
-        )
-        .await;
+        let stats =
+            dedupe_against_applications_v2(&mut postings, &apps, None, None, None, &cfg(), 4, true)
+                .await;
         assert_eq!(postings[0].status, "skipped");
         assert_eq!(stats.broad_match_ids, ids(&[5, 6, 8]));
     }
 
     fn tie_break_fixture() -> (Vec<Application>, Vec<Posting>) {
-        let apps = vec![app("Acme", "Software Engineer Intern - Backend Platform", "")];
+        let apps = vec![app(
+            "Acme",
+            "Software Engineer Intern - Backend Platform",
+            "",
+        )];
         let postings = vec![
-            posting("Acme", "Software Engineer Intern, Backend", "SF", "", "simplify"),
-            posting("Acme", "Software Engineer Intern, Backend", "NYC", "", "simplify"),
-            posting("Acme", "Software Engineer Intern, Frontend Platform", "SF", "", "simplify"),
+            posting(
+                "Acme",
+                "Software Engineer Intern, Backend",
+                "SF",
+                "",
+                "simplify",
+            ),
+            posting(
+                "Acme",
+                "Software Engineer Intern, Backend",
+                "NYC",
+                "",
+                "simplify",
+            ),
+            posting(
+                "Acme",
+                "Software Engineer Intern, Frontend Platform",
+                "SF",
+                "",
+                "simplify",
+            ),
             posting("Acme", "Product Designer Intern", "SF", "", "simplify"),
         ];
         (apps, postings)
@@ -1731,12 +1824,17 @@ mod tests {
         assert!(stats.warnings.is_empty(), "{:?}", stats.warnings);
 
         let requests = mock.requests();
-        assert_eq!(requests.len(), 2, "the two Backend postings share one question");
+        assert_eq!(
+            requests.len(),
+            2,
+            "the two Backend postings share one question"
+        );
         for r in &requests {
             assert_eq!(r["model"], "google/gemini-decision-2");
             assert_eq!(r["questions"]["same_role"]["type"], "noul");
             let state = r["state"].as_str().unwrap();
-            assert!(state.contains("Role already applied to: Software Engineer Intern - Backend Platform"));
+            assert!(state
+                .contains("Role already applied to: Software Engineer Intern - Backend Platform"));
             assert!(state.contains("Company: Acme"));
         }
     }
@@ -1759,34 +1857,67 @@ mod tests {
         let (apps, mut postings) = tie_break_fixture();
         let runner = llm();
         let stats = dedupe_against_applications_v2(
-            &mut postings, &apps, Some(&mock.client), None, Some(&runner), &cfg(), 2, true,
+            &mut postings,
+            &apps,
+            Some(&mock.client),
+            None,
+            Some(&runner),
+            &cfg(),
+            2,
+            true,
         )
         .await;
         assert_eq!(statuses(&postings), ["applied", "applied", "new", "new"]);
         assert_eq!(runner.call_count(), 1);
         assert_eq!(stats.llm_same_role, 2);
         assert_eq!(stats.warnings.len(), 1, "{:?}", stats.warnings);
-        assert!(stats.warnings[0].contains("rate limited"), "{:?}", stats.warnings);
-        assert!(stats.warnings[0].contains("LLM tie-breaker"), "{:?}", stats.warnings);
+        assert!(
+            stats.warnings[0].contains("rate limited"),
+            "{:?}",
+            stats.warnings
+        );
+        assert!(
+            stats.warnings[0].contains("LLM tie-breaker"),
+            "{:?}",
+            stats.warnings
+        );
         assert!(mock.requests().len() <= crate::pipeline::DECISION_CONCURRENCY);
 
         // Unavailable and no LLM: one warning, nothing marked.
         let (apps, mut postings) = tie_break_fixture();
         let client = unavailable_client();
         let stats = dedupe_against_applications_v2(
-            &mut postings, &apps, Some(&client), None, None, &cfg(), 2, true,
+            &mut postings,
+            &apps,
+            Some(&client),
+            None,
+            None,
+            &cfg(),
+            2,
+            true,
         )
         .await;
         assert_eq!(statuses(&postings), ["new", "new", "new", "new"]);
         assert_eq!(stats.warnings.len(), 1, "{:?}", stats.warnings);
-        assert!(stats.warnings[0].contains("unavailable"), "{:?}", stats.warnings);
+        assert!(
+            stats.warnings[0].contains("unavailable"),
+            "{:?}",
+            stats.warnings
+        );
 
         // Decision dedupe off: straight to the LLM, Decision-1 never asked.
         let mock = serve(|_| (200, nouls(&[("same_role", 1.0)]))).await;
         let (apps, mut postings) = tie_break_fixture();
         let runner = llm();
         let stats = dedupe_against_applications_v2(
-            &mut postings, &apps, Some(&mock.client), None, Some(&runner), &cfg(), 2, false,
+            &mut postings,
+            &apps,
+            Some(&mock.client),
+            None,
+            Some(&runner),
+            &cfg(),
+            2,
+            false,
         )
         .await;
         assert!(mock.requests().is_empty());
@@ -1825,7 +1956,10 @@ mod tests {
             ]
         );
         assert_eq!(by_company[&company_match_key("Spectrum")].len(), 1);
-        assert_eq!(by_company[&company_match_key("Spectrum (Charter)")].len(), 1);
+        assert_eq!(
+            by_company[&company_match_key("Spectrum (Charter)")].len(),
+            1
+        );
         assert_eq!(by_company.len(), 3);
     }
 }

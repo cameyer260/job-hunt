@@ -64,7 +64,10 @@ impl RoleTrack {
     /// Parse a track key such as `cloud_devops`, accepting a few loose spellings
     /// (`cloud`, `devops`, `security`, `data`, `sales`, ...). Case and `-`/space are ignored.
     pub fn from_key(key: &str) -> Option<RoleTrack> {
-        let key = key.trim().to_ascii_lowercase().replace(['-', ' ', '/'], "_");
+        let key = key
+            .trim()
+            .to_ascii_lowercase()
+            .replace(['-', ' ', '/'], "_");
         Some(match key.as_str() {
             "swe" | "software" | "software_engineering" => RoleTrack::Swe,
             "fde" | "forward_deployed" => RoleTrack::Fde,
@@ -687,6 +690,7 @@ pub fn classify_role_tier(title: &str, category: Option<&str>) -> Option<u8> {
 // ---------------------------------------------------------------------------
 
 /// Words that say nothing about the role ("Summer 2027 Technology Intern" is "technology").
+#[rustfmt::skip]
 const TITLE_FILLER: &[&str] = &[
     "intern", "interns", "internship", "internships", "co", "op", "coop", "student", "students",
     "summer", "fall", "autumn", "spring", "winter", "program", "programme", "undergraduate",
@@ -714,7 +718,9 @@ pub fn is_ambiguous_role_title(title: &str) -> bool {
         .split_whitespace()
         .filter(|w| !TITLE_FILLER.contains(w))
         .collect();
-    BROAD_TITLE.is_match(&residual.join(" ")) || IMPL_ENGINEER.is_match(&s) || IMPL_GENERIC.is_match(&s)
+    BROAD_TITLE.is_match(&residual.join(" "))
+        || IMPL_ENGINEER.is_match(&s)
+        || IMPL_GENERIC.is_match(&s)
 }
 
 /// `<data_dir>/role_decisions.json`: one Decision-1 answer per broad title, kept forever.
@@ -804,7 +810,10 @@ pub async fn refine_ambiguous_role_tracks(
     let mut by_title: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, p) in postings.iter().enumerate() {
         if is_ambiguous_role_title(&p.title) {
-            by_title.entry(role_decision_key(&p.title)).or_default().push(i);
+            by_title
+                .entry(role_decision_key(&p.title))
+                .or_default()
+                .push(i);
         }
     }
     if by_title.is_empty() {
@@ -835,7 +844,10 @@ pub async fn refine_ambiguous_role_tracks(
             let state = role_decision_state(postings_ref, &by_title_ref[&key]);
             let model = model.as_str();
             async move {
-                match client.decide(Some(model), &state, role_track_question()).await {
+                match client
+                    .decide(Some(model), &state, role_track_question())
+                    .await
+                {
                     Ok(resp) => match resp.choice("role_track") {
                         Some(answer) => {
                             let decision = RoleDecision {
@@ -849,7 +861,9 @@ pub async fn refine_ambiguous_role_tracks(
                         None => (
                             key,
                             None,
-                            Some(DecisionError::InvalidResponse("no role_track answer".into())),
+                            Some(DecisionError::InvalidResponse(
+                                "no role_track answer".into(),
+                            )),
                         ),
                     },
                     Err(e) => (key, None, Some(e)),
@@ -857,7 +871,11 @@ pub async fn refine_ambiguous_role_tracks(
             }
         })
         .await;
-        if let Some(w) = batch.warning("role tracks", "broad title", "they keep their rule-based track") {
+        if let Some(w) = batch.warning(
+            "role tracks",
+            "broad title",
+            "they keep their rule-based track",
+        ) {
             warnings.push(w);
         }
         if !batch.done.is_empty() {
@@ -865,7 +883,9 @@ pub async fn refine_ambiguous_role_tracks(
                 cache.titles.insert(key, decision);
             }
             if let Err(e) = cache.save(data_dir) {
-                warnings.push(format!("role tracks: could not save the decision cache: {e:#}"));
+                warnings.push(format!(
+                    "role tracks: could not save the decision cache: {e:#}"
+                ));
             }
         }
     }
@@ -920,7 +940,10 @@ fn role_decision_state(postings: &[Posting], indexes: &[usize]) -> String {
         if companies.len() < 3 && !companies.contains(&p.company.as_str()) {
             companies.push(&p.company);
         }
-        if locations.len() < 3 && !p.locations.trim().is_empty() && !locations.contains(&p.locations.as_str()) {
+        if locations.len() < 3
+            && !p.locations.trim().is_empty()
+            && !locations.contains(&p.locations.as_str())
+        {
             locations.push(&p.locations);
         }
     }
@@ -1649,8 +1672,18 @@ mod tests {
             // Forward Deployed only; implementation / integration roles are not FDE.
             ("Forward Deployed Engineer Intern", None, 3, RoleTrack::Fde),
             ("FDE Intern", Some("AI/ML/Data"), 3, RoleTrack::Fde),
-            ("AI Implementation Intern", Some("Software"), 4, RoleTrack::Enterprise),
-            ("Integration Engineer Intern", Some("Software"), 4, RoleTrack::Swe),
+            (
+                "AI Implementation Intern",
+                Some("Software"),
+                4,
+                RoleTrack::Enterprise,
+            ),
+            (
+                "Integration Engineer Intern",
+                Some("Software"),
+                4,
+                RoleTrack::Swe,
+            ),
             // Sales / Solutions Engineering
             ("Sales Engineer Intern", None, 3, RoleTrack::Solutions),
             ("Pre-Sales Engineer Intern", None, 3, RoleTrack::Solutions),
@@ -1669,11 +1702,31 @@ mod tests {
             ("Workday Analyst Intern", None, 4, RoleTrack::Enterprise),
             ("SAP Programming/ABAP Intern", None, 4, RoleTrack::Enterprise),
             ("SAP Consultant Intern", None, 4, RoleTrack::Enterprise),
-            ("ServiceNow Developer Intern", None, 4, RoleTrack::Enterprise),
-            ("Intern Application Developer - Oracle", None, 4, RoleTrack::Swe),
+            (
+                "ServiceNow Developer Intern",
+                None,
+                4,
+                RoleTrack::Enterprise,
+            ),
+            (
+                "Intern Application Developer - Oracle",
+                None,
+                4,
+                RoleTrack::Swe,
+            ),
             ("Oracle ERP Intern", None, 4, RoleTrack::Enterprise),
-            ("Software Engineer Enterprise Systems Intern", Some("Software"), 4, RoleTrack::Swe),
-            ("Cloud ERP Implementation Intern", None, 4, RoleTrack::Enterprise),
+            (
+                "Software Engineer Enterprise Systems Intern",
+                Some("Software"),
+                4,
+                RoleTrack::Swe,
+            ),
+            (
+                "Cloud ERP Implementation Intern",
+                None,
+                4,
+                RoleTrack::Enterprise,
+            ),
             // Cloud / DevOps / Infrastructure & Data Center Ops
             ("Cloud Engineer Intern", None, 4, RoleTrack::CloudDevops),
             ("Software Engineer Intern - Cloud", None, 4, RoleTrack::Swe),
@@ -1718,32 +1771,84 @@ mod tests {
     fn four_track_taxonomy_fixes_reported_titles() {
         let cases: &[(&str, &str, RoleTrack)] = &[
             // Explicit Software Engineer / Developer titles stay SWE whatever the team.
-            ("ByteDance", "Software Engineer Intern (Infrastructure Distributed Storage)", RoleTrack::Swe),
-            ("Acme", "Software Engineer Intern - Cloud Infrastructure", RoleTrack::Swe),
-            ("Acme", "Software Development Engineer Intern, DevOps", RoleTrack::Swe),
-            ("Acme", "Software Engineer Intern - Platform", RoleTrack::Swe),
+            (
+                "ByteDance",
+                "Software Engineer Intern (Infrastructure Distributed Storage)",
+                RoleTrack::Swe,
+            ),
+            (
+                "Acme",
+                "Software Engineer Intern - Cloud Infrastructure",
+                RoleTrack::Swe,
+            ),
+            (
+                "Acme",
+                "Software Development Engineer Intern, DevOps",
+                RoleTrack::Swe,
+            ),
+            (
+                "Acme",
+                "Software Engineer Intern - Platform",
+                RoleTrack::Swe,
+            ),
             ("Acme", "Cloud Software Engineer Intern", RoleTrack::Swe),
-            ("Acme", "Software Engineer Intern, AI Infrastructure", RoleTrack::Swe),
-            ("Acme", "Software Developer Intern - Data Platform", RoleTrack::Swe),
+            (
+                "Acme",
+                "Software Engineer Intern, AI Infrastructure",
+                RoleTrack::Swe,
+            ),
+            (
+                "Acme",
+                "Software Developer Intern - Data Platform",
+                RoleTrack::Swe,
+            ),
             ("Acme", "SWE Intern, Security", RoleTrack::Swe),
-            ("Oracle", "Application Developer Intern - Oracle", RoleTrack::Swe),
+            (
+                "Oracle",
+                "Application Developer Intern - Oracle",
+                RoleTrack::Swe,
+            ),
             ("Acme", "Applications Developer Intern", RoleTrack::Swe),
-            ("Anthropic", "Member of Technical Staff Intern", RoleTrack::Swe),
+            (
+                "Anthropic",
+                "Member of Technical Staff Intern",
+                RoleTrack::Swe,
+            ),
             ("Acme", "Technology Intern", RoleTrack::Swe),
             ("Acme", "Tech Intern", RoleTrack::Swe),
             ("Acme", "Software Consultant Intern", RoleTrack::Swe),
             ("Acme", "Implementation Engineer Intern", RoleTrack::Swe),
             // FDE is Forward Deployed only.
-            ("Palantir", "Forward Deployed Software Engineer, Internship", RoleTrack::Fde),
+            (
+                "Palantir",
+                "Forward Deployed Software Engineer, Internship",
+                RoleTrack::Fde,
+            ),
             ("Ramp", "FDE Intern", RoleTrack::Fde),
-            ("Acme", "Forward Deployed AI Engineer Intern", RoleTrack::Fde),
+            (
+                "Acme",
+                "Forward Deployed AI Engineer Intern",
+                RoleTrack::Fde,
+            ),
             // Dedicated non-SWE infrastructure titles.
             ("Acme", "Cloud Engineer Intern", RoleTrack::CloudDevops),
-            ("Acme", "Site Reliability Engineering Intern", RoleTrack::CloudDevops),
-            ("Acme", "Infrastructure Engineer Intern", RoleTrack::CloudDevops),
+            (
+                "Acme",
+                "Site Reliability Engineering Intern",
+                RoleTrack::CloudDevops,
+            ),
+            (
+                "Acme",
+                "Infrastructure Engineer Intern",
+                RoleTrack::CloudDevops,
+            ),
             ("Acme", "Network Engineer Intern", RoleTrack::CloudDevops),
             // Named security tracks, including security software engineering.
-            ("Acme", "Security Software Engineer Intern", RoleTrack::Cybersecurity),
+            (
+                "Acme",
+                "Security Software Engineer Intern",
+                RoleTrack::Cybersecurity,
+            ),
             ("Acme", "SOC Analyst Intern", RoleTrack::Cybersecurity),
             ("Acme", "GRC Analyst Intern", RoleTrack::Cybersecurity),
         ];
@@ -1759,27 +1864,53 @@ mod tests {
 
         // Generic implementation / integration titles are not FDE: they land on opt-in tracks.
         for (company, title, track) in [
-            ("Amway", "Technology Integration Solutions Intern", RoleTrack::Enterprise),
-            ("Boise Cascade", "Data Integration Intern", RoleTrack::DataEng),
-            ("Clean Harbors", "System Implementation Intern", RoleTrack::Enterprise),
+            (
+                "Amway",
+                "Technology Integration Solutions Intern",
+                RoleTrack::Enterprise,
+            ),
+            (
+                "Boise Cascade",
+                "Data Integration Intern",
+                RoleTrack::DataEng,
+            ),
+            (
+                "Clean Harbors",
+                "System Implementation Intern",
+                RoleTrack::Enterprise,
+            ),
         ] {
             assert_eq!(infer_role_track(title), track, "{company}: {title}");
             assert_eq!(classify_role(title, None).map(|(_, t)| t), Some(track));
         }
         // "Forward Deployed" without an engineering word is not an FDE role.
-        assert_eq!(classify_role("Forward Deployed Strategist Intern", None), None);
+        assert_eq!(
+            classify_role("Forward Deployed Strategist Intern", None),
+            None
+        );
         // IT help desk stays out even though "tech" is in the title.
         assert_eq!(classify_role("IT Tech Support Intern", None), None);
         assert_eq!(classify_role("Help Desk Technology Intern", None), None);
         // A Member of Technical Staff listing from an internship-only source is not senior.
-        assert!(passes_level_and_degree("Member of Technical Staff", &[], true));
-        assert!(!passes_level_and_degree("Staff Software Engineer", &[], true));
+        assert!(passes_level_and_degree(
+            "Member of Technical Staff",
+            &[],
+            true
+        ));
+        assert!(!passes_level_and_degree(
+            "Staff Software Engineer",
+            &[],
+            true
+        ));
     }
 
     #[test]
     fn default_filter_keeps_four_tracks_and_opt_in_tracks_need_enabling() {
         let filters = FiltersConfig::default();
-        let all: Vec<String> = RoleTrack::ALL.iter().map(|t| t.as_str().to_string()).collect();
+        let all: Vec<String> = RoleTrack::ALL
+            .iter()
+            .map(|t| t.as_str().to_string())
+            .collect();
         let opt_in: &[(&str, RoleTrack)] = &[
             ("Data Engineer Intern", RoleTrack::DataEng),
             ("Analytics Engineer Intern", RoleTrack::DataEng),
@@ -1787,7 +1918,10 @@ mod tests {
             ("Solutions Architect Intern", RoleTrack::Solutions),
             ("Salesforce Developer Intern", RoleTrack::Enterprise),
             ("SAP Consultant Intern", RoleTrack::Enterprise),
-            ("Technology Integration Solutions Intern", RoleTrack::Enterprise),
+            (
+                "Technology Integration Solutions Intern",
+                RoleTrack::Enterprise,
+            ),
         ];
         for (title, track) in opt_in {
             let p = raw(title);
@@ -1796,13 +1930,19 @@ mod tests {
                 .unwrap_or_else(|| panic!("{title} is kept with all tracks"));
             assert_eq!(kept.role_track, *track, "{title}");
             let only = vec![track.as_str().to_string()];
-            assert!(filter_posting_with_tracks(&p, &filters, &only).is_some(), "{title}");
+            assert!(
+                filter_posting_with_tracks(&p, &filters, &only).is_some(),
+                "{title}"
+            );
         }
 
         let swe = raw("Software Engineer Intern");
         let only_cloud = vec!["cloud_devops".to_string()];
         assert!(filter_posting_with_tracks(&swe, &filters, &only_cloud).is_none());
-        assert!(filter_posting_with_tracks(&raw("DevOps Engineer Intern"), &filters, &only_cloud).is_some());
+        assert!(
+            filter_posting_with_tracks(&raw("DevOps Engineer Intern"), &filters, &only_cloud)
+                .is_some()
+        );
         // Loose keys work, and a list naming no known track keeps the defaults.
         let loose = vec!["Cloud".to_string(), "security".to_string()];
         assert_eq!(
@@ -2617,17 +2757,25 @@ mod tests {
             posting("Credera", "Software Consultant Intern"),
             posting("Acme", "Software Engineer Intern"),
         ];
-        let warnings =
-            refine_ambiguous_role_tracks(&mut postings, Some(&mock.client), None, dir.path(), &defaults)
-                .await;
+        let warnings = refine_ambiguous_role_tracks(
+            &mut postings,
+            Some(&mock.client),
+            None,
+            dir.path(),
+            &defaults,
+        )
+        .await;
         assert!(warnings.is_empty(), "{warnings:?}");
         // One call per distinct broad title; the explicit SWE title is never sent.
         let requests = mock.requests();
         assert_eq!(requests.len(), 4);
-        assert!(requests.iter().all(|r| r["model"] == "google/gemini-decision-2"));
         assert!(requests
             .iter()
-            .any(|r| r["state"].as_str().unwrap().contains("Companies posting it: Walmart; Target")));
+            .all(|r| r["model"] == "google/gemini-decision-2"));
+        assert!(requests.iter().any(|r| r["state"]
+            .as_str()
+            .unwrap()
+            .contains("Companies posting it: Walmart; Target")));
         assert_eq!(
             tracks(&postings),
             [
@@ -2651,13 +2799,28 @@ mod tests {
         // A second pass is answered from the cache, and opting into Solutions keeps the
         // implementation role on that track.
         let mut again = vec![posting("Acme", "Implementation Engineer Intern")];
-        let all: Vec<String> = RoleTrack::ALL.iter().map(|t| t.as_str().to_string()).collect();
-        let warnings =
-            refine_ambiguous_role_tracks(&mut again, Some(&mock.client), Some("other/model"), dir.path(), &all)
-                .await;
+        let all: Vec<String> = RoleTrack::ALL
+            .iter()
+            .map(|t| t.as_str().to_string())
+            .collect();
+        let warnings = refine_ambiguous_role_tracks(
+            &mut again,
+            Some(&mock.client),
+            Some("other/model"),
+            dir.path(),
+            &all,
+        )
+        .await;
         assert!(warnings.is_empty());
-        assert_eq!(mock.requests().len(), 4, "cached titles are not asked again");
-        assert_eq!(tracks(&again), [("Implementation Engineer Intern".into(), "solutions".into())]);
+        assert_eq!(
+            mock.requests().len(),
+            4,
+            "cached titles are not asked again"
+        );
+        assert_eq!(
+            tracks(&again),
+            [("Implementation Engineer Intern".into(), "solutions".into())]
+        );
         assert_eq!(again[0].role_tier, 3);
     }
 
@@ -2677,7 +2840,8 @@ mod tests {
 
         // No client: nothing is asked and nothing is said.
         let mut postings = fresh();
-        let warnings = refine_ambiguous_role_tracks(&mut postings, None, None, dir.path(), &defaults).await;
+        let warnings =
+            refine_ambiguous_role_tracks(&mut postings, None, None, dir.path(), &defaults).await;
         assert!(warnings.is_empty());
         assert_eq!(tracks(&postings), rule_based);
 
@@ -2700,9 +2864,14 @@ mod tests {
         // Rate limited: one warning, the scan carries on with rule-based tracks.
         let mock = serve(|_| rate_limited()).await;
         let mut postings = fresh();
-        let warnings =
-            refine_ambiguous_role_tracks(&mut postings, Some(&mock.client), None, dir.path(), &defaults)
-                .await;
+        let warnings = refine_ambiguous_role_tracks(
+            &mut postings,
+            Some(&mock.client),
+            None,
+            dir.path(),
+            &defaults,
+        )
+        .await;
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("rate limited"), "{warnings:?}");
         assert_eq!(tracks(&postings), rule_based);

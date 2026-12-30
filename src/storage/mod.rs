@@ -329,7 +329,10 @@ mod tests {
         write_postings(dir.path(), &rows).unwrap();
         let saved = fs::read_to_string(&path).unwrap();
         let header = saved.lines().next().unwrap();
-        assert_eq!(header, format!("{OLD_POSTINGS_HEADER},company_type,industry"));
+        assert_eq!(
+            header,
+            format!("{OLD_POSTINGS_HEADER},company_type,industry")
+        );
         assert_eq!(read_postings(dir.path()).unwrap(), rows);
 
         write_postings(dir.path(), &[]).unwrap();
@@ -343,7 +346,9 @@ mod tests {
     fn outreach_without_channel_column_loads_as_startup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(OUTREACH_FILE);
-        let row = |id: &str| format!("{id},Acme,https://acme.ai,St. Louis,3,Seed,12,Raised,2026-12-01,90.5,sec_form_d,,,,,,,,,new,,,");
+        let row = |id: &str| {
+            format!("{id},Acme,https://acme.ai,St. Louis,3,Seed,12,Raised,2026-12-01,90.5,sec_form_d,,,,,,,,,new,,,")
+        };
         fs::write(&path, format!("{OLD_OUTREACH_HEADER}\n{}\n", row("a"))).unwrap();
         let mut leads = read_outreach(dir.path()).unwrap();
         assert_eq!(leads.len(), 1);

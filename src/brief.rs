@@ -551,7 +551,10 @@ mod tests {
     #[tokio::test]
     async fn company_leads_get_the_company_brief_and_manager_first_context() {
         let site = spawn_test_site(vec![
-            ("/", r#"<html><body><a href="/leadership">Leadership</a></body></html>"#.to_string()),
+            (
+                "/",
+                r#"<html><body><a href="/leadership">Leadership</a></body></html>"#.to_string(),
+            ),
             (
                 "/leadership",
                 "<html><body><h3>Jane Doe</h3><p>CTO</p>\
@@ -573,9 +576,16 @@ mod tests {
             website: site,
             ..lead()
         };
-        generate_brief(&http, &mut l, data.path(), &runner, &test_stage_cfg(), false)
-            .await
-            .unwrap();
+        generate_brief(
+            &http,
+            &mut l,
+            data.path(),
+            &runner,
+            &test_stage_cfg(),
+            false,
+        )
+        .await
+        .unwrap();
 
         let req = runner.request(0);
         assert!(req.system_prompt.contains("established company"));

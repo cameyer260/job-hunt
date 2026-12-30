@@ -555,7 +555,11 @@ pub fn select_best_contact_for_channel<'a>(
 }
 
 /// Best outreach targets first for a lead's channel and team size (stable for ties).
-pub fn sort_contacts_for_channel(pool: &mut [ContactCandidate], team_size: Option<u32>, channel: &str) {
+pub fn sort_contacts_for_channel(
+    pool: &mut [ContactCandidate],
+    team_size: Option<u32>,
+    channel: &str,
+) {
     pool.sort_by_key(|c| {
         (
             contact_tier(&c.title, team_size, channel),
@@ -1472,7 +1476,10 @@ mod tests {
         };
         assert_eq!(best("company"), "Bob Ray");
         assert_eq!(best("startup"), "Jane Doe");
-        assert_eq!(select_best_contact(&pool, Some(14)).unwrap().name, "Jane Doe");
+        assert_eq!(
+            select_best_contact(&pool, Some(14)).unwrap().name,
+            "Jane Doe"
+        );
 
         let mut sorted = pool.clone();
         sort_contacts_for_channel(&mut sorted, Some(14), "company");

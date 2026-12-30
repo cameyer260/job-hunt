@@ -321,7 +321,12 @@ mod tests {
             industry: "ai_devtools".into(),
             ..mk_posting("p1", "simplify", "new")
         };
-        let merged = merge_postings(vec![tagged], vec![retagged], &HashSet::new(), &HashSet::new());
+        let merged = merge_postings(
+            vec![tagged],
+            vec![retagged],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
         assert_eq!(merged[0].company_type, "big_tech_ai_quant");
         assert_eq!(merged[0].industry, "ai_devtools");
 
@@ -343,7 +348,9 @@ mod tests {
             channel: "company".into(),
             ..startup_rescan.clone()
         };
-        let lead = merge_outreach(vec![startup_rescan], vec![promoted]).pop().unwrap();
+        let lead = merge_outreach(vec![startup_rescan], vec![promoted])
+            .pop()
+            .unwrap();
         assert_eq!(lead.channel, "company");
     }
 

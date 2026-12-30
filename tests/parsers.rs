@@ -747,7 +747,9 @@ fn end_to_end_sort_is_date_then_role_then_season() {
     }
     let role = |p: &Posting| (rank::role_priority(&p.role_track, &p.title), p.role_tier);
     let season = |p: &Posting| rank::season_priority(&p.seasons);
-    assert!(tied.windows(2).any(|w| w[0].posted == w[1].posted && role(&w[0]) < role(&w[1])));
+    assert!(tied
+        .windows(2)
+        .any(|w| w[0].posted == w[1].posted && role(&w[0]) < role(&w[1])));
     assert!(tied.windows(2).any(|w| w[0].posted == w[1].posted
         && role(&w[0]) == role(&w[1])
         && season(&w[0]) < season(&w[1])));

@@ -505,7 +505,11 @@ pub fn build_team_extract_prompt(company: &str, page_text: &str) -> (String, Str
          notable technology — no marketing fluff. null if the text does not say.\n\n\
          {RAW_JSON_RULE}"
     );
-    (with_schema(system, &schema), team_extract_user(company, page_text), schema)
+    (
+        with_schema(system, &schema),
+        team_extract_user(company, page_text),
+        schema,
+    )
 }
 
 const CONTACT_LINKS_RULE: &str = "linkedin / x / email: only if a URL or address in the text \
@@ -552,7 +556,11 @@ pub fn build_team_extract_prompt_for(
          could join — no marketing fluff. null if the text does not say.\n\n\
          {RAW_JSON_RULE}"
     );
-    (with_schema(system, &schema), team_extract_user(company, page_text), schema)
+    (
+        with_schema(system, &schema),
+        team_extract_user(company, page_text),
+        schema,
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1039,7 +1047,12 @@ mod tests {
             "Include a VP of Engineering, CIO or CTO only when nobody above is named",
         ];
         for pair in ranked.windows(2) {
-            assert!(order(pair[0]) < order(pair[1]), "{} before {}", pair[0], pair[1]);
+            assert!(
+                order(pair[0]) < order(pair[1]),
+                "{} before {}",
+                pair[0],
+                pair[1]
+            );
         }
         for absent in ["founders", "co-founder", "startup's"] {
             assert!(!sys.contains(absent), "company prompt mentions {absent}");
@@ -1104,7 +1117,10 @@ mod tests {
         assert!(user.contains("Built a Rust CLI"));
         assert!(user.contains("Gateway runs core banking"));
         for absent in ["Stage / YC batch", "YC slug", "founder"] {
-            assert!(!user.contains(absent), "company brief input mentions {absent}");
+            assert!(
+                !user.contains(absent),
+                "company brief input mentions {absent}"
+            );
         }
 
         // The startup brief is unchanged for startup leads.
