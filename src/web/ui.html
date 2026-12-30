@@ -742,7 +742,8 @@ function renderRunDeltas(d) {
     <div class="counts"><span class="d-new">+${esc(d.added_new || 0)} new</span>
       <span class="d-closed${closed >= 50 ? " hot" : ""}">+${esc(closed)} closed</span>
       <span>${esc(d.reopened || 0)} reopened</span>
-      ${d.newly_applied ? `<span class="d-applied">+${esc(d.newly_applied)} applied</span>` : ""}</div>
+      ${d.newly_applied ? `<span class="d-applied">+${esc(d.newly_applied)} applied</span>` : ""}
+      ${d.dropped ? `<span title="Unreviewed rows the current role rules no longer keep">${esc(d.dropped)} dropped</span>` : ""}</div>
     ${tracks ? `<div class="sub">New by track: ${tracks}</div>` : ""}
     ${closed && bySource ? `<div class="sub">Closed by source: ${bySource}</div>` : ""}
   </div>`;

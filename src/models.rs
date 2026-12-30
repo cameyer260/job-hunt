@@ -410,13 +410,16 @@ pub struct RunDeltas {
     pub new_by_track: BTreeMap<String, usize>,
     /// Up to [`RunDeltas::SAMPLE_CLOSED_LIMIT`] newly closed rows, as `Company — Title (sources)`.
     pub sample_closed: Vec<String>,
+    /// Rows that were in `postings.csv` before this run and are gone now: unreviewed rows the
+    /// current title rules, or Decision-1, no longer count as target internships.
+    pub dropped: usize,
 }
 
 impl RunDeltas {
     pub const SAMPLE_CLOSED_LIMIT: usize = 10;
 
-    /// One-line summary, e.g. `+161 new, +329 closed, 1 reopened, +2 applied`.
-    /// The applied count is left out when it is zero.
+    /// One-line summary, e.g. `+161 new, +329 closed, 1 reopened, +2 applied, 92 dropped`.
+    /// The applied and dropped counts are left out when they are zero.
     pub fn summary_line(&self) -> String {
         let mut line = format!(
             "+{} new, +{} closed, {} reopened",
@@ -424,6 +427,9 @@ impl RunDeltas {
         );
         if self.newly_applied > 0 {
             line.push_str(&format!(", +{} applied", self.newly_applied));
+        }
+        if self.dropped > 0 {
+            line.push_str(&format!(", {} dropped", self.dropped));
         }
         line
     }

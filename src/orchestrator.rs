@@ -677,7 +677,14 @@ pub async fn cmd_scan(
         })
         .collect();
 
-    // Decision-1 settles broad titles ("Engineering Intern"); it may move or drop them.
+    // Decision-1 settles broad titles ("Engineering Intern"); it may move or drop them. Known
+    // company tags go on first, so it hears an engineering firm from a software company.
+    company_tags::apply_cached_and_override_tags(
+        &mut fresh_postings,
+        &settings,
+        &tags_by_name,
+        &data_dir,
+    );
     let role_warnings = filter::refine_ambiguous_role_tracks(
         &mut fresh_postings,
         decision_opt,
@@ -732,8 +739,27 @@ pub async fn cmd_scan(
     let (succeeded_sources, failed_sources) = partition_source_outcomes(&source_results);
     let existing = storage::read_postings(&data_dir)?;
     let before = existing.clone();
+    let fresh_ids: HashSet<String> = fresh.iter().map(|p| p.id.clone()).collect();
     let mut merged =
         storage::merge::merge_postings(existing, fresh, &succeeded_sources, &failed_sources);
+    // Unreviewed rows this scan did not return are judged by today's rules: rejected titles go,
+    // the rest are re-tracked, and their broad titles go back to Decision-1 (mostly cached by
+    // now). Only a non-target answer removes one; a switched-off track just hides it in the UI.
+    // A Decision-1 that just failed is not asked again.
+    let mut stale = storage::merge::take_stale_unreviewed_postings(&mut merged, &fresh_ids);
+    let all_tracks: Vec<String> = filter::RoleTrack::ALL
+        .iter()
+        .map(|t| t.as_str().to_string())
+        .collect();
+    let stale_role_warnings = filter::refine_ambiguous_role_tracks(
+        &mut stale,
+        decision_opt.filter(|_| role_warnings.is_empty()),
+        Some(settings.decision_model.as_str()),
+        &data_dir,
+        &all_tracks,
+    )
+    .await;
+    merged.append(&mut stale);
     // Tag every row, old ones included. `company_tags.json` keeps each answer, so after the
     // first scan only companies never seen before reach Decision-1.
     let tag_warnings = company_tags::classify_postings_companies(
@@ -769,6 +795,12 @@ pub async fn cmd_scan(
     extra_warnings.extend(drift_warnings);
     extra_warnings.extend(pre_warnings);
     extra_warnings.extend(role_warnings);
+    for w in stale_role_warnings {
+        // An unreadable cache fails both passes the same way.
+        if !extra_warnings.contains(&w) {
+            extra_warnings.push(w);
+        }
+    }
     extra_warnings.extend(dedupe_stats.warnings);
     extra_warnings.extend(tag_warnings);
     for s in &source_results {

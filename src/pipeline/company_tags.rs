@@ -89,6 +89,24 @@ const HOMEPAGE_TIMEOUT: Duration = Duration::from_secs(5);
 const HOMEPAGE_MAX_BYTES: usize = 32 * 1024;
 const HOMEPAGE_FIELD_MAX_CHARS: usize = 300;
 
+/// What a `company_type` ID means ([`COMPANY_TYPES`]); `None` for `other`, blank or unknown.
+pub fn company_type_description(id: &str) -> Option<&'static str> {
+    known_description(&COMPANY_TYPES, id)
+}
+
+/// What an `industry` ID means ([`INDUSTRIES`]); `None` for `other`, blank or unknown.
+pub fn industry_description(id: &str) -> Option<&'static str> {
+    known_description(&INDUSTRIES, id)
+}
+
+fn known_description(table: &[(&str, &'static str)], id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    table
+        .iter()
+        .find(|(known, _)| *known == id && *known != OTHER)
+        .map(|(_, description)| *description)
+}
+
 pub fn is_company_type(id: &str) -> bool {
     COMPANY_TYPES.iter().any(|(k, _)| *k == id)
 }
@@ -210,9 +228,10 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["Databricks"], BIG, "ai_devtools"),
     (&["Snowflake"], BIG, "ai_devtools"),
     (&["Salesforce"], BIG, "b2b_saas"),
-    (&["Oracle", "Oracle Health"], BIG, "b2b_saas"),
+    (&["Oracle"], BIG, "b2b_saas"),
+    (&["Oracle Health", "Cerner"], BIG, "healthcare_biotech"),
     (&["Adobe"], BIG, "b2b_saas"),
-    (&["Tesla"], BIG, "manufacturing_industrial"),
+    (&["Tesla", "Tesla Motors"], BIG, "manufacturing_industrial"),
     (&["SpaceX", "Space Exploration Technologies"], BIG, "aerospace"),
     (&["Citadel", "Citadel Securities"], BIG, "banking_fintech"),
     (&["Jane Street", "Jane Street Capital"], BIG, "banking_fintech"),
@@ -238,7 +257,7 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["Vercel"], BIG, "ai_devtools"),
     // Fortune 500 / large non-tech enterprises and regional STL / KC / Chicago employers.
     (&["Boeing"], F500, "aerospace"),
-    (&["GE Aerospace"], F500, "aerospace"),
+    (&["GE Aerospace", "General Electric"], F500, "aerospace"),
     (&["Lockheed Martin"], F500, "defense"),
     (&["RTX", "Raytheon", "Raytheon Technologies", "Collins Aerospace", "Pratt & Whitney"], F500, "defense"),
     (&["Northrop Grumman"], F500, "defense"),
@@ -246,20 +265,21 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["L3Harris", "L3Harris Technologies"], F500, "defense"),
     (&["Mastercard"], F500, "banking_fintech"),
     (&["Visa"], F500, "banking_fintech"),
-    (&["JPMorgan Chase", "JPMorgan", "J.P. Morgan", "JPMorganChase", "Chase"], F500, "banking_fintech"),
+    (&["JPMorgan Chase", "JPMorgan", "J.P. Morgan", "JPMorganChase", "Chase", "JPMorgan Chase Bank", "Chase Bank"], F500, "banking_fintech"),
     (&["Bank of America", "BofA"], F500, "banking_fintech"),
     (&["Citi", "Citigroup", "Citibank"], F500, "banking_fintech"),
-    (&["Wells Fargo"], F500, "banking_fintech"),
-    (&["Goldman Sachs"], F500, "banking_fintech"),
+    (&["Wells Fargo", "Wells Fargo Bank"], F500, "banking_fintech"),
+    (&["Goldman Sachs", "Goldman Sachs Bank"], F500, "banking_fintech"),
     (&["Morgan Stanley"], F500, "banking_fintech"),
-    (&["Capital One"], F500, "banking_fintech"),
-    (&["Discover", "Discover Financial Services"], F500, "banking_fintech"),
+    (&["Capital One", "Capital One Financial", "Capital One Bank"], F500, "banking_fintech"),
+    (&["Discover", "Discover Financial", "Discover Financial Services", "Discover Bank"], F500, "banking_fintech"),
     (&["American Express", "Amex"], F500, "banking_fintech"),
     (&["U.S. Bank", "US Bancorp", "U.S. Bancorp"], F500, "banking_fintech"),
     (&["Commerce Bank", "Commerce Bancshares"], F500, "banking_fintech"),
-    (&["UMB", "UMB Financial"], F500, "banking_fintech"),
+    (&["UMB", "UMB Financial", "UMB Bank"], F500, "banking_fintech"),
+    (&["PNC", "PNC Bank", "PNC Financial Services"], F500, "banking_fintech"),
     (&["Edward Jones"], F500, "banking_fintech"),
-    (&["Stifel"], F500, "banking_fintech"),
+    (&["Stifel", "Stifel Financial"], F500, "banking_fintech"),
     (&["Charles Schwab", "Schwab"], F500, "banking_fintech"),
     (&["Fidelity", "Fidelity Investments"], F500, "banking_fintech"),
     (&["BlackRock"], F500, "banking_fintech"),
@@ -268,20 +288,20 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["State Farm"], F500, "insurance"),
     (&["Progressive", "Progressive Insurance"], F500, "insurance"),
     (&["Travelers"], F500, "insurance"),
-    (&["CNA", "CNA Insurance"], F500, "insurance"),
+    (&["CNA", "CNA Financial", "CNA Insurance"], F500, "insurance"),
     (&["RGA", "Reinsurance Group of America"], F500, "insurance"),
     (&["Nationwide"], F500, "insurance"),
     (&["Liberty Mutual", "Liberty Mutual Insurance"], F500, "insurance"),
     (&["USAA"], F500, "insurance"),
     (&["Centene"], F500, "healthcare_biotech"),
     (&["BJC HealthCare", "BJC"], F500, "healthcare_biotech"),
-    (&["Mercy"], F500, "healthcare_biotech"),
+    (&["Mercy", "Mercy Health"], F500, "healthcare_biotech"),
     (&["UnitedHealth Group", "UnitedHealth", "UnitedHealthcare", "Optum"], F500, "healthcare_biotech"),
     (&["Elevance Health", "Elevance", "Anthem"], F500, "healthcare_biotech"),
     (&["Cigna", "Evernorth", "Express Scripts"], F500, "healthcare_biotech"),
     (&["CVS Health", "CVS", "Aetna"], F500, "healthcare_biotech"),
     (&["Humana"], F500, "healthcare_biotech"),
-    (&["Bayer"], F500, "healthcare_biotech"),
+    (&["Bayer", "Bayer HealthCare"], F500, "healthcare_biotech"),
     (&["Abbott", "Abbott Laboratories"], F500, "healthcare_biotech"),
     (&["AbbVie"], F500, "healthcare_biotech"),
     (&["Johnson & Johnson"], F500, "healthcare_biotech"),
@@ -318,6 +338,7 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["Grainger", "W.W. Grainger"], F500, "manufacturing_industrial"),
     (&["C.H. Robinson"], F500, "manufacturing_industrial"),
     (&["General Motors", "GM"], F500, "manufacturing_industrial"),
+    (&["GM Financial", "General Motors Financial"], F500, "banking_fintech"),
     (&["Ford", "Ford Motor"], F500, "manufacturing_industrial"),
     (&["Honeywell"], F500, "manufacturing_industrial"),
     (&["3M"], F500, "manufacturing_industrial"),
@@ -369,14 +390,15 @@ const CURATED: &[(&[&str], &str, &str)] = &[
     (&["MITRE"], OTHER, "gov_ed"),
 ];
 
-/// Words a company name may add after a curated name and still be that company
-/// ("Ford Motor Company", "Goldman Sachs Group", "Capital One Financial").
+/// Legal and geographic words a company name may add after a curated name and still be that
+/// company ("Ford Motor Company", "Goldman Sachs Group", "Visa U.S.A."). Words that name a line
+/// of business ("Bank", "Health", "Financial", "Motors") are not filler: "Apple Bank" is not
+/// Apple, so curated names that carry one list it in [`CURATED`].
 #[rustfmt::skip]
 const CORPORATE_FILLER: &[&str] = &[
-    "company", "companies", "group", "holdings", "holding", "financial", "services", "bank",
-    "bancorp", "bancshares", "na", "usa", "us", "america", "north", "international", "of", "and",
-    "health", "healthcare", "motor", "motors", "electric", "worldwide", "enterprises", "com",
-    "laboratories", "inc", "llc", "corp", "corporation", "co", "plc",
+    "company", "companies", "group", "holdings", "holding", "na", "usa", "us", "america", "north",
+    "international", "worldwide", "enterprises", "com", "inc", "llc", "corp", "corporation", "co",
+    "plc", "of", "and",
 ];
 
 static CURATED_INDEX: LazyLock<HashMap<String, (&'static str, &'static str)>> =
@@ -1153,10 +1175,77 @@ mod tests {
             Some(BIG.into())
         );
         assert_eq!(core_key("The Boeing Company"), core_key("Boeing"));
-        assert_eq!(core_key("Capital One Financial Corp."), "capitalone");
+        assert_eq!(core_key("Goldman Sachs Group, Inc."), "goldmansachs");
         assert_eq!(core_key("Bank of America"), "bank");
         assert_ne!(core_key("Nimbus Labs"), core_key("Nimbus"));
+        assert_ne!(core_key("Apple Bank"), core_key("Apple"));
         assert_eq!(canonical_id("unicorn", is_company_type), None);
+    }
+
+    /// Live dogfooding tagged Apple Bank as Big Tech: "Bank" was corporate filler, so "Apple
+    /// Bank" was read as "Apple". Line-of-business words now count, and the curated names that
+    /// carry one list it.
+    #[test]
+    fn business_words_are_not_corporate_filler() {
+        assert_eq!(curated_company_tag("Apple Bank"), None);
+        assert!(curated_company_tag("Apple").is_some());
+        assert!(curated_company_tag("Apple Inc.").is_some());
+        for name in [
+            "Apple Bank for Savings",
+            "Fidelity Bank",
+            "Ford Health",
+            "Tesla Financial",
+        ] {
+            assert_eq!(curated_company_tag(name), None, "{name}");
+        }
+
+        // Every name that matched only through a dropped word is still matched.
+        let kept = [
+            ("Oracle", BIG, "b2b_saas"),
+            ("Oracle Corporation", BIG, "b2b_saas"),
+            ("Oracle Health", BIG, "healthcare_biotech"),
+            ("Cerner Corporation", BIG, "healthcare_biotech"),
+            ("Tesla Motors", BIG, "manufacturing_industrial"),
+            ("General Electric Company", F500, "aerospace"),
+            ("Ford Motor", F500, "manufacturing_industrial"),
+            ("General Motors Company", F500, "manufacturing_industrial"),
+            ("GM Financial", F500, "banking_fintech"),
+            ("Capital One Financial Corporation", F500, "banking_fintech"),
+            ("Capital One Bank (USA), N.A.", F500, "banking_fintech"),
+            ("JPMorgan Chase Bank, N.A.", F500, "banking_fintech"),
+            ("Wells Fargo Bank", F500, "banking_fintech"),
+            ("Goldman Sachs Bank USA", F500, "banking_fintech"),
+            ("Discover Financial", F500, "banking_fintech"),
+            ("Discover Bank", F500, "banking_fintech"),
+            ("U.S. Bancorp", F500, "banking_fintech"),
+            ("Commerce Bank", F500, "banking_fintech"),
+            ("Commerce Bancshares, Inc.", F500, "banking_fintech"),
+            ("UMB Bank", F500, "banking_fintech"),
+            ("UMB Financial Corporation", F500, "banking_fintech"),
+            ("PNC Bank", F500, "banking_fintech"),
+            ("PNC Financial Services Group", F500, "banking_fintech"),
+            ("Stifel Financial Corp.", F500, "banking_fintech"),
+            ("CNA Financial", F500, "insurance"),
+            ("BJC HealthCare", F500, "healthcare_biotech"),
+            ("Bayer HealthCare", F500, "healthcare_biotech"),
+            ("Abbott Laboratories", F500, "healthcare_biotech"),
+            ("Emerson Electric Co.", F500, "manufacturing_industrial"),
+        ];
+        for (name, ty, ind) in kept {
+            assert_eq!(curated_company_tag(name), Some((ty, ind)), "{name}");
+        }
+        // Instana is IBM's, but it is left to Decision-1 rather than curated as Big Tech.
+        assert_eq!(curated_company_tag("Instana"), None);
+
+        assert_eq!(
+            industry_description("energy_utilities"),
+            Some("Energy, oil and gas, utilities, climate infrastructure.")
+        );
+        assert!(company_type_description(" startup ").is_some());
+        for id in ["other", "", "bogus"] {
+            assert_eq!(industry_description(id), None, "{id}");
+            assert_eq!(company_type_description(id), None, "{id}");
+        }
     }
 
     #[test]
