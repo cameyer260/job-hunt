@@ -10,6 +10,8 @@ use job_hunt::config::{AiOverrides, AiStageConfig, Config, HttpConfig};
 use job_hunt::health;
 use job_hunt::http::HttpClient;
 use job_hunt::models::{Application, OutreachLead, Posting, RunReport, SourceResult};
+use job_hunt::settings::UserSettings;
+use job_hunt::sources::targets;
 use job_hunt::storage;
 use job_hunt::storage::merge::{compute_posting_deltas, merge_postings};
 use job_hunt::web::{build_router, AppState};
@@ -692,7 +694,7 @@ async fn ui_renders_run_deltas_errors_and_warnings() {
         "${renderSampleClosed(r.deltas)}",
         "Closed by source:",
         "Sample closed",
-        // Errors and warnings are both listed per run, and anomalies stay pinned in the banner.
+        // Errors and warnings are both listed per run, and anomalies stay pinned in Diagnostics.
         "Errors (${errors.length})",
         "Warnings (${warnings.length})",
         "startsWith(\"ANOMALY WARNING\")",
@@ -722,4 +724,808 @@ async fn prepare_rechecks_approval_and_preserves_drafts() {
     app.ok("PATCH","/api/outreach/l1",Some(json!({"status":"go"}))).await;
     assert_eq!(app.ok("POST",brief,options).await["skipped"],true);
     assert_eq!(app.runner.calls.lock().unwrap().len(),1);
+}
+// ---------------------------------------------------------------- dashboard layout
+
+#[tokio::test]
+async fn ui_moves_the_run_log_into_settings_with_no_top_banners() {
+    let app = app();
+    let req = Request::builder().uri("/").body(Body::empty()).unwrap();
+    let (status, body) = app.send(req).await;
+    assert_eq!(status, StatusCode::OK);
+    let html = String::from_utf8(body).unwrap();
+
+    for gone in [
+        "health-banners",
+        "id=\"health-pill\"",
+        "id=\"health\"",
+        "class=\"banner",
+    ] {
+        assert!(!html.contains(gone), "ui.html still has {gone:?}");
+    }
+
+    // The header holds only the title, counts, the refresh time and the reload button.
+    let header = &html[html.find("<header>").unwrap()..html.find("</header>").unwrap()];
+    for needle in [
+        "<h1>job-hunt</h1>",
+        "id=\"counts\"",
+        "id=\"last-refreshed\"",
+        "id=\"reload\"",
+    ] {
+        assert!(header.contains(needle), "header is missing {needle:?}");
+    }
+    assert_eq!(header.matches("<button").count(), 1, "{header}");
+    assert!(html.contains("\"No scans yet\""));
+
+    // Four tabs, and the run history sits in a collapsed details block inside Settings.
+    for tab in ["postings", "outreach", "applications", "settings"] {
+        assert!(
+            html.contains(&format!("data-tab=\"{tab}\"")),
+            "missing tab {tab}"
+        );
+    }
+    let settings_start = html.find("<section id=\"tab-settings\"").unwrap();
+    let settings_end = settings_start + html[settings_start..].find("</section>").unwrap();
+    let settings = &html[settings_start..settings_end];
+    let diag = settings
+        .find("<details id=\"diag\"")
+        .expect("diagnostics details");
+    let runs = settings
+        .find("id=\"runs\"")
+        .expect("#runs inside the Settings tab");
+    assert!(diag < runs);
+    assert!(
+        !settings[diag..diag + 40].contains(" open"),
+        "collapsed by default"
+    );
+    assert!(settings.contains("Run Log &amp; Diagnostics"));
+    assert_eq!(html.matches("id=\"runs\"").count(), 1);
+
+    for needle in [
+        // New endpoints.
+        "/api/settings",
+        "/api/company-override",
+        "/api/targets",
+        // Postings filters and grouping.
+        "Search company, title, location, industry…",
+        "Regional (STL + KC + CHI)",
+        "\"stl\", \"kc\", \"chicago\"",
+        "data-loc-preset",
+        "data-type-arrow",
+        "data-ind-only",
+        "data-expand",
+        "p.applied_match_level",
+        "p.company_applied",
+        "p.location_tags",
+        "settings.hide_applied_companies",
+        "settings.dedupe_level",
+        "Co-op / Unspecified",
+        // Outreach channels and the modal's channel picker.
+        "Startup Outreach",
+        "Company Outreach",
+        "<select name=\"channel\">",
+        "Company (Regional / F500)",
+        // Settings cards.
+        "Duplicates &amp; grouping",
+        "Decision-1 model &amp; role tracks",
+        "Company tag overrides",
+        "Target company watchlist",
+        "+ Add Company",
+    ] {
+        assert!(html.contains(needle), "ui.html is missing {needle:?}");
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+#[tokio::test]
+async fn settings_get_and_patch_persist_and_reject_bad_values() {
+    let app = app();
+    let body = app.get("/api/settings").await;
+    let s = &body["settings"];
+    assert_eq!(s["dedupe_level"], 4);
+    assert_eq!(s["applied_match_level"], 2);
+    assert_eq!(s["hide_applied_companies"], false);
+    assert_eq!(s["use_decision_dedupe"], true);
+    assert_eq!(s["decision_model"], "google/gemini-decision-2");
+    assert_eq!(
+        s["enabled_tracks"],
+        json!(["swe", "fde", "cloud_devops", "cybersecurity"])
+    );
+
+    let c = &body["catalogs"];
+    assert_eq!(c["company_types"].as_array().unwrap().len(), 6);
+    assert_eq!(c["company_types"][0]["id"], "fortune_500_enterprise");
+    assert_eq!(c["company_types"][0]["label"], "Fortune 500 Non-Tech");
+    assert_eq!(c["industries"].as_array().unwrap().len(), 15);
+    assert_eq!(c["industries"][2]["label"], "Banking / Fintech");
+    let tracks = c["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 7);
+    assert_eq!(
+        tracks[1],
+        json!({"id": "fde", "label": "Forward Deployed", "default_enabled": true})
+    );
+    assert!(tracks
+        .iter()
+        .any(|t| t["id"] == "data_eng" && t["default_enabled"] == false));
+    let tags: Vec<&str> = c["location_tags"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tags,
+        ["stl", "kc", "chicago", "remote", "midwest", "bay_area", "nyc", "other_us"]
+    );
+    assert_eq!(c["location_tags"][5]["label"], "SF / Bay Area");
+    assert_eq!(c["dedupe_levels"].as_array().unwrap().len(), 4);
+    assert_eq!(
+        c["applied_match_levels"][1]["label"],
+        "Exact + multi-location"
+    );
+    assert_eq!(
+        c["decision_models"],
+        json!([
+            "google/gemini-decision-2",
+            "typesafe/jev-1.16",
+            "perplexity/pplx-decider-v1.3",
+            "openai/gpt-6-luna-decisions"
+        ])
+    );
+    assert!(c["ats"].as_array().unwrap().contains(&json!("workday")));
+    assert!(
+        !app.data.join("settings.json").exists(),
+        "reading settings does not write"
+    );
+
+    let saved = app
+        .ok(
+            "PATCH",
+            "/api/settings",
+            Some(json!({
+                "dedupe_level": 2,
+                "applied_match_level": 3,
+                "hide_applied_companies": true,
+                "use_decision_dedupe": false,
+                "decision_model": " typesafe/jev-1.16 ",
+                "enabled_tracks": ["SWE", "cloud", "data_eng"],
+                "default_locations": ["stl", "remote"],
+                "default_company_types": ["Big Tech AI Quant"]
+            })),
+        )
+        .await;
+    let s = &saved["settings"];
+    assert_eq!(s["dedupe_level"], 2);
+    assert_eq!(s["applied_match_level"], 3);
+    assert_eq!(s["hide_applied_companies"], true);
+    assert_eq!(s["use_decision_dedupe"], false);
+    assert_eq!(s["decision_model"], "typesafe/jev-1.16");
+    assert_eq!(
+        s["enabled_tracks"],
+        json!(["swe", "cloud_devops", "data_eng"])
+    );
+    assert_eq!(s["default_company_types"], json!(["big_tech_ai_quant"]));
+    assert!(saved["catalogs"]["company_types"].is_array());
+
+    let on_disk = UserSettings::load(&app.data).unwrap();
+    assert_eq!(serde_json::to_value(&on_disk).unwrap(), saved["settings"]);
+    assert_eq!(
+        app.get("/api/settings").await["settings"],
+        saved["settings"]
+    );
+
+    // A partial patch leaves everything else alone.
+    let partial = app
+        .ok("PATCH", "/api/settings", Some(json!({ "dedupe_level": 4 })))
+        .await;
+    assert_eq!(partial["settings"]["dedupe_level"], 4);
+    assert_eq!(partial["settings"]["applied_match_level"], 3);
+
+    let before = fs::read(app.data.join("settings.json")).unwrap();
+    for bad in [
+        json!({ "dedupe_level": 5 }),
+        json!({ "dedupe_level": 0, "hide_applied_companies": false }),
+        json!({ "applied_match_level": 9 }),
+        json!({ "applied_match_level": 300 }),
+        json!({ "dedupe_level": -1 }),
+        json!({ "hide_applied_companies": "yes" }),
+        json!({ "enabled_tracks": ["astronaut"] }),
+        json!({ "company_overrides": { "Acme": { "company_type": "unicorn" } } }),
+    ] {
+        let (status, err) = app
+            .request_json("PATCH", "/api/settings", Some(bad.clone()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {err}");
+        assert!(err["error"].is_string(), "{err}");
+    }
+    let (_, err) = app
+        .request_json("PATCH", "/api/settings", Some(json!({ "dedupe_level": 7 })))
+        .await;
+    assert!(
+        err["error"].as_str().unwrap().contains("between 1 and 4"),
+        "{err}"
+    );
+    assert_eq!(
+        fs::read(app.data.join("settings.json")).unwrap(),
+        before,
+        "rejected patches change nothing"
+    );
+
+    // A corrupt file is reported, never silently replaced.
+    fs::write(app.data.join("settings.json"), "{not json").unwrap();
+    let (status, err) = app.request_json("GET", "/api/settings", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        err["error"].as_str().unwrap().contains("settings.json"),
+        "{err}"
+    );
+    let (status, _) = app
+        .request_json("PATCH", "/api/settings", Some(json!({ "dedupe_level": 1 })))
+        .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        fs::read_to_string(app.data.join("settings.json")).unwrap(),
+        "{not json"
+    );
+}
+
+fn posting(id: &str, company: &str, title: &str, locations: &str) -> Posting {
+    Posting {
+        id: id.into(),
+        company: company.into(),
+        title: title.into(),
+        locations: locations.into(),
+        url: format!("https://boards.greenhouse.io/x/jobs/{id}"),
+        ..Default::default()
+    }
+}
+
+fn by_id<'a>(list: &'a Value, id: &str) -> &'a Value {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap_or_else(|| panic!("no posting {id} in {list}"))
+}
+
+#[tokio::test]
+async fn company_override_shows_in_postings_without_a_rescan() {
+    let app = app();
+    let tagged = |id: &str, company: &str| Posting {
+        company_type: "startup".into(),
+        industry: "b2b_saas".into(),
+        ..posting(id, company, "Software Engineer Intern", "Austin, TX")
+    };
+    storage::write_postings(
+        &app.data,
+        &[
+            tagged("i1", "Initech"),
+            tagged("i2", "Initech, Inc."),
+            tagged("g1", "Globex"),
+        ],
+    )
+    .unwrap();
+    let csv_before = fs::read(app.data.join(storage::POSTINGS_FILE)).unwrap();
+
+    let list = app.get("/api/postings").await;
+    assert_eq!(by_id(&list, "i1")["company_type"], "startup");
+
+    let res = app
+        .ok(
+            "PATCH",
+            "/api/company-override",
+            Some(json!({ "company": "Initech", "company_type": "Big Tech AI Quant", "industry": "defense" })),
+        )
+        .await;
+    assert_eq!(
+        res["settings"]["company_overrides"],
+        json!({ "Initech": { "company_type": "big_tech_ai_quant", "industry": "defense" } })
+    );
+    let list = app.get("/api/postings").await;
+    for id in ["i1", "i2"] {
+        assert_eq!(
+            by_id(&list, id)["company_type"],
+            "big_tech_ai_quant",
+            "{id}"
+        );
+        assert_eq!(by_id(&list, id)["industry"], "defense", "{id}");
+    }
+    assert_eq!(
+        by_id(&list, "g1")["company_type"],
+        "startup",
+        "other companies untouched"
+    );
+    assert_eq!(
+        fs::read(app.data.join(storage::POSTINGS_FILE)).unwrap(),
+        csv_before,
+        "overrides apply when listing, not by rewriting postings.csv"
+    );
+
+    // Another spelling merges into one entry; an absent field stays, null clears.
+    let res = app
+        .ok(
+            "PATCH",
+            "/api/company-override",
+            Some(json!({ "company": "INITECH, INC.", "industry": null })),
+        )
+        .await;
+    assert_eq!(
+        res["settings"]["company_overrides"],
+        json!({ "INITECH, INC.": { "company_type": "big_tech_ai_quant" } })
+    );
+    let list = app.get("/api/postings").await;
+    assert_eq!(by_id(&list, "i1")["company_type"], "big_tech_ai_quant");
+    assert_eq!(
+        by_id(&list, "i1")["industry"],
+        "b2b_saas",
+        "back to the row's own tag"
+    );
+
+    // Clearing the last field removes the override.
+    let res = app
+        .ok(
+            "PATCH",
+            "/api/company-override",
+            Some(json!({ "company": "Initech", "company_type": "" })),
+        )
+        .await;
+    assert_eq!(res["settings"]["company_overrides"], json!({}));
+    assert_eq!(
+        by_id(&app.get("/api/postings").await, "i1")["company_type"],
+        "startup"
+    );
+    assert_eq!(
+        UserSettings::load(&app.data)
+            .unwrap()
+            .company_overrides
+            .len(),
+        0
+    );
+
+    for bad in [
+        json!({ "company": "Initech", "company_type": "unicorn" }),
+        json!({ "company": "Initech", "industry": "space_pirates" }),
+        json!({ "company": "  ", "company_type": "startup" }),
+        json!({ "company": "Initech" }),
+    ] {
+        let (status, err) = app
+            .request_json("PATCH", "/api/company-override", Some(bad.clone()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} -> {err}");
+    }
+}
+
+#[tokio::test]
+async fn postings_carry_location_tags_and_applied_matches() {
+    let app = app();
+    storage::write_postings(
+        &app.data,
+        &[
+            posting("exact", "Acme", "Software Engineer Intern", "St. Louis, MO"),
+            posting(
+                "moved",
+                "Acme",
+                "Software Engineer Intern - Chicago",
+                "Chicago, IL",
+            ),
+            posting(
+                "other",
+                "Acme",
+                "Security Analyst Intern",
+                "Kansas City, MO",
+            ),
+            Posting {
+                remote: true,
+                ..posting("fresh", "Globex", "Backend Intern", "Remote")
+            },
+        ],
+    )
+    .unwrap();
+    storage::write_applications(
+        &app.data,
+        &[
+            Application {
+                company: "Acme".into(),
+                role: "Software Engineer Intern".into(),
+                location: "St. Louis, MO".into(),
+                date_applied: "2026-10-01".into(),
+                current_status: "Applied".into(),
+                job_url: "https://boards.greenhouse.io/x/jobs/exact".into(),
+                ..Default::default()
+            },
+            Application {
+                company: "Acme, Inc.".into(),
+                role: "Product Design Intern".into(),
+                date_applied: "2026-11-15".into(),
+                current_status: "Rejected".into(),
+                ..Default::default()
+            },
+        ],
+    )
+    .unwrap();
+
+    let list = app.get("/api/postings").await;
+    let ids: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        ["exact", "moved", "other", "fresh"],
+        "file order is kept"
+    );
+
+    // Every postings.csv column is still at the top level.
+    let exact = by_id(&list, "exact");
+    for field in [
+        "id",
+        "company",
+        "title",
+        "role_tier",
+        "role_track",
+        "locations",
+        "location_rank",
+        "remote",
+        "seasons",
+        "posted",
+        "updated",
+        "sources",
+        "url",
+        "ats",
+        "status",
+        "first_seen",
+        "notes",
+        "company_type",
+        "industry",
+    ] {
+        assert!(exact.get(field).is_some(), "missing {field} in {exact}");
+    }
+
+    assert_eq!(exact["location_tags"], json!(["stl", "midwest"]));
+    assert_eq!(
+        by_id(&list, "moved")["location_tags"],
+        json!(["chicago", "midwest"])
+    );
+    assert_eq!(
+        by_id(&list, "other")["location_tags"],
+        json!(["kc", "midwest"])
+    );
+    assert_eq!(by_id(&list, "fresh")["location_tags"], json!(["remote"]));
+
+    assert_eq!(exact["applied_match_level"], 1);
+    assert_eq!(by_id(&list, "moved")["applied_match_level"], 2);
+    assert_eq!(by_id(&list, "other")["applied_match_level"], 4);
+    assert_eq!(by_id(&list, "fresh")["applied_match_level"], Value::Null);
+
+    let applied_at_acme = json!([
+        { "role": "Product Design Intern", "status": "Rejected", "date_applied": "2026-11-15" },
+        { "role": "Software Engineer Intern", "status": "Applied", "date_applied": "2026-10-01" },
+    ]);
+    for id in ["exact", "moved", "other"] {
+        assert_eq!(by_id(&list, id)["company_applied"], applied_at_acme, "{id}");
+    }
+    assert_eq!(by_id(&list, "fresh")["company_applied"], json!([]));
+
+    // Grouping keys: one company key per company; a city in the title is not a new role.
+    assert_eq!(exact["company_key"], by_id(&list, "other")["company_key"]);
+    assert_ne!(exact["company_key"], by_id(&list, "fresh")["company_key"]);
+    assert_ne!(exact["title_key"], by_id(&list, "other")["title_key"]);
+
+    // A broken applications.csv degrades to no matches instead of failing the list.
+    fs::write(
+        app.data.join(storage::APPLICATIONS_FILE),
+        "Company,Role\n\"unterminated",
+    )
+    .unwrap();
+    let list = app.get("/api/postings").await;
+    assert_eq!(list.as_array().unwrap().len(), 4);
+}
+
+// ---------------------------------------------------------------- targets watchlist
+
+#[tokio::test]
+async fn targets_round_trip_through_targets_json() {
+    let app = app();
+    let seed = targets::default_target_companies();
+    let list = app.get("/api/targets").await;
+    assert_eq!(list.as_array().unwrap().len(), seed.len());
+    assert_eq!(list[0]["index"], 0);
+    assert_eq!(list[0]["name"], seed[0].name.as_str());
+    assert_eq!(
+        targets::load_or_seed_targets(&app.data).unwrap(),
+        seed,
+        "seeded on first read"
+    );
+
+    // Blank type and industry are filled from what is known (Nike is curated).
+    let (status, nike) = app
+        .request_json(
+            "POST",
+            "/api/targets",
+            Some(json!({
+                "name": " Nike ",
+                "city": "Beaverton, OR",
+                "website": "nike.com",
+                "ats": "Workday",
+                "board": "nike.wd1.myworkdayjobs.com/nke"
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{nike}");
+    let index = seed.len();
+    assert_eq!(nike["index"], index);
+    assert_eq!(nike["name"], "Nike");
+    assert_eq!(nike["ats"], "workday");
+    assert_eq!(nike["company_type"], "fortune_500_enterprise");
+    assert_eq!(nike["industry"], "retail_consumer");
+    assert_eq!(nike["enabled"], true);
+
+    for (bad, expected) in [
+        (json!({ "name": "NIKE" }), StatusCode::CONFLICT),
+        (json!({ "name": "  " }), StatusCode::BAD_REQUEST),
+        (
+            json!({ "name": "Taleo Co", "ats": "taleo" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "name": "Odd Co", "company_type": "unicorn" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "name": "Odd Co", "enabled": "yes" }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, err) = app
+            .request_json("POST", "/api/targets", Some(bad.clone()))
+            .await;
+        assert_eq!(status, expected, "{bad} -> {err}");
+        assert!(err["error"].is_string());
+    }
+    assert_eq!(
+        targets::load_or_seed_targets(&app.data).unwrap().len(),
+        seed.len() + 1
+    );
+
+    let url = format!("/api/targets/{index}?name=Nike");
+    let patched = app
+        .ok(
+            "PATCH",
+            &url,
+            Some(json!({ "enabled": false, "city": " Berkeley, MO ", "company_type": "it_consulting" })),
+        )
+        .await;
+    assert_eq!(patched["index"], index);
+    assert_eq!(patched["enabled"], false);
+    assert_eq!(patched["city"], "Berkeley, MO");
+    assert_eq!(patched["company_type"], "it_consulting");
+    assert_eq!(patched["industry"], "retail_consumer", "unchanged");
+    let saved = &targets::load_or_seed_targets(&app.data).unwrap()[index];
+    assert!(!saved.enabled);
+    assert_eq!(saved.city, "Berkeley, MO");
+    assert_eq!(saved.board, "nike.wd1.myworkdayjobs.com/nke");
+
+    let taken = seed[1].name.to_uppercase();
+    for (uri, body, expected) in [
+        (
+            format!("/api/targets/{index}?name=Centene"),
+            json!({ "enabled": true }),
+            StatusCode::CONFLICT,
+        ),
+        (
+            format!("/api/targets/{index}"),
+            json!({ "name": taken }),
+            StatusCode::CONFLICT,
+        ),
+        (
+            format!("/api/targets/{index}"),
+            json!({ "name": " " }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!("/api/targets/{index}"),
+            json!({ "ats": "taleo" }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "/api/targets/999".to_string(),
+            json!({ "enabled": true }),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/api/targets/abc".to_string(),
+            json!({ "enabled": true }),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, err) = app.request_json("PATCH", &uri, Some(body.clone())).await;
+        assert_eq!(status, expected, "PATCH {uri} {body} -> {err}");
+    }
+
+    // Renaming to its own name in another case is fine.
+    let renamed = app
+        .ok(
+            "PATCH",
+            &format!("/api/targets/{index}"),
+            Some(json!({ "name": "NIKE" })),
+        )
+        .await;
+    assert_eq!(renamed["name"], "NIKE");
+
+    let (status, _) = app
+        .request_json(
+            "DELETE",
+            &format!("/api/targets/{index}?name=Mastercard"),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "stale index is refused");
+    let remaining = app
+        .ok("DELETE", &format!("/api/targets/{index}?name=nike"), None)
+        .await;
+    assert_eq!(remaining.as_array().unwrap().len(), seed.len());
+    assert!(remaining
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["name"] != "NIKE"));
+    assert_eq!(targets::load_or_seed_targets(&app.data).unwrap(), seed);
+    let (status, _) = app.request_json("DELETE", "/api/targets/999", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Watchlist tags reach postings at once.
+    let (status, _) = app
+        .request_json(
+            "POST",
+            "/api/targets",
+            Some(json!({ "name": "Initrode Labs", "company_type": "startup", "industry": "cybersecurity" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    storage::write_postings(
+        &app.data,
+        &[posting(
+            "t1",
+            "Initrode Labs",
+            "Security Engineer Intern",
+            "St. Louis, MO",
+        )],
+    )
+    .unwrap();
+    let list = app.get("/api/postings").await;
+    assert_eq!(list[0]["company_type"], "startup");
+    assert_eq!(list[0]["industry"], "cybersecurity");
+
+    // A corrupt targets.json is a clean 500 for the watchlist and never overwritten; postings
+    // still load.
+    let path = targets::targets_path(&app.data);
+    fs::write(&path, "[{oops").unwrap();
+    for (method, uri, body) in [
+        ("GET", "/api/targets", None),
+        ("POST", "/api/targets", Some(json!({ "name": "New Co" }))),
+        ("PATCH", "/api/targets/0", Some(json!({ "enabled": false }))),
+        ("DELETE", "/api/targets/0", None),
+    ] {
+        let (status, err) = app.request_json(method, uri, body).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{method} {uri}");
+        assert!(
+            err["error"].as_str().unwrap().contains("targets.json"),
+            "{err}"
+        );
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), "[{oops");
+    assert_eq!(app.get("/api/postings").await.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn postings_list_never_writes_targets_json() {
+    let app = app();
+    storage::write_postings(
+        &app.data,
+        &[posting(
+            "b1",
+            "Boeing",
+            "Software Engineer Intern",
+            "St. Louis, MO",
+        )],
+    )
+    .unwrap();
+    let list = app.get("/api/postings").await;
+    assert_eq!(list[0]["company_type"], "fortune_500_enterprise");
+    assert!(!targets::targets_path(&app.data).exists());
+}
+
+// ---------------------------------------------------------------- outreach channels
+
+#[tokio::test]
+async fn outreach_channel_is_set_on_create_listed_and_editable() {
+    let app = app();
+    storage::write_outreach(
+        &app.data,
+        &[OutreachLead {
+            id: "old".into(),
+            company: "Legacy Startup".into(),
+            channel: String::new(),
+            ..Default::default()
+        }],
+    )
+    .unwrap();
+
+    let (status, company) = app
+        .request_json(
+            "POST",
+            "/api/outreach",
+            Some(json!({ "company": "Boeing", "city": "St. Louis, MO", "channel": "Company" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{company}");
+    assert_eq!(company["channel"], "company");
+
+    let (status, startup) = app
+        .request_json(
+            "POST",
+            "/api/outreach",
+            Some(json!({ "company": "Tiny Startup" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(startup["channel"], "startup");
+
+    let (status, err) = app
+        .request_json(
+            "POST",
+            "/api/outreach",
+            Some(json!({ "company": "Odd Co", "channel": "enterprise" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(err["error"].as_str().unwrap().contains("channel"), "{err}");
+
+    let list = app.get("/api/outreach").await;
+    let channel_of = |list: &Value, company: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["company"] == company)
+            .unwrap()["channel"]
+            .clone()
+    };
+    assert_eq!(list.as_array().unwrap().len(), 3);
+    assert_eq!(channel_of(&list, "Boeing"), "company");
+    assert_eq!(channel_of(&list, "Tiny Startup"), "startup");
+    assert_eq!(
+        channel_of(&list, "Legacy Startup"),
+        "startup",
+        "blank reads as startup"
+    );
+
+    let saved = storage::read_outreach(&app.data).unwrap();
+    assert!(saved
+        .iter()
+        .any(|l| l.company == "Boeing" && l.is_company_channel()));
+
+    let id = startup["id"].as_str().unwrap();
+    let moved = app
+        .ok(
+            "PATCH",
+            &format!("/api/outreach/{id}"),
+            Some(json!({ "channel": "company" })),
+        )
+        .await;
+    assert_eq!(moved["channel"], "company");
+    let (status, _) = app
+        .request_json(
+            "PATCH",
+            &format!("/api/outreach/{id}"),
+            Some(json!({ "channel": "x" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        channel_of(&app.get("/api/outreach").await, "Tiny Startup"),
+        "company"
+    );
 }
