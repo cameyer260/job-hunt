@@ -1,14 +1,38 @@
 //! JSON REST API for the local UI. Every handler reads and writes the files in `data_dir`
 //! directly, so there is no in-memory state to drift from disk.
+//!
+//! | Route | Methods | File(s) |
+//! |---|---|---|
+//! | `/api/postings` | GET | `postings.csv`, plus computed tags and applied matches |
+//! | `/api/postings/:id` | PATCH | `postings.csv` (and `applications.csv` on `applied`) |
+//! | `/api/outreach`, `/api/outreach/:id` | GET, POST, PATCH | `outreach.csv` |
+//! | `/api/outreach/:id/enrich`, `/api/outreach/:id/brief` | POST | `outreach.csv`, briefs |
+//! | `/api/briefs/:slug` | GET, PUT | `outreach/<slug>.md` |
+//! | `/api/applications`, `/api/applications/:index` | GET, PATCH | `applications.csv` |
+//! | `/api/import-simplify` | POST | `applications.csv`, `postings.csv` |
+//! | `/api/settings` | GET, PATCH | `settings.json` |
+//! | `/api/company-override` | PATCH | `settings.json` (`company_overrides`) |
+//! | `/api/targets`, `/api/targets/:index` | GET, POST, PATCH, DELETE | `targets.json` |
+//! | `/api/health` | GET | the run log |
+//!
+//! Errors are JSON `{"error": "..."}` with a 4xx or 5xx status.
 
-use crate::models::{Application, OutreachLead, Posting, RunReport, SourceStatus};
-use crate::pipeline::{filter, normalize, rank, simplify_import};
+use crate::models::{
+    normalize_outreach_channel, Application, OutreachLead, Posting, RunReport, SourceStatus,
+    CHANNEL_COMPANY, CHANNEL_STARTUP,
+};
+use crate::pipeline::filter::RoleTrack;
+use crate::pipeline::{company_tags, dedupe, filter, normalize, rank, simplify_import};
+use crate::settings::{CompanyOverride, UserSettings, UserSettingsPatch, MAX_LEVEL, MIN_LEVEL};
+use crate::sources::ats::SUPPORTED_ATS;
+use crate::sources::targets::{self, TargetCompany};
 use crate::web::AppState;
 use crate::{brief, contacts, health, storage};
 use axum::{
     body::Bytes,
     extract::{
-        rejection::JsonRejection, DefaultBodyLimit, FromRequest, Multipart, Path, Request, State,
+        rejection::JsonRejection, DefaultBodyLimit, FromRequest, Multipart, Path, Query, Request,
+        State,
     },
     http::{header, HeaderMap, Method, StatusCode, Uri},
     middleware::{self, Next},
@@ -16,8 +40,9 @@ use axum::{
     routing::{get, patch, post},
     Json, Router,
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -98,6 +123,15 @@ impl From<JsonRejection> for ApiError {
     }
 }
 
+/// Like `From<JsonRejection>`, but JSON of the wrong shape (a level of 300 or -1, a string
+/// where a bool belongs) is a 400 Bad Request rather than axum's 422.
+fn json_body_error(e: JsonRejection) -> ApiError {
+    match e {
+        JsonRejection::JsonDataError(err) => ApiError::bad_request(err.body_text()),
+        other => other.into(),
+    }
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.status, Json(json!({ "error": self.message }))).into_response()
@@ -121,6 +155,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(import_simplify).layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
         )
         .route("/api/health", get(get_health))
+        .route("/api/settings", get(get_settings).patch(patch_settings))
+        .route("/api/company-override", patch(patch_company_override))
+        .route("/api/targets", get(list_targets).post(create_target))
+        .route(
+            "/api/targets/:index",
+            patch(patch_target).delete(delete_target),
+        )
         .fallback(|uri: Uri| async move {
             ApiError::not_found(format!("No such route: {}", uri.path()))
         })
@@ -184,8 +225,38 @@ fn is_unreviewed_status(status: &str) -> bool {
     matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
-async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<Posting>> {
-    let mut postings = storage::read_postings(&state.config.data_dir())?;
+/// One row of `GET /api/postings`: every `postings.csv` column at the top level, as before,
+/// plus fields computed on each request.
+#[derive(Debug, Serialize)]
+struct PostingView {
+    #[serde(flatten)]
+    posting: Posting,
+    /// Region tags from [`rank::posting_location_tags`], e.g. `["stl", "midwest", "remote"]`.
+    location_tags: Vec<&'static str>,
+    /// How closely the posting matches an application in `applications.csv`, from 1 (the
+    /// exact posting) to 4 (any role at the company; see [`dedupe::applied_match_levels`]).
+    /// `null` when it matches none.
+    applied_match_level: Option<u8>,
+    /// Every application at this company, newest first: `{role, status, date_applied}`.
+    company_applied: Vec<dedupe::AppliedSummary>,
+    /// Grouping keys for the UI: [`company_tags::company_key`] of the company, and
+    /// [`normalize::title_match_key`] of the title (the same role in several cities shares it).
+    company_key: String,
+    title_key: String,
+}
+
+/// `postings.csv` in file order (the scan's freshness, role, season order), with company tags
+/// re-applied from `settings.json` overrides, the watchlist, the curated table and the tag cache,
+/// so an override made in the UI shows at once, without a rescan.
+async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<PostingView>> {
+    let data_dir = state.config.data_dir();
+    let mut postings = storage::read_postings(&data_dir)?;
+    // A broken applications.csv must not take the postings list down with it; the
+    // Applications tab reports the error.
+    let apps = storage::read_applications(&data_dir).unwrap_or_else(|e| {
+        tracing::warn!("{e:#}; postings are listed without applied matches");
+        Vec::new()
+    });
     if state.config.filters.us_only {
         postings.retain(|p| !is_unreviewed_status(&p.status) || filter::passes_us_location(&p.locations));
     }
@@ -194,7 +265,50 @@ async fn list_postings(State(state): AppStateRef) -> ApiResult<Vec<Posting>> {
             p.role_track = filter::infer_role_track(&p.title).as_str().to_string();
         }
     }
-    Ok(Json(postings))
+    let settings = UserSettings::load_or_default(&data_dir);
+    company_tags::apply_cached_and_override_tags(
+        &mut postings,
+        &settings,
+        &watchlist_tags(&data_dir),
+        &data_dir,
+    );
+
+    let levels = dedupe::applied_match_levels(&postings, &apps);
+    let applied_by_company = dedupe::applied_roles_by_company(&apps);
+    let rows = postings
+        .into_iter()
+        .zip(levels)
+        .map(|(posting, applied_match_level)| PostingView {
+            location_tags: rank::posting_location_tags(&posting.locations, posting.remote),
+            applied_match_level,
+            company_applied: applied_by_company
+                .get(&normalize::company_match_key(&posting.company))
+                .cloned()
+                .unwrap_or_default(),
+            company_key: company_tags::company_key(&posting.company),
+            title_key: normalize::title_match_key(&posting.company, &posting.title),
+            posting,
+        })
+        .collect();
+    Ok(Json(rows))
+}
+
+/// `name -> (company_type, industry)` for every watchlist entry. Never writes: before
+/// `targets.json` exists the seed list is used as is, and a file that does not parse is
+/// skipped with a warning.
+fn watchlist_tags(data_dir: &std::path::Path) -> HashMap<String, (String, String)> {
+    let watchlist = if targets::targets_path(data_dir).exists() {
+        targets::load_or_seed_targets(data_dir).unwrap_or_else(|e| {
+            tracing::warn!("{e:#}; ignoring watchlist company tags");
+            Vec::new()
+        })
+    } else {
+        targets::default_target_companies()
+    };
+    watchlist
+        .into_iter()
+        .map(|t| (t.name, (t.company_type, t.industry)))
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
@@ -283,12 +397,28 @@ fn same_application(app: &Application, posting: &Posting) -> bool {
 
 // ---------------------------------------------------------------- outreach
 
+/// Every lead, each with a `channel` of `startup` or `company` (blank reads as `startup`).
 async fn list_outreach(State(state): AppStateRef) -> ApiResult<Vec<OutreachLead>> {
     let mut leads = storage::read_outreach(&state.config.data_dir())?;
     if state.config.filters.us_only {
         leads.retain(|l| !is_unreviewed_status(&l.status) || filter::passes_us_location(&l.city));
     }
+    for lead in &mut leads {
+        lead.channel = normalize_outreach_channel(&lead.channel).to_string();
+    }
     Ok(Json(leads))
+}
+
+/// `startup` (also for blank) or `company`, in any case; anything else is a 400.
+fn validate_channel(raw: &str) -> Result<String, ApiError> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | CHANNEL_STARTUP => Ok(CHANNEL_STARTUP.to_string()),
+        CHANNEL_COMPANY => Ok(CHANNEL_COMPANY.to_string()),
+        _ => Err(ApiError::bad_request(format!(
+            "Invalid channel `{}` (expected `{CHANNEL_STARTUP}` or `{CHANNEL_COMPANY}`)",
+            raw.trim()
+        ))),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -322,6 +452,9 @@ struct CreateOutreach {
     brief_content: Option<String>,
     #[serde(default)]
     create_brief: bool,
+    /// `startup` (the default) or `company`.
+    #[serde(default)]
+    channel: Option<String>,
 }
 
 async fn create_outreach(
@@ -337,6 +470,7 @@ async fn create_outreach(
         Some(s) if !s.trim().is_empty() => validate_status(s, OUTREACH_STATUSES)?,
         _ => "drafted".to_string(),
     };
+    let channel = validate_channel(body.channel.as_deref().unwrap_or_default())?;
     let website = body.website.trim().to_string();
     let city = body.city.trim().to_string();
     let email = body.email.trim().to_string();
@@ -387,6 +521,7 @@ async fn create_outreach(
         sent_date,
         follow_up_date,
         notes: body.notes.trim().to_string(),
+        channel,
     };
 
     let data_dir = state.config.data_dir();
@@ -454,6 +589,8 @@ struct OutreachPatch {
     email: Option<String>,
     linkedin: Option<String>,
     x: Option<String>,
+    /// `startup` or `company`: moves the lead to the other outreach channel.
+    channel: Option<String>,
 }
 
 fn lead_not_found(id: &str) -> ApiError {
@@ -471,6 +608,7 @@ async fn patch_outreach(
         .as_deref()
         .map(|s| validate_status(s, OUTREACH_STATUSES))
         .transpose()?;
+    let channel = body.channel.as_deref().map(validate_channel).transpose()?;
 
     let data_dir = state.config.data_dir();
     let _guard = lock_data_writes(&data_dir).await?;
@@ -494,6 +632,7 @@ async fn patch_outreach(
     set(&mut lead.email, body.email);
     set(&mut lead.linkedin, body.linkedin);
     set(&mut lead.x, body.x);
+    set(&mut lead.channel, channel);
 
     let sync_brief = status.is_some() || sent_date_changed;
     if let Some(status) = status {
@@ -871,6 +1010,696 @@ async fn get_health(State(state): AppStateRef) -> Json<HealthResponse> {
         latest_warnings,
         latest_errors,
     })
+}
+
+// ---------------------------------------------------------------- settings
+
+/// Quick picks shown next to the Decision-1 model field. Any OpenRouter Decisions model
+/// name is accepted.
+const DECISION_MODEL_PRESETS: &[&str] = &[
+    "google/gemini-decision-2",
+    "typesafe/jev-1.16",
+    "perplexity/pplx-decider-v1.3",
+    "openai/gpt-6-luna-decisions",
+];
+
+/// One choice in a [`Catalogs`] list. `short` is a compact form for badges and buttons.
+#[derive(Debug, Clone, Serialize)]
+struct CatalogEntry {
+    id: &'static str,
+    label: &'static str,
+    short: &'static str,
+    description: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct TrackEntry {
+    id: &'static str,
+    label: &'static str,
+    /// Checked in a fresh `settings.json`.
+    default_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LevelEntry {
+    level: u8,
+    label: &'static str,
+    description: &'static str,
+}
+
+/// Everything the UI offers as a choice, with display labels, so it has one source of truth.
+#[derive(Debug, Clone, Serialize)]
+struct Catalogs {
+    company_types: Vec<CatalogEntry>,
+    industries: Vec<CatalogEntry>,
+    /// Every role track, in display order.
+    tracks: Vec<TrackEntry>,
+    /// Every tag `location_tags` on a posting can hold.
+    location_tags: Vec<CatalogEntry>,
+    /// Choices for `dedupe_level`.
+    dedupe_levels: Vec<LevelEntry>,
+    /// Choices for `applied_match_level`.
+    applied_match_levels: Vec<LevelEntry>,
+    decision_models: &'static [&'static str],
+    /// Valid `ats` values for a watchlist entry (blank means outreach-only).
+    ats: &'static [&'static str],
+}
+
+/// Body of `GET`/`PATCH /api/settings` and `PATCH /api/company-override`.
+#[derive(Debug, Clone, Serialize)]
+struct SettingsResponse {
+    settings: UserSettings,
+    catalogs: Catalogs,
+}
+
+/// `(label, short)` for a company type ID.
+fn company_type_label(id: &'static str) -> (&'static str, &'static str) {
+    match id {
+        "fortune_500_enterprise" => ("Fortune 500 Non-Tech", "F500 Non-Tech"),
+        "midsize_b2b_saas" => ("Mid-size B2B SaaS", "Mid-size SaaS"),
+        "it_consulting" => ("IT & Consulting", "IT & Consulting"),
+        "startup" => ("Startups", "Startup"),
+        "big_tech_ai_quant" => ("Big Tech / AI / Quant", "Big Tech / AI / Quant"),
+        "other" => ("Other", "Other"),
+        _ => (id, id),
+    }
+}
+
+fn industry_label(id: &'static str) -> &'static str {
+    match id {
+        "aerospace" => "Aerospace",
+        "defense" => "Defense",
+        "banking_fintech" => "Banking / Fintech",
+        "insurance" => "Insurance",
+        "healthcare_biotech" => "Healthcare / Biotech",
+        "retail_consumer" => "Retail / Consumer",
+        "manufacturing_industrial" => "Manufacturing / Industrial",
+        "energy_utilities" => "Energy / Utilities",
+        "telecom_hardware" => "Telecom / Hardware",
+        "b2b_saas" => "B2B SaaS",
+        "ai_devtools" => "AI / DevTools",
+        "cybersecurity" => "Cybersecurity",
+        "it_consulting" => "IT Consulting",
+        "gov_ed" => "Gov / Ed",
+        "other" => "Other",
+        _ => id,
+    }
+}
+
+fn track_label(track: RoleTrack) -> &'static str {
+    match track {
+        RoleTrack::Swe => "SWE",
+        RoleTrack::Fde => "Forward Deployed",
+        RoleTrack::CloudDevops => "Cloud / DevOps / SRE",
+        RoleTrack::Cybersecurity => "Cybersecurity",
+        RoleTrack::DataEng => "Data / Analytics Eng",
+        RoleTrack::Solutions => "Sales / Solutions",
+        RoleTrack::Enterprise => "Enterprise Systems",
+    }
+}
+
+/// `(label, short)` for a location tag.
+fn location_tag_label(id: &'static str) -> (&'static str, &'static str) {
+    match id {
+        "stl" => ("St. Louis", "STL"),
+        "kc" => ("Kansas City", "KC"),
+        "chicago" => ("Chicago", "CHI"),
+        "remote" => ("Remote", "Remote"),
+        "midwest" => ("Midwest", "Midwest"),
+        "bay_area" => ("SF / Bay Area", "Bay Area"),
+        "nyc" => ("New York", "NYC"),
+        "other_us" => ("Other US", "Other US"),
+        _ => (id, id),
+    }
+}
+
+fn catalogs() -> Catalogs {
+    let default_tracks = crate::settings::default_enabled_tracks();
+    let level = |level: u8, label, description| LevelEntry {
+        level,
+        label,
+        description,
+    };
+    Catalogs {
+        company_types: company_tags::COMPANY_TYPES
+            .iter()
+            .map(|&(id, description)| {
+                let (label, short) = company_type_label(id);
+                CatalogEntry {
+                    id,
+                    label,
+                    short,
+                    description,
+                }
+            })
+            .collect(),
+        industries: company_tags::INDUSTRIES
+            .iter()
+            .map(|&(id, description)| CatalogEntry {
+                id,
+                label: industry_label(id),
+                short: industry_label(id),
+                description,
+            })
+            .collect(),
+        tracks: RoleTrack::ALL
+            .iter()
+            .map(|&track| TrackEntry {
+                id: track.as_str(),
+                label: track_label(track),
+                default_enabled: default_tracks.iter().any(|t| t == track.as_str()),
+            })
+            .collect(),
+        location_tags: rank::LOCATION_TAGS
+            .iter()
+            .map(|&id| {
+                let (label, short) = location_tag_label(id);
+                CatalogEntry {
+                    id,
+                    label,
+                    short,
+                    description: "",
+                }
+            })
+            .collect(),
+        dedupe_levels: vec![
+            level(1, "Exact flat", "Every posting on its own row. Only the same posting listed by several feeds is merged."),
+            level(2, "Merge multi-location", "One row per role: the same title posted for several cities collapses into one row with a +N locations expander."),
+            level(3, "Group by company + track", "One row per company and role track (SWE, Cloud, ...), with a +N similar roles expander."),
+            level(4, "Group by company", "One row per company showing its newest open role, with a +N more roles expander."),
+        ],
+        applied_match_levels: vec![
+            level(1, "Exact", "Only the posting you applied to (same link, or same company and title) counts as applied."),
+            level(2, "Exact + multi-location", "Also the same role posted again for another location, requisition or season."),
+            level(3, "Same track + season", "Also any role in the same track and season at a company you applied to."),
+            level(4, "Any role at the company", "Every role at a company you applied to counts as applied."),
+        ],
+        decision_models: DECISION_MODEL_PRESETS,
+        ats: SUPPORTED_ATS,
+    }
+}
+
+fn settings_response(settings: UserSettings) -> SettingsResponse {
+    SettingsResponse {
+        settings,
+        catalogs: catalogs(),
+    }
+}
+
+/// A company type or industry ID in canonical form (`Big Tech AI Quant` and `big-tech_ai_quant`
+/// both give `big_tech_ai_quant`). Blank stays blank.
+fn canonical_tag(
+    raw: &str,
+    catalog: &[(&'static str, &'static str)],
+    what: &str,
+) -> Result<String, ApiError> {
+    let id = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+    if id.is_empty() || catalog.iter().any(|(known, _)| *known == id) {
+        return Ok(id);
+    }
+    let ids: Vec<&str> = catalog.iter().map(|(known, _)| *known).collect();
+    Err(ApiError::bad_request(format!(
+        "Unknown {what} `{}` (expected one of: {})",
+        raw.trim(),
+        ids.join(", ")
+    )))
+}
+
+fn canonical_company_type(raw: &str) -> Result<String, ApiError> {
+    canonical_tag(raw, &company_tags::COMPANY_TYPES, "company type")
+}
+
+fn canonical_industry(raw: &str) -> Result<String, ApiError> {
+    canonical_tag(raw, &company_tags::INDUSTRIES, "industry")
+}
+
+/// Track keys in canonical form (`cloud` gives `cloud_devops`); blanks are dropped.
+fn canonical_tracks(tracks: &[String]) -> Result<Vec<String>, ApiError> {
+    tracks
+        .iter()
+        .filter(|t| !t.trim().is_empty())
+        .map(|t| {
+            RoleTrack::from_key(t)
+                .map(|track| track.as_str().to_string())
+                .ok_or_else(|| {
+                    let known: Vec<&str> = RoleTrack::ALL.iter().map(|t| t.as_str()).collect();
+                    ApiError::bad_request(format!(
+                        "Unknown role track `{}` (expected one of: {})",
+                        t.trim(),
+                        known.join(", ")
+                    ))
+                })
+        })
+        .collect()
+}
+
+/// Validate and canonicalize the IDs in a patch before it touches the file.
+fn validate_settings_patch(patch: &mut UserSettingsPatch) -> Result<(), ApiError> {
+    for (name, level) in [
+        ("dedupe_level", patch.dedupe_level),
+        ("applied_match_level", patch.applied_match_level),
+    ] {
+        if let Some(level) = level {
+            if !(MIN_LEVEL..=MAX_LEVEL).contains(&level) {
+                return Err(ApiError::bad_request(format!(
+                    "{name} must be between {MIN_LEVEL} and {MAX_LEVEL}, got {level}"
+                )));
+            }
+        }
+    }
+    if let Some(tracks) = &mut patch.enabled_tracks {
+        *tracks = canonical_tracks(tracks)?;
+    }
+    if let Some(types) = &mut patch.default_company_types {
+        for t in types.iter_mut() {
+            *t = canonical_company_type(t)?;
+        }
+    }
+    if let Some(overrides) = &mut patch.company_overrides {
+        for ov in overrides.values_mut().flatten() {
+            if let Some(t) = &mut ov.company_type {
+                *t = canonical_company_type(t)?;
+            }
+            if let Some(i) = &mut ov.industry {
+                *i = canonical_industry(i)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `GET /api/settings`: `{ "settings": <settings.json, defaults filled in>, "catalogs": {...} }`.
+/// A `settings.json` that does not parse is reported as a 500 (and is never overwritten by a
+/// later PATCH until it is fixed or deleted).
+async fn get_settings(State(state): AppStateRef) -> ApiResult<SettingsResponse> {
+    let settings = UserSettings::load(&state.config.data_dir())?;
+    Ok(Json(settings_response(settings)))
+}
+
+/// `PATCH /api/settings` with any subset of the `UserSettings` fields; absent fields stay as
+/// they are. A level outside 1-4, an unknown track or company type, or a value of the wrong
+/// type is a 400 and changes nothing. Returns the saved settings, as `GET` does.
+async fn patch_settings(
+    State(state): AppStateRef,
+    body: Result<Json<UserSettingsPatch>, JsonRejection>,
+) -> ApiResult<SettingsResponse> {
+    let Json(mut patch) = body.map_err(json_body_error)?;
+    validate_settings_patch(&mut patch)?;
+
+    let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
+    let mut settings = UserSettings::load(&data_dir)?;
+    settings
+        .apply_patch(patch)
+        .map_err(|e| ApiError::bad_request(format!("{e:#}")))?;
+    settings.save(&data_dir)?;
+    Ok(Json(settings_response(settings)))
+}
+
+/// `Some(value)` for a field that is present, even as `null`, so `Option<Option<T>>` can tell
+/// an absent field (`None`) from `null` (`Some(None)`).
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Deserialize)]
+struct CompanyOverrideRequest {
+    company: String,
+    #[serde(default, deserialize_with = "present")]
+    company_type: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    industry: Option<Option<String>>,
+}
+
+/// The new value of one override field: absent keeps `current`, `null` or blank clears it.
+fn merge_override_field(current: Option<String>, change: Option<Option<String>>) -> Option<String> {
+    match change {
+        None => current,
+        Some(value) => value.filter(|v| !v.is_empty()),
+    }
+}
+
+/// `PATCH /api/company-override` with `{company, company_type?, industry?}`: set the company's
+/// tags by hand. A field that is absent stays as it was; `null` or blank clears it (back to the
+/// automatic tag); when both end up clear the override is removed. Overrides saved under
+/// another spelling of the same company ("Acme" vs "ACME, Inc.") are merged into this one.
+/// Returns the saved settings; `GET /api/postings` reflects the change at once.
+async fn patch_company_override(
+    State(state): AppStateRef,
+    body: Result<Json<CompanyOverrideRequest>, JsonRejection>,
+) -> ApiResult<SettingsResponse> {
+    let Json(body) = body.map_err(json_body_error)?;
+    let company = body.company.trim().to_string();
+    if company.is_empty() {
+        return Err(ApiError::bad_request("Company name is required"));
+    }
+    if body.company_type.is_none() && body.industry.is_none() {
+        return Err(ApiError::bad_request(
+            "Give `company_type` and/or `industry` (null or blank clears a field; clearing both removes the override)",
+        ));
+    }
+    let canonical = |change: Option<Option<String>>,
+                     check: fn(&str) -> Result<String, ApiError>| {
+        change
+            .map(|value| value.as_deref().map(check).transpose())
+            .transpose()
+    };
+    let company_type = canonical(body.company_type, canonical_company_type)?;
+    let industry = canonical(body.industry, canonical_industry)?;
+
+    let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
+    let mut settings = UserSettings::load(&data_dir)?;
+    let key = company_tags::company_key(&company);
+    let same_company = |name: &str| {
+        if key.is_empty() {
+            name.trim() == company
+        } else {
+            company_tags::company_key(name) == key
+        }
+    };
+    let mut current = CompanyOverride::default();
+    let mut matched: Vec<String> = settings
+        .company_overrides
+        .keys()
+        .filter(|name| same_company(name))
+        .cloned()
+        .collect();
+    // The entry spelled exactly like this company wins over other spellings.
+    matched.sort_by_key(|name| name.trim() != company);
+    for name in &matched {
+        if let Some(existing) = settings.company_overrides.remove(name) {
+            current.company_type = current.company_type.or(existing.company_type);
+            current.industry = current.industry.or(existing.industry);
+        }
+    }
+    let merged = CompanyOverride {
+        company_type: merge_override_field(current.company_type, company_type),
+        industry: merge_override_field(current.industry, industry),
+    };
+    if !merged.is_empty() {
+        settings.company_overrides.insert(company, merged);
+    }
+    // `save` stores the normalized form; answer with exactly that.
+    settings.normalize();
+    settings.save(&data_dir)?;
+    Ok(Json(settings_response(settings)))
+}
+
+// ---------------------------------------------------------------- targets watchlist
+
+#[derive(Debug, Serialize)]
+struct IndexedTarget {
+    /// Position in `targets.json`, the `:index` of `PATCH`/`DELETE /api/targets/:index`.
+    index: usize,
+    #[serde(flatten)]
+    target: TargetCompany,
+}
+
+fn indexed_targets(watchlist: Vec<TargetCompany>) -> Vec<IndexedTarget> {
+    watchlist
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| IndexedTarget { index, target })
+        .collect()
+}
+
+/// `targets.json`, seeded with the curated watchlist the first time. Seeding writes, so it
+/// happens under the data lock; an existing file is only read.
+async fn read_targets(data_dir: &std::path::Path) -> Result<Vec<TargetCompany>, ApiError> {
+    if !targets::targets_path(data_dir).exists() {
+        let _guard = lock_data_writes(data_dir).await?;
+        return Ok(targets::load_or_seed_targets(data_dir)?);
+    }
+    Ok(targets::load_or_seed_targets(data_dir)?)
+}
+
+fn parse_index(raw: &str) -> Result<usize, ApiError> {
+    raw.parse()
+        .map_err(|_| ApiError::bad_request(format!("`{raw}` is not a row index")))
+}
+
+fn target_not_found(index: usize) -> ApiError {
+    ApiError::not_found(format!("No watchlist entry at row {index}"))
+}
+
+fn same_target_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// 409 when another entry (other than row `except`) already has this name, in any case.
+fn check_unique_target(
+    watchlist: &[TargetCompany],
+    name: &str,
+    except: Option<usize>,
+) -> Result<(), ApiError> {
+    let taken = watchlist
+        .iter()
+        .enumerate()
+        .any(|(i, t)| Some(i) != except && same_target_name(&t.name, name));
+    if taken {
+        return Err(ApiError::conflict(format!(
+            "`{}` is already on the watchlist",
+            name.trim()
+        )));
+    }
+    Ok(())
+}
+
+fn canonical_ats(raw: &str) -> Result<String, ApiError> {
+    let ats = raw.trim().to_ascii_lowercase();
+    if ats.is_empty() || SUPPORTED_ATS.contains(&ats.as_str()) {
+        Ok(ats)
+    } else {
+        Err(ApiError::bad_request(format!(
+            "Unsupported ATS `{}` (expected blank or one of: {})",
+            raw.trim(),
+            SUPPORTED_ATS.join(", ")
+        )))
+    }
+}
+
+/// Type and industry for a watchlist entry. Blank values are filled from what is already
+/// known about the company (an override, the curated table, the tag cache), else `other`.
+fn target_tags(
+    data_dir: &std::path::Path,
+    name: &str,
+    company_type: &str,
+    industry: &str,
+) -> Result<(String, String), ApiError> {
+    let mut company_type = canonical_company_type(company_type)?;
+    let mut industry = canonical_industry(industry)?;
+    if company_type.is_empty() || industry.is_empty() {
+        let mut probe = [Posting {
+            company: name.to_string(),
+            ..Posting::default()
+        }];
+        let settings = UserSettings::load_or_default(data_dir);
+        company_tags::apply_cached_and_override_tags(
+            &mut probe,
+            &settings,
+            &HashMap::new(),
+            data_dir,
+        );
+        let known = |value: &str| {
+            if value.trim().is_empty() {
+                "other".to_string()
+            } else {
+                value.trim().to_string()
+            }
+        };
+        if company_type.is_empty() {
+            company_type = known(&probe[0].company_type);
+        }
+        if industry.is_empty() {
+            industry = known(&probe[0].industry);
+        }
+    }
+    Ok((company_type, industry))
+}
+
+/// `GET /api/targets`: the watchlist as `[{index, name, ats, board, website, city,
+/// company_type, industry, enabled}]`. A `targets.json` that does not parse is a 500 and is
+/// left alone.
+async fn list_targets(State(state): AppStateRef) -> ApiResult<Vec<IndexedTarget>> {
+    let watchlist = read_targets(&state.config.data_dir()).await?;
+    Ok(Json(indexed_targets(watchlist)))
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct NewTarget {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    ats: String,
+    #[serde(default)]
+    board: String,
+    #[serde(default)]
+    website: String,
+    #[serde(default)]
+    city: String,
+    /// Blank: inferred from what is known about the company, else `other`.
+    #[serde(default)]
+    company_type: String,
+    #[serde(default)]
+    industry: String,
+    #[serde(default = "default_enabled")]
+    enabled: bool,
+}
+
+/// `POST /api/targets`: append an entry. A blank name is a 400, a name already on the list (in
+/// any case) a 409. Returns `201 Created` with the new row and its index.
+async fn create_target(
+    State(state): AppStateRef,
+    body: Result<Json<NewTarget>, JsonRejection>,
+) -> Result<(StatusCode, Json<IndexedTarget>), ApiError> {
+    let Json(body) = body.map_err(json_body_error)?;
+    let name = body.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError::bad_request("Company name is required"));
+    }
+    let ats = canonical_ats(&body.ats)?;
+    let data_dir = state.config.data_dir();
+    let (company_type, industry) =
+        target_tags(&data_dir, &name, &body.company_type, &body.industry)?;
+    let target = TargetCompany {
+        name,
+        ats,
+        board: body.board.trim().to_string(),
+        website: body.website.trim().to_string(),
+        city: body.city.trim().to_string(),
+        company_type,
+        industry,
+        enabled: body.enabled,
+    };
+
+    let _guard = lock_data_writes(&data_dir).await?;
+    let mut watchlist = targets::load_or_seed_targets(&data_dir)?;
+    check_unique_target(&watchlist, &target.name, None)?;
+    watchlist.push(target.clone());
+    targets::save_targets(&data_dir, &watchlist)?;
+    let index = watchlist.len() - 1;
+    Ok((StatusCode::CREATED, Json(IndexedTarget { index, target })))
+}
+
+/// `?name=` on `PATCH`/`DELETE /api/targets/:index`: the name the client saw at that row.
+/// When given and the row now holds another company (the file changed since the list was
+/// loaded), the request is a 409 instead of editing the wrong entry.
+#[derive(Debug, Default, Deserialize)]
+struct TargetGuard {
+    name: Option<String>,
+}
+
+fn check_target_guard(
+    target: &TargetCompany,
+    index: usize,
+    guard: &TargetGuard,
+) -> Result<(), ApiError> {
+    match guard.name.as_deref().map(str::trim) {
+        Some(expected) if !expected.is_empty() && !same_target_name(&target.name, expected) => {
+            Err(ApiError::conflict(format!(
+                "targets.json changed: row {index} is now `{}`, not `{expected}`. Reload and try again.",
+                target.name
+            )))
+        }
+        _ => Ok(()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct TargetPatch {
+    name: Option<String>,
+    ats: Option<String>,
+    board: Option<String>,
+    website: Option<String>,
+    city: Option<String>,
+    /// Blank: inferred again, as for a new entry.
+    company_type: Option<String>,
+    industry: Option<String>,
+    enabled: Option<bool>,
+}
+
+/// `PATCH /api/targets/:index`: change any of `name`, `ats`, `board`, `website`, `city`,
+/// `company_type`, `industry`, `enabled`. Returns the updated row.
+async fn patch_target(
+    State(state): AppStateRef,
+    Path(index): Path<String>,
+    Query(guard): Query<TargetGuard>,
+    body: Result<Json<TargetPatch>, JsonRejection>,
+) -> ApiResult<IndexedTarget> {
+    let Json(body) = body.map_err(json_body_error)?;
+    let index = parse_index(&index)?;
+    let ats = body.ats.as_deref().map(canonical_ats).transpose()?;
+    if body.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(ApiError::bad_request("Company name cannot be blank"));
+    }
+
+    let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
+    let mut watchlist = targets::load_or_seed_targets(&data_dir)?;
+    let current = watchlist
+        .get(index)
+        .ok_or_else(|| target_not_found(index))?;
+    check_target_guard(current, index, &guard)?;
+    let mut target = current.clone();
+    if let Some(name) = &body.name {
+        check_unique_target(&watchlist, name, Some(index))?;
+        target.name = name.trim().to_string();
+    }
+    if body.company_type.is_some() || body.industry.is_some() {
+        let (company_type, industry) = target_tags(
+            &data_dir,
+            &target.name,
+            body.company_type.as_deref().unwrap_or(&target.company_type),
+            body.industry.as_deref().unwrap_or(&target.industry),
+        )?;
+        target.company_type = company_type;
+        target.industry = industry;
+    }
+    let set = |field: &mut String, value: Option<String>| {
+        if let Some(v) = value {
+            *field = v.trim().to_string();
+        }
+    };
+    set(&mut target.ats, ats);
+    set(&mut target.board, body.board);
+    set(&mut target.website, body.website);
+    set(&mut target.city, body.city);
+    if let Some(enabled) = body.enabled {
+        target.enabled = enabled;
+    }
+    watchlist[index] = target.clone();
+    targets::save_targets(&data_dir, &watchlist)?;
+    Ok(Json(IndexedTarget { index, target }))
+}
+
+/// `DELETE /api/targets/:index`: remove the entry. Returns the remaining watchlist, since
+/// the rows after it move up one index.
+async fn delete_target(
+    State(state): AppStateRef,
+    Path(index): Path<String>,
+    Query(guard): Query<TargetGuard>,
+) -> ApiResult<Vec<IndexedTarget>> {
+    let index = parse_index(&index)?;
+    let data_dir = state.config.data_dir();
+    let _guard = lock_data_writes(&data_dir).await?;
+    let mut watchlist = targets::load_or_seed_targets(&data_dir)?;
+    let current = watchlist
+        .get(index)
+        .ok_or_else(|| target_not_found(index))?;
+    check_target_guard(current, index, &guard)?;
+    watchlist.remove(index);
+    targets::save_targets(&data_dir, &watchlist)?;
+    Ok(Json(indexed_targets(watchlist)))
 }
 
 #[cfg(test)]

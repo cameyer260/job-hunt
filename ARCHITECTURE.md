@@ -198,6 +198,8 @@ id,company,title,role_tier,locations,location_rank,remote,seasons,posted,updated
   - A missing `new` posting can close when every active non-rolling source that previously reported it completed successfully. Failed, partial or skipped feeds prevent closure.
   - Rolling-window sources (`jobright`, which only exposes the newest ~100 rows) never auto-close a posting on their own when rows age off the window; mixed rows (`jobright; simplify`) follow their other live full-list feeds.
   - Old direct-board `ats:` rows retain provenance. A row without an active feed stays saved until reviewed or rediscovered.
+  - A scan re-judges every `new` row it did not return by today's title rules: rows the rules now reject (civil or power engineering, returning interns only, ...) are dropped and counted as `dropped` in the run's changes, the rest get their current `role_track` and `role_tier`, and broad titles go back to Decision-1. `applied`, `skipped` and `closed` rows are never moved or dropped.
+  - Decision-1 settles broad titles ("Engineering Intern") once per company and role wording, so HNTB and Stripe get separate answers while season and year wording never splits one (`role_decisions.json`, keyed `company|role words`).
 
 ### B. `outreach.csv`
 ```text
@@ -288,7 +290,7 @@ See the [developer commands](README.md#updates-and-development) for offline test
    - Role/degree/season/location filters (SWE, Full Stack, FDE, AI Eng, Data Eng, ML exclusion, PhD exclusion, Spring 2027 exclusion, seasonless `N/A` cutoff, `us_only` location filtering and international toggle).
    - Exact 3-level sort (`date DESC → role_tier ASC → location_rank ASC`).
    - Company/title/URL normalization and alias expansion (`SWE` ↔ `Software Engineer`).
-   - Status preservation (`applied`/`skipped` sticky; vanished → `closed`; errored or rolling-window sources like `jobright` never auto-close rows on their own).
+   - Status preservation (`applied`/`skipped` sticky; vanished → `closed`; errored or rolling-window sources like `jobright` never auto-close rows on their own; unreviewed rows the scan did not return are re-tracked or dropped by the current rules).
    - Drift detector (triggers warning on sudden 0-count or >80% drop).
 2. **Recorded Fixture Parser Tests (`tests/fixtures/`):**
    - Real saved snapshots of Simplify JSON, ApplyGuy JSON, vanshb03 JSON, speedyapply MD, Jobright MD, Greenhouse/Lever/Ashby/Workday/SmartRecruiters/Rippling/Gem JSON, Getro `__NEXT_DATA__`, Consider response JSON, YC/WaaS `data-page`, SEC Form D XML, RSS XML, HN Algolia JSON, and Simplify tracked-jobs CSV.

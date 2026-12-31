@@ -26,7 +26,10 @@ pub struct RawPosting {
 
 /// Persisted row in `postings.csv`.
 /// Exact header order:
-/// id,company,title,role_tier,role_track,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes
+/// id,company,title,role_tier,role_track,locations,location_rank,remote,seasons,posted,updated,sources,url,ats,status,first_seen,notes,company_type,industry
+///
+/// `company_type` and `industry` were added later: files written before them load with both
+/// empty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posting {
     pub id: String,
@@ -47,6 +50,12 @@ pub struct Posting {
     pub status: String,
     pub first_seen: String,
     pub notes: String,
+    /// One of [`crate::pipeline::company_tags::COMPANY_TYPES`], or empty when not classified.
+    #[serde(default)]
+    pub company_type: String,
+    /// One of [`crate::pipeline::company_tags::INDUSTRIES`], or empty when not classified.
+    #[serde(default)]
+    pub industry: String,
 }
 
 impl Default for Posting {
@@ -69,8 +78,38 @@ impl Default for Posting {
             status: "new".to_string(),
             first_seen: String::new(),
             notes: String::new(),
+            company_type: String::new(),
+            industry: String::new(),
         }
     }
+}
+
+/// Outreach to an early-stage startup (founders, CTO).
+pub const CHANNEL_STARTUP: &str = "startup";
+/// Outreach to an established company (engineering managers, campus recruiters).
+pub const CHANNEL_COMPANY: &str = "company";
+
+/// Default outreach channel for leads and older `outreach.csv` files without the column.
+pub fn default_outreach_channel() -> String {
+    CHANNEL_STARTUP.to_string()
+}
+
+/// `company` when `raw` names the company channel (any case), otherwise `startup`.
+pub fn normalize_outreach_channel(raw: &str) -> &'static str {
+    if raw.trim().eq_ignore_ascii_case(CHANNEL_COMPANY) {
+        CHANNEL_COMPANY
+    } else {
+        CHANNEL_STARTUP
+    }
+}
+
+/// Reads a channel cell; a blank or unknown value is `startup`.
+fn deserialize_outreach_channel<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    Ok(normalize_outreach_channel(raw.as_deref().unwrap_or_default()).to_string())
 }
 
 /// Optional structured company metadata captured from VC boards, YC, RSS, Form D, etc.
@@ -90,7 +129,7 @@ pub struct CompanyMeta {
 }
 
 /// Raw startup lead emitted by discovery sources (SEC Form D, Funding RSS, YC, HN).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawStartupLead {
     pub company: String,
     pub website: String,
@@ -113,11 +152,46 @@ pub struct RawStartupLead {
     /// broader SWE-hiring startups in adjacent industries like hardware, biotech, or logistics).
     #[serde(default)]
     pub sw_ai_focus: Option<bool>,
+    /// `startup` (founder outreach, the default) or `company` (engineering managers and
+    /// recruiters at an established company).
+    #[serde(
+        default = "default_outreach_channel",
+        deserialize_with = "deserialize_outreach_channel"
+    )]
+    pub channel: String,
+}
+
+impl Default for RawStartupLead {
+    fn default() -> Self {
+        Self {
+            company: String::new(),
+            website: String::new(),
+            city: String::new(),
+            stage_or_batch: String::new(),
+            team_size: None,
+            signal: String::new(),
+            signal_date: None,
+            amount_usd: None,
+            source: String::new(),
+            yc_slug: None,
+            contact_name: None,
+            contact_title: None,
+            email: None,
+            linkedin: None,
+            x: None,
+            description: None,
+            notes: None,
+            sw_ai_focus: None,
+            channel: default_outreach_channel(),
+        }
+    }
 }
 
 /// Persisted row in `outreach.csv`.
 /// Exact header order:
-/// id,company,website,city,location_rank,stage_or_batch,team_size,signal,signal_date,signal_score,source,yc_slug,contact_name,contact_title,email,email_confidence,linkedin,x,brief_path,status,sent_date,follow_up_date,notes
+/// id,company,website,city,location_rank,stage_or_batch,team_size,signal,signal_date,signal_score,source,yc_slug,contact_name,contact_title,email,email_confidence,linkedin,x,brief_path,status,sent_date,follow_up_date,notes,channel
+///
+/// `channel` was added later: files written before it load every lead as `startup`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutreachLead {
     pub id: String,
@@ -143,9 +217,20 @@ pub struct OutreachLead {
     pub sent_date: String,
     pub follow_up_date: String,
     pub notes: String,
+    /// `startup` or `company`; see [`RawStartupLead::channel`].
+    #[serde(
+        default = "default_outreach_channel",
+        deserialize_with = "deserialize_outreach_channel"
+    )]
+    pub channel: String,
 }
 
 impl OutreachLead {
+    /// True for outreach to an established company rather than a startup.
+    pub fn is_company_channel(&self) -> bool {
+        normalize_outreach_channel(&self.channel) == CHANNEL_COMPANY
+    }
+
     pub fn needs_enrichment(&self) -> bool {
         self.status.eq_ignore_ascii_case("go")
             && (self.email.trim().is_empty() || self.linkedin.trim().is_empty() || self.contact_name.trim().is_empty())
@@ -183,6 +268,7 @@ impl Default for OutreachLead {
             sent_date: String::new(),
             follow_up_date: String::new(),
             notes: String::new(),
+            channel: default_outreach_channel(),
         }
     }
 }
@@ -324,13 +410,16 @@ pub struct RunDeltas {
     pub new_by_track: BTreeMap<String, usize>,
     /// Up to [`RunDeltas::SAMPLE_CLOSED_LIMIT`] newly closed rows, as `Company — Title (sources)`.
     pub sample_closed: Vec<String>,
+    /// Rows that were in `postings.csv` before this run and are gone now: unreviewed rows the
+    /// current title rules, or Decision-1, no longer count as target internships.
+    pub dropped: usize,
 }
 
 impl RunDeltas {
     pub const SAMPLE_CLOSED_LIMIT: usize = 10;
 
-    /// One-line summary, e.g. `+161 new, +329 closed, 1 reopened, +2 applied`.
-    /// The applied count is left out when it is zero.
+    /// One-line summary, e.g. `+161 new, +329 closed, 1 reopened, +2 applied, 92 dropped`.
+    /// The applied and dropped counts are left out when they are zero.
     pub fn summary_line(&self) -> String {
         let mut line = format!(
             "+{} new, +{} closed, {} reopened",
@@ -338,6 +427,9 @@ impl RunDeltas {
         );
         if self.newly_applied > 0 {
             line.push_str(&format!(", +{} applied", self.newly_applied));
+        }
+        if self.dropped > 0 {
+            line.push_str(&format!(", {} dropped", self.dropped));
         }
         line
     }

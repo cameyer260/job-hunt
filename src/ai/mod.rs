@@ -1,6 +1,12 @@
 pub mod cli_runner;
+pub mod decisions;
 pub mod prompts;
 pub mod settings;
+
+pub use decisions::{
+    ChoiceAnswer, DecisionAnswer, DecisionClient, DecisionError, DecisionQuestion,
+    DecisionResponse, NoulAnswer, NoulCriteria,
+};
 
 use crate::config::{AiSettings, AiStageConfig};
 use anyhow::{anyhow, Context, Result};

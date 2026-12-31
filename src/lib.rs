@@ -9,6 +9,7 @@ pub mod http;
 pub mod models;
 pub mod orchestrator;
 pub mod pipeline;
+pub mod settings;
 pub mod sources;
 pub mod storage;
 pub mod web;

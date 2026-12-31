@@ -5,7 +5,7 @@
 //! tool-free AI extractor when a runner is supplied. AI-extracted contacts are cross-checked
 //! against the fetched text so hallucinated people/links never get through.
 
-use crate::ai::prompts::{build_team_extract_prompt, TeamExtractResponse};
+use crate::ai::prompts::{build_team_extract_prompt_for, TeamExtractResponse};
 use crate::ai::{run_json_with_retry, truncate_chars, LlmRequest, LlmRunner, TaskKind};
 use crate::config::AiStageConfig;
 use crate::contacts::github_email::org_from_url;
@@ -881,6 +881,28 @@ pub async fn crawl_company_site(
     runner: Option<&dyn LlmRunner>,
     extract_cfg: &AiStageConfig,
 ) -> SiteCrawlResult {
+    crawl_company_site_for_channel(
+        http,
+        company,
+        website,
+        runner,
+        extract_cfg,
+        crate::models::CHANNEL_STARTUP,
+    )
+    .await
+}
+
+/// [`crawl_company_site`] for a lead's outreach channel: the AI team extraction looks for
+/// hiring managers and university recruiters at established companies (`"company"`) and for
+/// founders and engineering leaders at startups.
+pub async fn crawl_company_site_for_channel(
+    http: &HttpClient,
+    company: &str,
+    website: &str,
+    runner: Option<&dyn LlmRunner>,
+    extract_cfg: &AiStageConfig,
+    channel: &str,
+) -> SiteCrawlResult {
     let Some(start) = normalize_start_url(website) else {
         let mut res = SiteCrawlResult::default();
         if !website.trim().is_empty() {
@@ -934,7 +956,8 @@ pub async fn crawl_company_site(
     }) || pages.iter().any(|p| mentions_leadership(&p.text));
     if let (Some(runner), true) = (runner, has_team_text) {
         let input = build_llm_input(&pages);
-        let (system_prompt, user_prompt, schema) = build_team_extract_prompt(company, &input);
+        let (system_prompt, user_prompt, schema) =
+            build_team_extract_prompt_for(company, &input, channel);
         let req = LlmRequest {
             system_prompt,
             user_prompt,

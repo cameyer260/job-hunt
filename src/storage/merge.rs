@@ -9,17 +9,30 @@ pub fn is_sticky_posting_status(status: &str) -> bool {
     )
 }
 
+/// Rows nobody has reviewed yet: `new`, or blank (which the UI shows as `new`).
+pub fn is_unreviewed_posting_status(status: &str) -> bool {
+    matches!(status_key(status).as_str(), "" | "new")
+}
+
 /// Sticky outreach statuses that discovery must NEVER reset to `new`.
 pub fn is_sticky_outreach_status(status: &str) -> bool {
     !matches!(status.trim().to_ascii_lowercase().as_str(), "" | "new")
 }
 
+/// Search-result sources that return a capped slice of matches rather than an employer's whole
+/// list: USAJobs, Jooble (top results per query), TheirStack (one capped daily search) and
+/// Built In (first few pages).
+const REGIONAL_SEARCH_SOURCES: [&str; 4] = ["usajobs", "jooble", "theirstack", "builtin"];
+
 /// Rolling-window sources that only keep the newest slice of rows: every Jobright list
-/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, and Zapply keeps 100 rows under two weeks
-/// old per section. Aging off such a feed is not evidence that the job has closed.
+/// (`jobright`, `jobright_data`, ...) keeps ~100 rows, Zapply keeps 100 rows under two weeks
+/// old per section, and the regional searches ([`REGIONAL_SEARCH_SOURCES`]) return capped
+/// result pages. Dropping off such a feed is not evidence that the job has closed.
 fn is_rolling_window_source(source: &str) -> bool {
     let source = source.trim().to_ascii_lowercase();
-    source.starts_with("jobright") || source == "zapply"
+    source.starts_with("jobright")
+        || source == "zapply"
+        || REGIONAL_SEARCH_SOURCES.contains(&source.as_str())
 }
 
 /// Merge newly scanned postings into existing `postings.csv` rows while preserving state:
@@ -58,6 +71,13 @@ pub fn merge_postings(
             }
             if !prev.notes.is_empty() && incoming.notes.is_empty() {
                 incoming.notes = prev.notes.clone();
+            }
+            // Company tags: a fresh classification wins, an earlier one fills a gap.
+            if incoming.company_type.trim().is_empty() {
+                incoming.company_type = prev.company_type.clone();
+            }
+            if incoming.industry.trim().is_empty() {
+                incoming.industry = prev.industry.clone();
             }
             // Sticky status preservation
             if is_sticky_posting_status(&prev.status) {
@@ -113,6 +133,34 @@ pub fn merge_postings(
     by_id.into_values().collect()
 }
 
+/// Remove from the merged rows every unreviewed one this scan did not return (`fresh_ids` holds
+/// the ids it did) and return those the current title rules still keep, with their track and
+/// tier recomputed ([`reclassify_saved_title`](crate::pipeline::filter::reclassify_saved_title));
+/// the rest are dropped.
+///
+/// Rolling-window feeds never close a row and [`merge_postings`] keeps a saved track, so without
+/// this such a row keeps the track an older rule gave it, even once today's rules reject it.
+/// `applied`, `skipped` and `closed` rows stay in `postings`, untouched. The caller puts the
+/// returned rows back, after asking Decision-1 about their broad titles.
+pub fn take_stale_unreviewed_postings(
+    postings: &mut Vec<Posting>,
+    fresh_ids: &HashSet<String>,
+) -> Vec<Posting> {
+    let (stale, kept): (Vec<Posting>, Vec<Posting>) = std::mem::take(postings)
+        .into_iter()
+        .partition(|p| is_unreviewed_posting_status(&p.status) && !fresh_ids.contains(&p.id));
+    *postings = kept;
+    stale
+        .into_iter()
+        .filter_map(|mut p| {
+            let (tier, track) = crate::pipeline::filter::reclassify_saved_title(&p.title)?;
+            p.role_tier = tier;
+            p.role_track = track.as_str().to_string();
+            Some(p)
+        })
+        .collect()
+}
+
 /// Compare `postings.csv` rows from before a merge (`before`, as read from disk) with the rows
 /// the merge produced (`after`) and count exactly what changed. Rows are matched by id, after
 /// applying the same id migration `merge_postings` applies. `sample_closed` follows the order
@@ -126,6 +174,11 @@ pub fn compute_posting_deltas(before: &[Posting], after: &[Posting]) -> RunDelta
     }
 
     let mut deltas = RunDeltas::default();
+    let after_ids: HashSet<&str> = after.iter().map(|p| p.id.as_str()).collect();
+    deltas.dropped = before_status
+        .keys()
+        .filter(|id| !after_ids.contains(id.as_str()))
+        .count();
     for p in after {
         let now = status_key(&p.status);
         let Some(prev) = before_status.get(&p.id) else {
@@ -239,6 +292,12 @@ pub fn merge_outreach(existing: Vec<OutreachLead>, fresh: Vec<OutreachLead>) -> 
             if !prev.notes.is_empty() {
                 incoming.notes = prev.notes.clone();
             }
+            // A lead once marked `company` (by the user or a company source) stays so when a
+            // startup source finds it again.
+            if prev.is_company_channel() {
+                incoming.channel = prev.channel.clone();
+            }
+            incoming.channel = crate::models::normalize_outreach_channel(&incoming.channel).into();
             // Refresh recurring signals, including downward corrections and decay.
             let same_event = prev.signal_date == incoming.signal_date
                 && (prev.signal == incoming.signal || prev.source == incoming.source);
@@ -284,6 +343,61 @@ mod tests {
             first_seen: "2026-12-01".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn company_tags_and_outreach_channel_survive_rescans() {
+        let tagged = Posting {
+            company_type: "fortune_500_enterprise".into(),
+            industry: "aerospace".into(),
+            ..mk_posting("p1", "simplify", "new")
+        };
+        let untagged_rescan = mk_posting("p1", "simplify", "new");
+        let merged = merge_postings(
+            vec![tagged.clone()],
+            vec![untagged_rescan],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(merged[0].company_type, "fortune_500_enterprise");
+        assert_eq!(merged[0].industry, "aerospace");
+
+        let retagged = Posting {
+            company_type: "big_tech_ai_quant".into(),
+            industry: "ai_devtools".into(),
+            ..mk_posting("p1", "simplify", "new")
+        };
+        let merged = merge_postings(
+            vec![tagged],
+            vec![retagged],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(merged[0].company_type, "big_tech_ai_quant");
+        assert_eq!(merged[0].industry, "ai_devtools");
+
+        let company = OutreachLead {
+            id: "a".into(),
+            channel: "company".into(),
+            ..Default::default()
+        };
+        let startup_rescan = OutreachLead {
+            id: "a".into(),
+            ..Default::default()
+        };
+        assert_eq!(startup_rescan.channel, "startup");
+        let lead = merge_outreach(vec![company], vec![startup_rescan.clone()])
+            .pop()
+            .unwrap();
+        assert_eq!(lead.channel, "company");
+        let promoted = OutreachLead {
+            channel: "company".into(),
+            ..startup_rescan.clone()
+        };
+        let lead = merge_outreach(vec![startup_rescan], vec![promoted])
+            .pop()
+            .unwrap();
+        assert_eq!(lead.channel, "company");
     }
 
     #[test]
@@ -393,7 +507,13 @@ mod tests {
         ] {
             assert!(is_rolling_window_source(source), "{source}");
         }
-        for source in ["simplify", "notify", "cyberjobs", "ats:jobright", "my-jobright"] {
+        for source in [
+            "simplify",
+            "notify",
+            "cyberjobs",
+            "ats:jobright",
+            "my-jobright",
+        ] {
             assert!(!is_rolling_window_source(source), "{source}");
         }
 
@@ -421,6 +541,141 @@ mod tests {
         assert_eq!(status("lists_only"), "new");
         assert_eq!(status("with_full_list"), "closed");
         assert_eq!(status("full_list_partial"), "new");
+    }
+
+    #[test]
+    fn capped_regional_searches_never_auto_close_their_postings() {
+        for source in ["usajobs", "jooble", "theirstack", "builtin", " Jooble "] {
+            assert!(is_rolling_window_source(source), "{source}");
+        }
+        for source in ["ats:Jooble", "builtin_extra", "usajobs.gov"] {
+            assert!(!is_rolling_window_source(source), "{source}");
+        }
+
+        // Every regional search succeeded and none of these came back: a capped top-N reply
+        // that no longer includes a role says nothing about whether it closed.
+        let rows = vec![
+            mk_posting("usajobs_solo", "usajobs", "new"),
+            mk_posting("jooble_solo", "jooble", "new"),
+            mk_posting("theirstack_solo", "theirstack", "new"),
+            mk_posting("builtin_solo", "builtin", "new"),
+            mk_posting("searches_only", "jooble; theirstack; builtin", "new"),
+            mk_posting("with_full_list", "builtin; simplify", "new"),
+            mk_posting("full_list_failed", "jooble; applyguy", "new"),
+        ];
+        let before = rows.clone();
+        let succeeded = HashSet::from(
+            ["usajobs", "jooble", "theirstack", "builtin", "simplify"].map(String::from),
+        );
+        let merged = merge_postings(
+            rows,
+            vec![],
+            &succeeded,
+            &HashSet::from(["applyguy".into()]),
+        );
+        let status = |id: &str| merged.iter().find(|p| p.id == id).unwrap().status.as_str();
+        for id in [
+            "usajobs_solo",
+            "jooble_solo",
+            "theirstack_solo",
+            "builtin_solo",
+            "searches_only",
+            "full_list_failed",
+        ] {
+            assert_eq!(status(id), "new", "{id}");
+        }
+        // A complete list that also carried the role still decides.
+        assert_eq!(status("with_full_list"), "closed");
+
+        let deltas = compute_posting_deltas(&before, &merged);
+        assert_eq!(deltas.newly_closed, 1);
+        assert_eq!(
+            deltas.closed_by_source,
+            BTreeMap::from([("simplify".to_string(), 1)])
+        );
+    }
+
+    /// Live dogfooding: rolling-window rows kept the track an older rule gave them (explicit
+    /// Software Engineer titles on `cloud_devops`, an integration role on `fde`) and rows the
+    /// current rules exclude (civil engineering, returning interns only) stayed `new`.
+    #[test]
+    fn stale_unreviewed_rows_follow_the_current_rules() {
+        let row = |id: &str, company: &str, title: &str, track: &str, status: &str| Posting {
+            company: company.into(),
+            title: title.into(),
+            role_track: track.into(),
+            role_tier: 4,
+            ..mk_posting(id, "jobright", status)
+        };
+        let bridge = "Intern Engineer: Bridge Design – Summer 2027";
+        let substation = "Substation Engineering Intern - Grid (Summer 2027)";
+        let fresh_row = row("fresh", "Walmart", "Technology Intern", "fde", "new");
+        #[rustfmt::skip]
+        let existing = vec![
+            row("bytedance", "ByteDance", "Software Engineer Intern (AI Infra Compute) - 2027 Summer", "cloud_devops", "new"),
+            row("palantir", "Palantir", "Software Engineer, Internship - Production Infrastructure", "cloud_devops", ""),
+            row("ibm", "IBM", "Intern Application Developer - Oracle - 2027", "enterprise", "new"),
+            row("amway", "Amway", "Technology Integration Solutions Intern, Summer 2027 (REQ#43549)", "fde", "new"),
+            row("no_intern_word", "Acme", "Software Engineer", "swe", "new"),
+            row("bridge", "HNTB", bridge, "swe", "new"),
+            row("returning", "HNTB", "Returning Intern Engineer - Summer 2027 (For Current/Former HNTB Interns Only)", "swe", "new"),
+            // Reviewed or closed rows are history: never moved or dropped.
+            row("applied", "Sargent & Lundy", substation, "swe", "applied"),
+            row("skipped", "HNTB", bridge, "swe", "skipped"),
+            row("closed", "Sargent & Lundy", substation, "swe", "closed"),
+            // Returned by this scan: its fresh track (perhaps Decision-1's) stands.
+            fresh_row.clone(),
+        ];
+        let before = existing.clone();
+        let fresh = vec![fresh_row];
+        let fresh_ids: HashSet<String> = fresh.iter().map(|p| p.id.clone()).collect();
+        let mut merged = merge_postings(
+            existing,
+            fresh,
+            &HashSet::from(["jobright".into()]),
+            &HashSet::new(),
+        );
+        let mut stale = take_stale_unreviewed_postings(&mut merged, &fresh_ids);
+        let mut ids: Vec<&str> = stale.iter().map(|p| p.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            ["amway", "bytedance", "ibm", "no_intern_word", "palantir"]
+        );
+        merged.append(&mut stale);
+
+        let get = |id: &str| merged.iter().find(|p| p.id == id).unwrap();
+        for (id, track, tier) in [
+            ("bytedance", "swe", 4),
+            ("palantir", "swe", 4),
+            ("ibm", "swe", 4),
+            ("amway", "enterprise", 4),
+            ("no_intern_word", "swe", 1),
+            ("applied", "swe", 4),
+            ("skipped", "swe", 4),
+            ("closed", "swe", 4),
+            ("fresh", "fde", 4),
+        ] {
+            assert_eq!(
+                (get(id).role_track.as_str(), get(id).role_tier),
+                (track, tier),
+                "{id}"
+            );
+        }
+        assert_eq!(get("applied").status, "applied");
+        assert_eq!(get("skipped").status, "skipped");
+        assert_eq!(get("closed").status, "closed");
+        assert!(merged
+            .iter()
+            .all(|p| p.id != "bridge" && p.id != "returning"));
+
+        let deltas = compute_posting_deltas(&before, &merged);
+        assert_eq!(deltas.dropped, 2);
+        assert_eq!(deltas.newly_closed, 0);
+        assert_eq!(
+            deltas.summary_line(),
+            "+0 new, +0 closed, 0 reopened, 2 dropped"
+        );
     }
 
     #[test]

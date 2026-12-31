@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use job_hunt::ai::cli_runner::CliLlmRunner;
 use job_hunt::cli::{AutofillAction, Cli, Commands, ExtensionAction};
@@ -8,8 +8,7 @@ use job_hunt::orchestrator;
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
@@ -18,6 +17,16 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
+    // Set API keys from `.env` while the process is still single-threaded.
+    job_hunt::config::load_dotenv_if_present(cli.config.as_deref());
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Failed to start the async runtime")?
+        .block_on(run(cli))
+}
+
+async fn run(cli: Cli) -> Result<()> {
     let ai_overrides = cli.ai_overrides();
     let config_path = Config::config_path(cli.config.as_deref());
     let runner: Arc<dyn job_hunt::ai::LlmRunner> = Arc::new(CliLlmRunner::default());
