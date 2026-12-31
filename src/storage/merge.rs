@@ -253,39 +253,79 @@ fn posting_status_priority(status: &str) -> u8 {
 }
 
 /// Collapse two saved rows that migrated to the same posting ID (e.g. legacy Jooble URL-hash
-/// duplicates from earlier scans), keeping the sticky status, earliest `first_seen`, notes,
-/// tags, and combined source list.
-fn merge_duplicate_saved_posting(prev: &Posting, mut next: Posting) -> Posting {
-    if posting_status_priority(&prev.status) > posting_status_priority(&next.status) {
-        next.status = prev.status.clone();
-    }
-    if !prev.first_seen.is_empty()
-        && (next.first_seen.is_empty() || prev.first_seen < next.first_seen)
+/// or Workday casing/location duplicates from earlier scans), keeping the higher-priority status,
+/// richer location/season metadata, earliest `first_seen`, notes, tags, and combined source list.
+fn merge_duplicate_saved_posting(prev: &Posting, next: Posting) -> Posting {
+    let prev_prio = posting_status_priority(&prev.status);
+    let next_prio = posting_status_priority(&next.status);
+    let (mut base, other) = if next_prio > prev_prio
+        || (next_prio == prev_prio
+            && (next.location_rank, next.role_tier) < (prev.location_rank, prev.role_tier))
     {
-        next.first_seen = prev.first_seen.clone();
+        (next, prev.clone())
+    } else {
+        (prev.clone(), next)
+    };
+
+    base.role_tier = base.role_tier.min(other.role_tier);
+    if base.role_track.trim().is_empty() || base.role_track == "swe" {
+        let other_track = other.role_track.trim();
+        if !other_track.is_empty() && (base.role_track.trim().is_empty() || other_track != "swe") {
+            base.role_track = other_track.to_string();
+        }
     }
-    if next.notes.trim().is_empty() {
-        next.notes = prev.notes.clone();
-    } else if !prev.notes.trim().is_empty() && !next.notes.contains(prev.notes.trim()) {
-        next.notes = format!("{}; {}", prev.notes.trim(), next.notes.trim());
+    base.locations = crate::pipeline::normalize::normalize_location_list(&[
+        base.locations.clone(),
+        other.locations.clone(),
+    ]);
+    base.location_rank = base.location_rank.min(other.location_rank);
+    base.remote = base.remote || other.remote;
+
+    let seasons = merge_semicolon_list(&base.seasons, &other.seasons);
+    let concrete: Vec<&str> = seasons
+        .split("; ")
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unspecified"))
+        .collect();
+    base.seasons = if concrete.is_empty() {
+        seasons
+    } else {
+        concrete.join("; ")
+    };
+
+    if !other.first_seen.is_empty()
+        && (base.first_seen.is_empty() || other.first_seen < base.first_seen)
+    {
+        base.first_seen = other.first_seen.clone();
     }
-    if next.company_type.trim().is_empty() {
-        next.company_type = prev.company_type.clone();
+    if !other.posted.trim().is_empty()
+        && (base.posted.trim().is_empty() || other.posted > base.posted)
+    {
+        base.posted = other.posted.clone();
     }
-    if next.industry.trim().is_empty() {
-        next.industry = prev.industry.clone();
+    if !other.updated.trim().is_empty()
+        && (base.updated.trim().is_empty() || other.updated > base.updated)
+    {
+        base.updated = other.updated.clone();
     }
-    if next.posted.trim().is_empty() {
-        next.posted = prev.posted.clone();
+    if base.notes.trim().is_empty() {
+        base.notes = other.notes.clone();
+    } else if !other.notes.trim().is_empty() && !base.notes.contains(other.notes.trim()) {
+        base.notes = format!("{}; {}", base.notes.trim(), other.notes.trim());
     }
-    if next.updated.trim().is_empty() {
-        next.updated = prev.updated.clone();
+    if base.company_type.trim().is_empty() {
+        base.company_type = other.company_type.clone();
     }
-    if next.url.trim().is_empty() {
-        next.url = prev.url.clone();
+    if base.industry.trim().is_empty() {
+        base.industry = other.industry.clone();
     }
-    next.sources = merge_semicolon_list(&prev.sources, &next.sources);
-    next
+    if base.url.trim().is_empty() {
+        base.url = other.url.clone();
+    }
+    if base.ats.trim().is_empty() {
+        base.ats = other.ats.clone();
+    }
+    base.sources = merge_semicolon_list(&base.sources, &other.sources);
+    base
 }
 
 /// Merge newly discovered startup leads into existing `outreach.csv` rows while preserving
@@ -964,6 +1004,96 @@ mod tests {
         assert_eq!(merged[0].notes, "applied on portal");
         assert_eq!(
             compute_posting_deltas(&[old1, old2], &merged),
+            RunDeltas::default()
+        );
+    }
+
+    #[test]
+    fn workday_case_and_location_duplicates_migrate_and_collapse_cleanly() {
+        use crate::pipeline::normalize::compute_posting_id;
+        use sha2::{Digest, Sha256};
+
+        let hash_key = |key: &str| -> String {
+            let digest = Sha256::digest(format!("url|{key}").as_bytes());
+            digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+        };
+
+        let u_upper = "https://geico.wd1.myworkdayjobs.com/External/job/Bethesda-MD/TDP-Software-and-AI-Internship_R0067024";
+        let u_lower = "https://geico.wd1.myworkdayjobs.com/external/job/Bethesda-MD/TDP-Software-and-AI-Internship_R0067024";
+        let u_noloc_mixed = "https://geico.wd1.myworkdayjobs.com/External/job/TDP-Software-and-AI-Internship_R0067024";
+
+        // Pre-location-stripping mixed-case ID (applied, richer metadata)
+        let old_upper = Posting {
+            id: hash_key(u_upper),
+            company: "GEICO".into(),
+            title: "TDP Software and AI Intern".into(),
+            locations: "Palo Alto, CA; NYC; Bethesda, MD".into(),
+            location_rank: 2,
+            seasons: "Summer 2027".into(),
+            url: u_upper.into(),
+            ats: "workday".into(),
+            sources: "simplify; applyguy; speedyapply".into(),
+            first_seen: "2026-12-11".into(),
+            status: "applied".into(),
+            notes: "oa done".into(),
+            ..mk_posting("", "simplify", "applied")
+        };
+        // Pre-location-stripping lowercase-site ID (applied, sparser metadata)
+        let old_lower = Posting {
+            id: hash_key(u_lower),
+            company: "Geico".into(),
+            title: "TDP Software and AI Internship".into(),
+            locations: "Bethesda, MD".into(),
+            location_rank: 6,
+            seasons: "unspecified".into(),
+            url: u_lower.into(),
+            ats: "workday".into(),
+            sources: "applyguy; speedyapply".into(),
+            first_seen: "2026-12-12".into(),
+            status: "applied".into(),
+            notes: String::new(),
+            ..mk_posting("", "applyguy", "applied")
+        };
+        // Post-location-stripping mixed-case ID (closed duplicate from a later scan)
+        let old_noloc_mixed = Posting {
+            id: hash_key(u_noloc_mixed),
+            company: "GEICO".into(),
+            title: "TDP Software and AI Intern".into(),
+            locations: "Bethesda, MD".into(),
+            location_rank: 6,
+            seasons: "unspecified".into(),
+            url: u_upper.into(),
+            ats: "workday".into(),
+            sources: "jobright".into(),
+            first_seen: "2026-12-15".into(),
+            status: "closed".into(),
+            ..mk_posting("", "jobright", "closed")
+        };
+
+        let expected_id = compute_posting_id(
+            "GEICO",
+            "TDP Software and AI Intern",
+            "Palo Alto, CA",
+            u_upper,
+        );
+        assert_ne!(old_upper.id, old_lower.id);
+        assert_ne!(old_upper.id, old_noloc_mixed.id);
+        assert_ne!(old_upper.id, expected_id);
+
+        let existing = vec![old_upper, old_lower, old_noloc_mixed];
+        let merged = merge_postings(existing.clone(), vec![], &HashSet::new(), &HashSet::new());
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, expected_id);
+        assert_eq!(merged[0].status, "applied");
+        assert_eq!(merged[0].location_rank, 2);
+        assert_eq!(merged[0].seasons, "Summer 2027");
+        assert_eq!(merged[0].locations, "Palo Alto, CA; NYC; Bethesda, MD");
+        assert_eq!(merged[0].first_seen, "2026-12-11");
+        assert_eq!(merged[0].notes, "oa done");
+        assert!(merged[0].sources.contains("simplify"));
+        assert!(merged[0].sources.contains("jobright"));
+        assert_eq!(
+            compute_posting_deltas(&existing, &merged),
             RunDeltas::default()
         );
     }
