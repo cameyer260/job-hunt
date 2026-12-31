@@ -51,11 +51,20 @@ pub fn merge_postings(
 ) -> Vec<Posting> {
     let mut by_id: HashMap<String, Posting> = HashMap::new();
     for mut p in existing {
-        crate::pipeline::normalize::migrate_posting_id(&mut p.id, &p.url);
+        crate::pipeline::normalize::migrate_posting_id(
+            &mut p.id,
+            &p.company,
+            &p.title,
+            &p.locations,
+            &p.url,
+        );
         if p.role_track.trim().is_empty() {
             p.role_track = crate::pipeline::filter::infer_role_track(&p.title)
                 .as_str()
                 .to_string();
+        }
+        if let Some(prev) = by_id.get(&p.id) {
+            p = merge_duplicate_saved_posting(prev, p);
         }
         by_id.insert(p.id.clone(), p);
     }
@@ -169,8 +178,22 @@ pub fn compute_posting_deltas(before: &[Posting], after: &[Posting]) -> RunDelta
     let mut before_status: HashMap<String, String> = HashMap::with_capacity(before.len());
     for p in before {
         let mut id = p.id.clone();
-        crate::pipeline::normalize::migrate_posting_id(&mut id, &p.url);
-        before_status.insert(id, status_key(&p.status));
+        crate::pipeline::normalize::migrate_posting_id(
+            &mut id,
+            &p.company,
+            &p.title,
+            &p.locations,
+            &p.url,
+        );
+        let status = status_key(&p.status);
+        before_status
+            .entry(id)
+            .and_modify(|prev| {
+                if posting_status_priority(&status) > posting_status_priority(prev) {
+                    *prev = status.clone();
+                }
+            })
+            .or_insert(status);
     }
 
     let mut deltas = RunDeltas::default();
@@ -218,6 +241,51 @@ pub fn compute_posting_deltas(before: &[Posting], after: &[Posting]) -> RunDelta
 
 fn status_key(status: &str) -> String {
     status.trim().to_ascii_lowercase()
+}
+
+fn posting_status_priority(status: &str) -> u8 {
+    match status_key(status).as_str() {
+        "applied" => 3,
+        "skipped" => 2,
+        "" | "new" => 1,
+        _ => 0,
+    }
+}
+
+/// Collapse two saved rows that migrated to the same posting ID (e.g. legacy Jooble URL-hash
+/// duplicates from earlier scans), keeping the sticky status, earliest `first_seen`, notes,
+/// tags, and combined source list.
+fn merge_duplicate_saved_posting(prev: &Posting, mut next: Posting) -> Posting {
+    if posting_status_priority(&prev.status) > posting_status_priority(&next.status) {
+        next.status = prev.status.clone();
+    }
+    if !prev.first_seen.is_empty()
+        && (next.first_seen.is_empty() || prev.first_seen < next.first_seen)
+    {
+        next.first_seen = prev.first_seen.clone();
+    }
+    if next.notes.trim().is_empty() {
+        next.notes = prev.notes.clone();
+    } else if !prev.notes.trim().is_empty() && !next.notes.contains(prev.notes.trim()) {
+        next.notes = format!("{}; {}", prev.notes.trim(), next.notes.trim());
+    }
+    if next.company_type.trim().is_empty() {
+        next.company_type = prev.company_type.clone();
+    }
+    if next.industry.trim().is_empty() {
+        next.industry = prev.industry.clone();
+    }
+    if next.posted.trim().is_empty() {
+        next.posted = prev.posted.clone();
+    }
+    if next.updated.trim().is_empty() {
+        next.updated = prev.updated.clone();
+    }
+    if next.url.trim().is_empty() {
+        next.url = prev.url.clone();
+    }
+    next.sources = merge_semicolon_list(&prev.sources, &next.sources);
+    next
 }
 
 /// Merge newly discovered startup leads into existing `outreach.csv` rows while preserving
@@ -821,6 +889,81 @@ mod tests {
         assert_eq!(merged.len(), 1);
         assert_eq!(
             compute_posting_deltas(&[legacy], &merged),
+            RunDeltas::default()
+        );
+    }
+
+    #[test]
+    fn jooble_url_hash_duplicates_migrate_and_collapse_cleanly() {
+        use crate::pipeline::normalize::{canonicalize_url, compute_posting_id};
+        use sha2::{Digest, Sha256};
+
+        let legacy_url_id = |url: &str| -> String {
+            let (canon, _) = canonicalize_url(url);
+            let digest = Sha256::digest(format!("url|{canon}").as_bytes());
+            digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
+        };
+
+        let u1 = "https://jooble.org/desc/-3799266779606168498?aq=111&bscr=494.6&jobAge=15";
+        let u2 = "https://jooble.org/away/-3799266779606168498?aq=999&bscr=498.2&jobAge=18";
+        let u3 = "https://jooble.org/desc/-3799266779606168498?aq=555&bscr=495.1&jobAge=20";
+
+        let old1 = Posting {
+            id: legacy_url_id(u1),
+            company: "IMC".into(),
+            title: "Software Engineer Intern - Summer 2027".into(),
+            locations: "Chicago, IL".into(),
+            url: u1.into(),
+            sources: "jooble".into(),
+            first_seen: "2026-12-30".into(),
+            status: "applied".into(),
+            notes: "applied on portal".into(),
+            ..mk_posting("", "jooble", "applied")
+        };
+        let old2 = Posting {
+            id: legacy_url_id(u2),
+            company: "IMC".into(),
+            title: "Software Engineer Intern - Summer 2027".into(),
+            locations: "Chicago, IL".into(),
+            url: u2.into(),
+            sources: "jooble".into(),
+            first_seen: "2026-12-31".into(),
+            status: "new".into(),
+            notes: String::new(),
+            ..mk_posting("", "jooble", "new")
+        };
+        let fresh = Posting {
+            id: compute_posting_id(
+                "IMC",
+                "Software Engineer Intern - Summer 2027",
+                "Chicago, IL",
+                u3,
+            ),
+            company: "IMC".into(),
+            title: "Software Engineer Intern - Summer 2027".into(),
+            locations: "Chicago, IL".into(),
+            url: u3.into(),
+            sources: "jooble".into(),
+            first_seen: "2026-12-31".into(),
+            status: "new".into(),
+            ..mk_posting("", "jooble", "new")
+        };
+
+        assert_ne!(old1.id, old2.id);
+        assert_ne!(old1.id, fresh.id);
+        let merged = merge_postings(
+            vec![old1.clone(), old2.clone()],
+            vec![fresh.clone()],
+            &HashSet::new(),
+            &HashSet::new(),
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].id, fresh.id);
+        assert_eq!(merged[0].status, "applied");
+        assert_eq!(merged[0].first_seen, "2026-12-30");
+        assert_eq!(merged[0].notes, "applied on portal");
+        assert_eq!(
+            compute_posting_deltas(&[old1, old2], &merged),
             RunDeltas::default()
         );
     }
