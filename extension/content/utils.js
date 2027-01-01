@@ -317,16 +317,20 @@
       .map((i) => i.closest('label') || (i.id && document.querySelector(`label[for="${CSS.escape(i.id)}"]`)))
       .filter(Boolean);
     const isOpt = (node) => optionLabels.some((o) => o === node || o.contains(node) || node.contains(o));
-    const isPromptNode = (n) => {
+    const isPromptNode = (n, minLen = 5) => {
       if (n.closest('[data-jh-ui="true"]')) return false;
       const t = JH.txt(n);
-      return t && t.length > 4 && t.length < 450 && !isOpt(n) && !n.querySelector('input, select, textarea');
+      return t && t.length >= minLen && t.length < 450 && !isOpt(n) && !n.querySelector('input, select, textarea');
     };
-    const primary = Array.from(
-      box.querySelectorAll('.application-label, [data-automation-id*="label"], [class*="bodyImportant"], [class*="label"], label, h2, h3, h4, p, span')
-    ).find(isPromptNode);
+    const explicitTitle = Array.from(
+      box.querySelectorAll(
+        '.ashby-application-form-question-title, .application-label, [data-automation-id*="label"], [class*="bodyImportant"], [class*="label"], label, h2, h3, h4'
+      )
+    ).find((n) => !n.closest('.ashby-application-form-question-description') && isPromptNode(n, 2));
+    if (explicitTitle) return JH.txt(explicitTitle);
+    const primary = Array.from(box.querySelectorAll('p, span')).find((n) => isPromptNode(n, 5));
     if (primary) return JH.txt(primary);
-    const fallback = Array.from(box.querySelectorAll('div')).find(isPromptNode);
+    const fallback = Array.from(box.querySelectorAll('div')).find((n) => isPromptNode(n, 5));
     return fallback ? JH.txt(fallback) : '';
   };
 

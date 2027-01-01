@@ -41,6 +41,46 @@
           <button type="button" data-option="no" aria-pressed="false">No</button>
         </div>
       </div>
+
+      <!-- Shield AI regression cases: GPA bucket radios, numeric GPA input, pursuing vs completed degrees, office relocate radios, short 4-char "Race" title + description, conditional follow-up -->
+      <fieldset class="ashby-application-form-input-radio-group">
+        <label class="ashby-application-form-question-title">If you are currently enrolled in or have graduated from a university within the past 24 months, what is your current or final GPA?</label>
+        <div><input type="radio" id="a_gpa_40" name="a_gpa_bucket" /><label for="a_gpa_40">4.0</label></div>
+        <div><input type="radio" id="a_gpa_35" name="a_gpa_bucket" /><label for="a_gpa_35">3.5 - 3.9</label></div>
+        <div><input type="radio" id="a_gpa_30" name="a_gpa_bucket" /><label for="a_gpa_30">3.0 - 3.4</label></div>
+      </fieldset>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_gpa_num">If you graduated within the last 3 years, or are currently enrolled, please provide your cumulative GPA (e.g., 3.5 on a 4.0 scale)</label>
+        <input id="a_gpa_num" type="number" step="0.01" />
+      </div>
+      <fieldset class="ashby-application-form-input-radio-group">
+        <label class="ashby-application-form-question-title">What degree are you currently pursuing?</label>
+        <div><input type="radio" id="a_deg_bs" name="a_cur_deg" /><label for="a_deg_bs">Bachelor’s degree</label></div>
+        <div><input type="radio" id="a_deg_ms" name="a_cur_deg" /><label for="a_deg_ms">Master’s degree</label></div>
+      </fieldset>
+      <fieldset class="ashby-application-form-input-checkbox-group">
+        <label class="ashby-application-form-question-title">Which degrees have you already completed, if any? Select all that apply.</label>
+        <div><input type="checkbox" id="a_comp_none" name="I have not yet completed a degree" /><label for="a_comp_none">I have not yet completed a degree</label></div>
+        <div><input type="checkbox" id="a_comp_bs" name="Bachelor's degree" /><label for="a_comp_bs">Bachelor’s degree</label></div>
+        <div><input type="checkbox" id="a_comp_ms" name="Master's degree" /><label for="a_comp_ms">Master’s degree</label></div>
+      </fieldset>
+      <fieldset class="ashby-application-form-input-radio-group">
+        <label class="ashby-application-form-question-title">Which of our office(s) would you be willing to work from/relocate to? Select all that apply</label>
+        <div><input type="radio" id="a_off_sd" name="a_office" /><label for="a_off_sd">San Diego, California</label></div>
+        <div><input type="radio" id="a_off_sea" name="a_office" /><label for="a_off_sea">Seattle, Washington</label></div>
+      </fieldset>
+      <fieldset class="ashby-application-form-input-radio-group">
+        <label class="ashby-application-form-question-title" for="_systemfield_eeoc_race">Race</label>
+        <div class="ashby-application-form-question-description">
+          <ul><li><p><strong>Hispanic or Latino</strong> - A person of Cuban, Mexican, Puerto Rican, South or Central American, or other Spanish culture or origin regardless of race.</p></li></ul>
+        </div>
+        <div><input type="radio" id="a_race_hisp" name="_systemfield_eeoc_race" /><label for="a_race_hisp">Hispanic or Latino</label></div>
+        <div><input type="radio" id="a_race_white" name="_systemfield_eeoc_race" /><label for="a_race_white">White (Not Hispanic or Latino)</label></div>
+      </fieldset>
+      <div class="ashby-application-form-field-entry">
+        <label for="a_cond_other">If you selected "A protected Individual" OR "Other" to the above question, please explain further.</label>
+        <textarea id="a_cond_other" rows="2"></textarea>
+      </div>
       <div class="ashby-application-form-field-entry">
         <label for="a_why">What excites you about working directly with customers?</label>
         <textarea id="a_why" rows="3"></textarea>

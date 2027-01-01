@@ -28,7 +28,7 @@
   }
 
   const AI_FALLBACK_SKIP_LABEL_RE =
-    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|phone\s+extension|country\s+phone\s+code|preferred\s+name|middle\s+name|address\s+line\s*2|referred\s+by|referral|emergency\s+contact|i\s+consent|i\s+agree|electronic\s+signature|terms\s+and\s+conditions|privacy\s+policy|list\s+all\s+other\s+legal|company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|so|other|applicable|you\s+(answered\s+yes|selected\s+yes|were\s+referred|have\s+worked|are\s+related)|(the\s+)?above(\s+answer)?\s+(is|if|was)\s+yes)\b/i;
+    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|phone\s+extension|country\s+phone\s+code|preferred\s+name|middle\s+name|address\s+line\s*2|referred\s+by|referral|emergency\s+contact|i\s+consent|i\s+agree|electronic\s+signature|terms\s+and\s+conditions|privacy\s+policy|list\s+all\s+other\s+legal|company\s+you\s+were\s+engaged\s+with)\b|^(?:\(?optional\)?\s*)?if\s+(?:yes|so|other|applicable|"[^"]+"|you\s+(?:answered\s+yes|selected\b|were\s+referred|have\s+worked|are\s+related)|(?:the\s+)?above(?:\s+answer)?\s+(?:is|if|was)\s+yes)\b/i;
 
   function extractFieldOptions(rec) {
     if (rec.widget === 'select' && rec.el?.options) {

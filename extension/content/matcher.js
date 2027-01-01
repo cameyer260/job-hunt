@@ -24,7 +24,6 @@
     'personal.county',
     'personal.postal_code',
     'personal.location_full',
-    'education.gpa',
     'defaults.earliest_start_date',
     'defaults.desired_salary',
     'profile.skills_csv',
@@ -91,16 +90,39 @@
 
     // Education (top-level flat forms; Workday repeating panels handled explicitly)
     ['education.school', (i) => SHORT_LABEL(i) && /\b(school|university|college|institution)\b/.test(i.hay) && !/\b(year|date|grad\w*|gpa|degree|major|project|impressive|describe|plan\s+to|alum\w*|program|track|high\s+school|site)\b/.test(i.hay)],
-    ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month)\b/.test(i.hay)],
+    [
+      'education.completed_degree',
+      (i) =>
+        /\b(already\s+completed|have\s+you\s+(already\s+)?(completed|earned|obtained|received)|completed\s+degrees?|degrees?\s+(have\s+you\s+)?(already\s+)?(completed|earned))\b/.test(
+          i.hay
+        ) && /\bdegrees?\b/.test(i.hay),
+    ],
+    ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month|already\s+completed)\b/.test(i.hay)],
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
     ['education.meets_min_gpa', (i) => /\b(minimum|at\s+least|above|greater\s+than|>=?|meet\w*)\b.{0,30}\b\d\.\d{1,2}\b.{0,35}\bgpa\b|\bgpa\b.{0,30}\b(minimum|at\s+least|above|greater\s+than|>=?)\b.{0,20}\b\d\.\d{1,2}\b/.test(i.hay)],
-    ['education.gpa', (i) => SHORT_LABEL(i) && /\bgpa\b|\bgrade\s*point\b|\bgradeaverage\b|\boverall\s+result\b/.test(i.hay)],
+    [
+      'education.gpa',
+      (i) =>
+        ((SHORT_LABEL(i) && /\bgpa\b|\bgrade\s*point\b|\bgradeaverage\b|\boverall\s+result\b/.test(i.hay)) ||
+          ((i.rawLabel || '').length <= 200 &&
+            /\b(what\s+is\s+your|provide\s+your|enter\s+your|current\s+or\s+final|cumulative|overall)\b.{0,35}\bgpa\b|\bgpa\b.{0,25}\b(scale|4\.0)\b/.test(
+              i.hay
+            ))) &&
+        !/\b(comments?|notes?|explain|describe|elaborate)\b/.test(i.hay),
+    ],
     ['education.grad_date', (i) => (i.rawLabel || '').length <= 100 && /\b(expected\s+)?grad(uation)?\s+date\b/.test(i.hay) && /\bmonth\b/.test(i.hay)],
     ['education.grad_year', (i) => SHORT_LABEL(i) && (/\b(expected\s+)?grad(uation)?\s*(year|date)\b|\bwhat\s+year\s+(will|do)\s+you\s+graduat|\bend\s+date\s+year\b/.test(i.hay)) && !/\bmonth\b/.test(i.hay)],
     ['education.grad_month', (i) => SHORT_LABEL(i) && (/\bgrad(uation)?\s*month\b|\bend\s+date\s+month\b/.test(i.hay))],
     ['education.start_year', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+year\b/.test(i.hay)],
     ['education.start_month', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+month\b/.test(i.hay)],
-    ['education.currently_attending', (i) => /\bcurrently\s+(enrolled|attending|pursuing)\b|\breturning\s+to\s+(school|university|college)\b/.test(i.hay) && !/\b(which|what)\s+(school|university|college|degree|major)\b/.test(i.hay)],
+    [
+      'education.currently_attending',
+      (i) =>
+        /\bcurrently\s+(enrolled|attending|pursuing)\b|\breturning\s+to\s+(school|university|college)\b/.test(i.hay) &&
+        !/\b(gpa|grade\s*point)\b|\b(which|what|when|provide|enter)\b.{0,35}\b(school|university|college|degree|major|gpa|date|year|month)\b/.test(
+          i.hay
+        ),
+    ],
     ['experience.has_prior_internship', (i) => /\b(prior|previous|past)\b.{0,25}\b(intern(ship)?|co-?op)\b|\bcompleted\s+(an?|any)\s+(prior\s+|previous\s+)?(intern(ship)?|co-?op)\b/.test(i.hay) && !/\b(at|with)\s+[a-z]+\s*\??$/.test(i.hay)],
 
     // EEO / Voluntary disclosures
@@ -109,12 +131,22 @@
     ['eeo.gender', (i) => /\bgender\b|\bsex\b/.test(i.hay) && !/\bsexual\s+orientation\b|\btransgender\b/.test(i.hay)],
     ['eeo.sexual_orientation', (i) => /\bsexual\s+orientation\b|\blgbtq/.test(i.hay)],
     ['eeo.transgender', (i) => /\btransgender\b/.test(i.hay)],
-    ['eeo.veteran_status', (i) => !/\bgovernment\s+entity\b/.test(i.hay) && /\bveteran\b|\bmilitary\b/.test(i.hay)],
+    [
+      'eeo.veteran_status',
+      (i) =>
+        !/\b(government\s+entity|allied\s+forces|support\s+of\s+the\s+u\.?s\.?\s+military)\b/.test(i.hay) &&
+        (/\bveteran\b/.test(i.hay) || /\bmilitary\s+(service|status|branch|experience|background)\b/.test(i.hay)),
+    ],
     ['eeo.disability_status', (i) => /\bdisabilit\w*\b/.test(i.hay)],
 
     // Common screening defaults
     ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourcesection/.test(i.hay)],
-    ['defaults.willing_to_relocate', (i) => /\brelocat\w*\b|willing to (move|relocate)/.test(i.hay)],
+    [
+      'defaults.willing_to_relocate',
+      (i) =>
+        (/\brelocat\w*\b|willing to (move|relocate)/.test(i.hay) &&
+          !/\bwhich\b.{0,35}\b(office|location|cit(y|ies)|site|campus|hub)|\bselect\s+all\s+that\s+apply\b/.test(i.hay)),
+    ],
     ['defaults.contractual_restrictions', (i) => /\b(contractual\s+restrictions?|non[\s-]?compete|non[\s-]?solicit\w*|restrictive\s+covenant|employment\s+restrictions?|intellectual\s+property\s+restrictions?|confidentiality\s+obligations?|conflict\s+of\s+interest)\b/.test(i.hay)],
     ['defaults.used_prior_names', (i) => !/\b(please\s+list|specify|enter|provide)\b/.test(i.hay) && /\b(prior|other|different|former|maiden)\s+(legal\s+)?names?\b.{0,35}\b(used|known|legal)|\bused\s+any\s+(prior|other)\s+names?\b|\bunder\s+(another|a\s+different|any\s+other)\s+name\b/.test(i.hay)],
     ['defaults.can_perform_essential_functions', (i) => /\b(able|capable)\s+to\s+perform\b.{0,45}\bessential\s+(job\s+)?functions\b|\bessential\s+(job\s+)?functions\b.{0,50}\baccommodation\b/.test(i.hay)],
@@ -199,6 +231,16 @@
       case 'work_auth.over_18': return W.over_18 ? 'Yes' : 'No';
 
       case 'education.school': return E.school || null;
+      case 'education.completed_degree': {
+        const edus = Array.isArray(profile.education) ? profile.education : [];
+        if (!edus.length) return null;
+        const nowYear = new Date().getFullYear();
+        const completed = edus.find(
+          (e) => e && e.currently_attending === false && (!e.end_year || Number(e.end_year) <= nowYear)
+        );
+        if (completed) return completed.degree || completed.degree_level || null;
+        return 'I have not yet completed a degree';
+      }
       case 'education.degree': return E.degree || E.degree_level || null;
       case 'education.field_of_study': return E.field_of_study || null;
       case 'education.meets_min_gpa': {
@@ -292,6 +334,16 @@
       push(profile.education?.[0]?.school);
       push('Other');
       push('Other (Not Listed)');
+    } else if (semanticKey === 'education.completed_degree') {
+      if (/not\s+yet\s+completed/i.test(String(primaryValue || ''))) {
+        push('I have not yet completed a degree');
+        push('Have not completed a degree');
+        push('None');
+        push('No degree');
+        push('High School');
+      } else {
+        push(primaryValue);
+      }
     } else if (semanticKey === 'education.degree') {
       const e = profile.education?.[0];
       push(e?.degree);

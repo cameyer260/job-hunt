@@ -122,6 +122,53 @@
       const exact = eligible.find((i) => i.normText === wantNorm || i.expanded === wantExpanded);
       if (exact) return exact.raw;
 
+      // 1b. Numeric range / bucket matching (e.g. GPA "3.57" -> "3.5 - 3.9", "3.5+", "Below 3.0")
+      if (/^\d+(?:\.\d+)?$/.test(String(cand).trim())) {
+        const numVal = parseFloat(cand);
+        if (Number.isFinite(numVal)) {
+          let bestRange = null;
+          let bestSpan = Infinity;
+          for (const item of eligible) {
+            const rawText = String(item.raw?.text ?? item.raw?.textContent ?? '').trim();
+            const rangeM = rawText.match(/\b(\d+(?:\.\d+)?)\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)?)\b/i);
+            if (rangeM) {
+              const lo = parseFloat(rangeM[1]);
+              const hiRaw = rangeM[2];
+              const hi = parseFloat(hiRaw);
+              const hiTol = /^\d+\.\d$/.test(hiRaw) ? hi + 0.0999 : hi;
+              if (numVal >= lo && numVal <= hiTol) {
+                const span = hiTol - lo;
+                if (span < bestSpan) {
+                  bestSpan = span;
+                  bestRange = item.raw;
+                }
+              }
+              continue;
+            }
+            const plusM = rawText.match(
+              /(?:(?:>=|at\s+least|above|over|minimum(?:\s+of)?)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:\+|or\s+(?:higher|above|greater)))/i
+            );
+            if (plusM) {
+              const lo = parseFloat(plusM[1] || plusM[2]);
+              if (numVal >= lo && 100 - lo < bestSpan) {
+                bestSpan = 100 - lo;
+                bestRange = item.raw;
+              }
+              continue;
+            }
+            const underM = rawText.match(/(?:<|below|under|less\s+than)\s*(\d+(?:\.\d+)?)/i);
+            if (underM) {
+              const hi = parseFloat(underM[1]);
+              if (numVal < hi && 200 + hi < bestSpan) {
+                bestSpan = 200 + hi;
+                bestRange = item.raw;
+              }
+            }
+          }
+          if (bestRange) return bestRange;
+        }
+      }
+
       // 2. Decline / Prefer not to say pattern
       const declineRe = /prefer not|decline|don t wish|do not wish|rather not|choose not/;
       if (declineRe.test(wantNorm)) {

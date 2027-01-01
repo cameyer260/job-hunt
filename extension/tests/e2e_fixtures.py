@@ -434,13 +434,31 @@ def main():
                 )
                 assert selected_resume == "forward-deployed-engineer", f"Expected auto-matched FDE resume, got {selected_resume}"
                 click_overlay(page, "btnFill")
-                page.wait_for_function("() => document.getElementById('a_name').value === 'Alex Rivera'", timeout=6000)
-                time.sleep(0.4)
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=10000,
+                )
+                time.sleep(0.3)
+                assert page.input_value("#a_name") == "Alex Rivera"
                 assert page.get_attribute('#yn_auth button[data-option="yes"]', "aria-pressed") == "true"
                 assert page.get_attribute('#yn_sponsor button[data-option="no"]', "aria-pressed") == "true"
+                assert page.is_checked("#a_gpa_35"), "GPA bucket radio did not match 3.57 -> '3.5 - 3.9'!"
+                assert page.input_value("#a_gpa_num") == "3.57", f"Numeric GPA input got wrong value: {page.input_value('#a_gpa_num')!r}"
+                assert page.is_checked("#a_deg_bs"), "Currently pursuing degree should select Bachelor's degree!"
+                assert page.is_checked("#a_comp_none") and not page.is_checked("#a_comp_bs"), (
+                    "Already-completed degrees must check 'I have not yet completed a degree' for a currently-attending student!"
+                )
+                assert not page.is_checked("#a_off_sd") and not page.is_checked("#a_off_sea"), (
+                    "Office relocation city selector should be left for user (not failed)!"
+                )
+                assert page.is_checked("#a_race_hisp"), "Short 4-char 'Race' radio group title failed to match Hispanic or Latino!"
+                assert page.locator("[data-jh-draft-bar]").count() == 1, (
+                    f"Only #a_why should get a Draft bar (not conditional 'If you selected...'), got {page.locator('[data-jh-draft-bar]').count()}"
+                )
+                assert "Failed 0" in get_overlay_status(page), f"Ashby should have 0 failures, got: {get_overlay_status(page)!r}"
                 fde_attached = page.eval_on_selector("#a_resume", "el => el.files[0]?.name || ''")
                 assert fde_attached == "Alex_Rivera_FDE.pdf", f"Expected FDE PDF, got {fde_attached!r}"
-                print("[PASS] Ashby: Yes/No button groups + auto-matched tailored FDE resume upload")
+                print("[PASS] Ashby: Yes/No groups, GPA bucket+numeric, completed vs pursuing degree, 4-char Race title, office skip, FDE resume")
 
                 # ── TEST 3: Lever fixture ──
                 page.goto(f"{fixture_base}/lever.html", wait_until="networkidle")
