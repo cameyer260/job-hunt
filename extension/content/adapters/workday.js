@@ -38,8 +38,8 @@
           Boolean(cur.querySelector('input, textarea, [data-automation-id="Add"], [data-automation-id="add-button"]')) ||
           Array.from(cur.querySelectorAll('button')).some((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b)));
         if (hasControls) {
-          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, [role="heading"]')).filter((x) =>
-            /^(work experience|education|academic experience|languages|skills|resume)/i.test(JH.txt(x))
+          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, h4, [role="heading"]')).filter((x) =>
+            /^(work experience|education|academic experience|languages|skills|resume|websites?)/i.test(JH.txt(x))
           );
           if (majorHeadings.length <= 1) return cur;
         }
@@ -62,8 +62,8 @@
           Array.from(cur.querySelectorAll('button')).some((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b))) ||
           cur.tagName === 'SECTION'
         ) {
-          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, [role="heading"]')).filter((x) =>
-            /^(work experience|education|academic experience|languages|skills|resume)/i.test(JH.txt(x))
+          const majorHeadings = Array.from(cur.querySelectorAll('h2, h3, h4, [role="heading"]')).filter((x) =>
+            /^(work experience|education|academic experience|languages|skills|resume|websites?)/i.test(JH.txt(x))
           );
           if (majorHeadings.length <= 1) return cur;
         }
@@ -781,7 +781,12 @@
         day = dayEl ? 15 : null;
         year = E.end_year;
         semanticKey = 'education.grad_date';
-      } else if (/\b(earliest|available|ideal|preferred)\s+start\s+date\b|\bavailability\s+date\b/i.test(label) && D.earliest_start_date) {
+      } else if (
+        /\b(earliest|available|ideal|preferred|desired|expected|anticipated|target|possible)\s+start\s+date\b|\b(date\s+of\s+availability|availability\s+date)\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|available)\b/i.test(
+          label
+        ) &&
+        D.earliest_start_date
+      ) {
         const m = String(D.earliest_start_date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (m) {
           year = Number(m[1]);
@@ -811,6 +816,80 @@
         selector: JH.describeElementSelector(wrap),
       });
     }
+  }
+
+  async function fillWorkdayWebsites(profile, trace, skipElements, filledRecords) {
+    const portfolio = (profile.personal?.portfolio || '').trim();
+    if (!portfolio) return;
+
+    const section =
+      findByDaid('websiteSection') ||
+      findByDaid('websitePanelSet') ||
+      document.querySelector('[role="group"][aria-labelledby="Websites-section"]') ||
+      findSectionForInputs(
+        'input[id^="webAddress-"][id*="--url"], [data-automation-id="website"], [data-automation-id="formField-url"] input',
+        /^websites?$/i,
+        'websiteSection'
+      );
+    if (!section || !JH.isVisible(section)) return;
+
+    const getUrlInputs = () => {
+      const specific = Array.from(
+        section.querySelectorAll(
+          '[data-automation-id="website"], [data-automation-id="formField-url"] input, input[id^="webAddress-"][id*="--url"], input[name="url"], input[type="url"]'
+        )
+      ).filter((el) => JH.isVisible(el) && !el.disabled && !el.readOnly);
+      if (specific.length) return specific;
+      return Array.from(section.querySelectorAll('input[type="text"]:not([data-automation-id="searchBox"])')).filter(
+        (el) =>
+          JH.isVisible(el) &&
+          !el.disabled &&
+          !el.readOnly &&
+          !el.parentElement?.querySelector('button[aria-haspopup="listbox"]')
+      );
+    };
+
+    let urlInputs = getUrlInputs();
+    urlInputs.forEach((el) => skipElements.add(el));
+
+    // Already populated (e.g. manual entry or repeat Autofill click) — stay idempotent
+    if (urlInputs.some((el) => el.value && el.value.trim())) return;
+
+    if (!urlInputs.length) {
+      const addBtn =
+        section.querySelector(
+          '[data-automation-id="Add"], [data-automation-id="add-button"], button[aria-label*="Add Website" i]'
+        ) ||
+        Array.from(section.querySelectorAll('button')).find(
+          (b) => JH.isVisible(b) && /^\s*add(\s+another)?\s*$/i.test(JH.txt(b))
+        );
+      if (!addBtn) return;
+      JH.mouseClick(addBtn);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await JH.fillSleep(attempt === 0 ? 450 : 250);
+        JH.throwIfCancelled();
+        urlInputs = getUrlInputs();
+        if (urlInputs.length) break;
+      }
+    }
+
+    const target = urlInputs.find((el) => !el.value || !el.value.trim());
+    if (!target) return;
+
+    JH.setTextValue(target, portfolio);
+    skipElements.add(target);
+    const rec = {
+      el: target,
+      label: 'Website URL',
+      widget: 'text',
+      semanticKey: 'personal.portfolio',
+      source: 'rule:workday',
+      expected: portfolio,
+      status: 'filled',
+      selector: JH.describeElementSelector(target),
+    };
+    trace.push(rec);
+    filledRecords.push(rec);
   }
 
   async function fillWorkdaySelfIdentifyAndExtras(profile, trace, skipElements, filledRecords) {
@@ -888,6 +967,8 @@
     await fillRepeatingEducation(profile, trace, skipElements, filledRecords);
     JH.throwIfCancelled();
     await fillWorkdaySkills(profile, ctx.jobContext, trace, skipElements);
+    JH.throwIfCancelled();
+    await fillWorkdayWebsites(profile, trace, skipElements, filledRecords);
     JH.throwIfCancelled();
     await fillWorkdaySelfIdentifyAndExtras(profile, trace, skipElements, filledRecords);
     JH.throwIfCancelled();

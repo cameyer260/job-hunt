@@ -170,6 +170,7 @@
 
   JH.expandPlaceWords = (text) =>
     JH.normalizeText(text)
+      .replace(/\bu s a?\b/g, 'united states')
       .split(' ')
       .filter(Boolean)
       .map((w) => {

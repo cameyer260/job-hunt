@@ -139,6 +139,28 @@
           <button id="primaryQuestionnaire--authWithoutSponsor" name="authWithoutSponsor" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
         </fieldset>
       </div>
+      <div data-fkit-id="primaryQuestionnaire--empEligibility">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>Please select the appropriate option describing your employment eligibility.<abbr title="required">*</abbr></p></div></legend>
+          <button id="primaryQuestionnaire--empEligibility" name="empEligibility" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+        </fieldset>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--desiredStart">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p><b>What is your desired start date?</b><abbr title="required">*</abbr></p></div></legend>
+          <div id="primaryQuestionnaire--desiredStart" data-automation-id="dateInputWrapper">
+            <input id="primaryQuestionnaire--desiredStart-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" aria-label="Month" />
+            <input id="primaryQuestionnaire--desiredStart-dateSectionDay-input" data-automation-id="dateSectionDay-input" type="text" aria-label="Day" />
+            <input id="primaryQuestionnaire--desiredStart-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" aria-label="Year" />
+          </div>
+        </fieldset>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--ifAboveYes">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>If the above answer is Yes, please provide the name of the person you are related to or know that works at WorkdayCorp.</p></div></legend>
+          <textarea id="primaryQuestionnaire--ifAboveYes" rows="2"></textarea>
+        </fieldset>
+      </div>
       <div data-fkit-id="primaryQuestionnaire--essential">
         <div data-automation-id="richText"><p>Are you able to perform the essential functions indicated in this job posting with or without reasonable accommodation?</p></div>
         <button id="primaryQuestionnaire--essential" name="essential" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
@@ -204,6 +226,14 @@
       <div>
         <label for="wd_resume">Upload Resume</label>
         <input id="wd_resume" data-automation-id="file-upload-input-ref" type="file" accept=".pdf" />
+      </div>
+
+      <!-- Workday WD115 Websites repeating section (starts collapsed with Add button, opens webAddress-N--url) -->
+      <div role="group" aria-labelledby="Websites-section">
+        <h4 id="Websites-section">Websites</h4>
+        <div>Add any relevant websites.</div>
+        <div id="website_panels"></div>
+        <div><button type="button" data-automation-id="add-button" id="add_website">Add</button></div>
       </div>
 
       <!-- Open-ended question -->
@@ -281,6 +311,9 @@
     }
 
     const popup = document.getElementById('wd_popup');
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') popup.style.display = 'none';
+    });
 
     // Async Workday "How Did You Hear About Us?" search widget:
     // Immediately shows a non-matching category/loading header, then returns LinkedIn Referral + LinkedIn Website after 260ms
@@ -352,6 +385,12 @@
     bindPrompt('primaryQuestionnaire--abc123', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--immSupport', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--authWithoutSponsor', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--empEligibility', [
+      'U.S. Citizen',
+      'Permanent Resident / Green Card',
+      'Authorized to work on a temporary visa (F-1 / OPT / H-1B)',
+      'Require Sponsorship',
+    ]);
     bindPrompt('primaryQuestionnaire--essential', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--berkshire', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
@@ -459,6 +498,27 @@
       makeStrictControlled(div.querySelector(`#education-${eduCount}--gradeAverage`));
       document.getElementById('edu_panels').appendChild(div);
       bindPrompt(`education-${eduCount}--degree`, ["Associate's", "Bachelor's Degree", "Master's Degree"]);
+    });
+
+    // Repeating Websites Add handler matching real WD115 Copart DOM (`webAddress-N--url`)
+    let websiteCount = 0;
+    document.getElementById('add_website').addEventListener('click', () => {
+      websiteCount++;
+      const div = document.createElement('div');
+      div.setAttribute('role', 'group');
+      div.setAttribute('aria-labelledby', `Websites-${websiteCount}-panel`);
+      div.innerHTML = `
+        <div><h5 id="Websites-${websiteCount}-panel">Websites ${websiteCount}</h5></div>
+        <div data-fkit-id="webAddress-${websiteCount}--null">
+          <div data-automation-id="formField-url" data-fkit-id="webAddress-${websiteCount}--url">
+            <label for="webAddress-${websiteCount}--url"><span>URL<abbr aria-hidden="true">*</abbr></span></label>
+            <input type="text" id="webAddress-${websiteCount}--url" name="url" aria-required="true" />
+          </div>
+        </div>
+      `;
+      makeStrictControlled(div.querySelector(`#webAddress-${websiteCount}--url`));
+      document.getElementById('website_panels').appendChild(div);
+      document.getElementById('add_website').textContent = 'Add Another';
     });
 
     // Workday Skills searchable checkbox typeahead (includes realistic EMSI/Lightcast variants + garbage traps!)

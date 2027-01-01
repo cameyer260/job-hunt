@@ -9,7 +9,7 @@
 
   // Never attach AI draft buttons to anti-bot honeypots or conditional follow-up textareas
   const SKIP_OPEN_Q_LABEL_RE =
-    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|list\s+all\s+other\s+legal\s+full\s+name|name\s+of\s+the\s+.*\s+company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|you\s+were\s+referred|applicable)\b/i;
+    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|list\s+all\s+other\s+legal\s+full\s+name|name\s+of\s+the\s+.*\s+company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|so|other|applicable|you\s+(answered\s+yes|selected\s+yes|were\s+referred|have\s+worked|are\s+related)|(the\s+)?above(\s+answer)?\s+(is|if|was)\s+yes)\b/i;
 
   function isOpenEndedField(el) {
     if (!el || !JH.isVisible(el) || el.disabled || el.readOnly) return false;

@@ -28,7 +28,7 @@
   }
 
   const AI_FALLBACK_SKIP_LABEL_RE =
-    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|phone\s+extension|country\s+phone\s+code|preferred\s+name|middle\s+name|address\s+line\s*2|referred\s+by|referral|emergency\s+contact|i\s+consent|i\s+agree|electronic\s+signature|terms\s+and\s+conditions|privacy\s+policy|list\s+all\s+other\s+legal|company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|other|you\s+were\s+referred|applicable)\b/i;
+    /\b(leave\s+(this\s+)?(question|field|box)\s+blank|do\s+not\s+(fill|answer|complete)|automated\s+submissions?|bot\s+detection|honeypot|phone\s+extension|country\s+phone\s+code|preferred\s+name|middle\s+name|address\s+line\s*2|referred\s+by|referral|emergency\s+contact|i\s+consent|i\s+agree|electronic\s+signature|terms\s+and\s+conditions|privacy\s+policy|list\s+all\s+other\s+legal|company\s+you\s+were\s+engaged\s+with)\b|^if\s+(yes|so|other|applicable|you\s+(answered\s+yes|selected\s+yes|were\s+referred|have\s+worked|are\s+related)|(the\s+)?above(\s+answer)?\s+(is|if|was)\s+yes)\b/i;
 
   function extractFieldOptions(rec) {
     if (rec.widget === 'select' && rec.el?.options) {
@@ -52,7 +52,13 @@
     JH.throwIfCancelled(signal);
     const eligible = [];
     for (const rec of trace) {
-      if (rec.status !== 'skipped_unknown') continue;
+      const canRetryWdPrompt =
+        rec.status === 'failed' &&
+        rec.widget === 'wdselect' &&
+        rec.reason === 'no-wd-prompt-option' &&
+        Array.isArray(rec.available) &&
+        rec.available.length > 0;
+      if (rec.status !== 'skipped_unknown' && !canRetryWdPrompt) continue;
       if (!rec.el || !rec.el.isConnected) continue;
       if (rec.widget === 'textarea') continue; // Long essays use ✦ Draft
       const label = String(rec.label || '').trim();
@@ -62,6 +68,15 @@
       if (rec.widget === 'checkbox' && (!rec.cbs || rec.cbs.length === 1) && label.split(/\s+/).length <= 3) {
         continue;
       }
+      let options = extractFieldOptions(rec);
+      if (rec.widget === 'wdselect') {
+        if (canRetryWdPrompt) {
+          options = rec.available.slice(0, 30);
+        } else if (JH.peekWorkdayPromptOptions) {
+          options = await JH.peekWorkdayPromptOptions(rec.el);
+          JH.throwIfCancelled(signal);
+        }
+      }
       eligible.push({
         id: `f_${eligible.length}`,
         rec,
@@ -69,7 +84,7 @@
           id: `f_${eligible.length}`,
           label,
           widget: rec.widget,
-          options: extractFieldOptions(rec),
+          options,
           required: Boolean(rec.el.required || rec.el.getAttribute('aria-required') === 'true'),
         },
       });

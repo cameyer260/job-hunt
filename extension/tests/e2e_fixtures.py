@@ -237,6 +237,8 @@ esac
             "related_to_employee": "No",
             "consent_sms": "No",
             "target_season": "Summer 2027",
+            "earliest_start_date": "2027-05-15",
+            "desired_salary": "$90,000",
         },
         "skills": [
             "TypeScript", "Python", "Dart", "Rust", "Java", "C++", "SQL",
@@ -510,6 +512,12 @@ def main():
                 assert page.text_content("#primaryQuestionnaire--authWithoutSponsor").strip() == "Yes", (
                     f"Authorized to work without sponsorship must be 'Yes', got {page.text_content('#primaryQuestionnaire--authWithoutSponsor')!r}"
                 )
+                assert page.text_content("#primaryQuestionnaire--empEligibility").strip() == "U.S. Citizen", (
+                    f"Employment eligibility dropdown must pick 'U.S. Citizen', got {page.text_content('#primaryQuestionnaire--empEligibility')!r}"
+                )
+                assert page.input_value("#primaryQuestionnaire--desiredStart-dateSectionMonth-input") == "05"
+                assert page.input_value("#primaryQuestionnaire--desiredStart-dateSectionDay-input") == "15"
+                assert page.input_value("#primaryQuestionnaire--desiredStart-dateSectionYear-input") == "2027"
                 assert page.text_content("#primaryQuestionnaire--essential").strip() == "Yes"
                 assert page.text_content("#primaryQuestionnaire--berkshire").strip() == "No"
                 assert page.text_content("#secondaryQuestionnaire--minGpa").strip() == "Yes", (
@@ -549,9 +557,11 @@ def main():
                     f"Workday segmented date validation tripped prematurely: {page.text_content('#start_date_err')!r}"
                 )
                 assert page.input_value('#workExperience-4--roleDescription') == "Shipped 50+ full-stack TypeScript features."
-                # Role Description must NOT get an inline ✦ Draft button (only real open question #wd_why should!)
+                # Role Description and conditional "If the above answer is Yes..." must NOT get inline ✦ Draft buttons
                 wd_draft_bars = page.locator('[data-jh-draft-bar]').count()
-                assert wd_draft_bars == 1, f"Expected 1 inline Draft bar on Workday (#wd_why only, NOT Role Description), got {wd_draft_bars}"
+                assert wd_draft_bars == 1, f"Expected 1 inline Draft bar on Workday (#wd_why only, NOT Role Description or conditional follow-ups), got {wd_draft_bars}"
+                wd_status = get_overlay_status(page)
+                assert "Failed 0" in wd_status, f"Workday should have 0 failures, got: {wd_status!r}"
                 assert page.input_value('#education-1--schoolName') == "State University Springfield"
                 assert page.text_content('#education-1--degree').strip() == "Bachelor's Degree"
                 fos_chip = page.text_content('[data-automation-id="formField-fieldOfStudy"] [data-automation-id="selectedItem"]')
@@ -574,6 +584,10 @@ def main():
                 assert page.locator('#skills_chips [data-automation-id="selectedItem"]').count() == 11
                 wd_resume = page.eval_on_selector("#wd_resume", "el => el.files[0]?.name || ''")
                 assert wd_resume == "resume-v5.pdf"
+                assert page.input_value("#webAddress-1--url") == "https://alexrivera.test", (
+                    f"Workday Websites section did not click Add and fill portfolio URL: {page.input_value('#webAddress-1--url')!r}"
+                )
+                assert page.locator('#website_panels input[name="url"]').count() == 1
 
                 # Verify Answer Memory suppresses company-specific questions ("WorkdayCorp") but prompts for reusable ones
                 page.select_option("#wd_company_specific", "no")
@@ -709,6 +723,8 @@ def main():
                     timeout=20000,
                 )
                 assert page.locator('#skills_chips [data-automation-id="selectedItem"]').count() == 10
+                assert page.input_value("#webAddress-1--url") == "https://alexrivera.test"
+                assert page.locator('#website_panels input[name="url"]').count() == 1, "Repeat fill duplicated Websites panel!"
                 print("[PASS] Stop button: live autofilling indicator, immediate cancellation, no post-stop mutation, clean resume")
 
                 # ── TEST 6: False-positive guard (Google search & generic non-app pages with "intern" + textareas) ──
@@ -742,6 +758,7 @@ def main():
                   <form>
                     <label for="g_fn">First Name</label><input id="g_fn" type="text" autocomplete="given-name" />
                     <label for="g_em">Email</label><input id="g_em" type="email" />
+                    <label for="g_comp">What is your desired compensation?</label><input id="g_comp" type="text" oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
                     <label for="g_why">Why do you want to join StartupCo?</label><textarea id="g_why"></textarea>
                   </form>
                 </body>
@@ -776,6 +793,14 @@ def main():
                 wait_overlay_ready(page)
                 time.sleep(0.3)
                 assert page.locator("[data-jh-draft-bar]").count() == 1, "Expected 1 Draft button on real Generic app (not on searchbox)!"
+                # Verify numeric-stripping compensation input ("$90,000" -> "90000") passes read-back without failed_to_stick
+                click_overlay(page, "btnFill")
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=8000,
+                )
+                assert page.input_value("#g_comp") == "90000"
+                assert "Failed 0" in get_overlay_status(page), f"Numeric-stripped salary wrongly flagged failed_to_stick: {get_overlay_status(page)!r}"
 
                 # Verify close (×) button removes overlay + inline draft bars and stays dismissed across DOM mutations
                 click_overlay(page, "btnClose")

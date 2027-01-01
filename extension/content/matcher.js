@@ -44,7 +44,7 @@
     ['personal.linkedin', (i) => SHORT_LABEL(i) && /linkedin/.test(i.hay)],
     ['personal.github', (i) => SHORT_LABEL(i) && /github/.test(i.hay)],
     ['personal.x_url', (i) => SHORT_LABEL(i) && /\btwitter\b|\bx\.com\b|\bx\s+(url|profile|handle)\b/.test(i.hay)],
-    ['personal.portfolio', (i) => SHORT_LABEL(i) && (/\bportfolio\b|\bpersonal\s*(web)?site\b|\bwebsite\b|\bblog\b/.test(i.hay) || /^additional\s+link$/.test(i.label)) && !/\b(company|employer|linkedin|github|twitter)\b/.test(i.hay)],
+    ['personal.portfolio', (i) => SHORT_LABEL(i) && (/\bportfolio\b|\bpersonal\s*(web)?sites?\b|\bwebsites?\b|\bblog\b/.test(i.hay) || /^additional\s+link$/.test(i.label)) && !/\b(company|employer|linkedin|github|twitter)\b/.test(i.hay)],
     ['personal.address_line1', (i) => SHORT_LABEL(i) && (i.ac === 'street-address' || i.ac === 'address-line1' || /\b(street\s*address|address\s*line\s*1|addressline1|mailing\s*address)\b/.test(i.hay) || i.label === 'address')],
     ['personal.address_line2', (i) => SHORT_LABEL(i) && (i.ac === 'address-line2' || /\b(address\s*line\s*2|addressline2|apt|suite|unit)\b/.test(i.hay))],
     ['personal.city', (i) => SHORT_LABEL(i) && (i.ac === 'address-level2' || (/\bcity\b/.test(i.hay) && !/\b(university|school|company)\b/.test(i.hay)))],
@@ -65,6 +65,15 @@
         /\bsponsor\w*\b|\bimmigration\s+(support|assistance|sponsorship|petition)\b|\b(require|need)\w*.{0,35}\b(visa|work\s+permit|immigration|employer\s+support|company\s+support)\b|\b(require|need)\w*.{0,35}\b(support|assistance)\b.{0,35}\bwork\s+authoriz\w*\b|\bvisa\s+(status|support|assistance)\b/.test(
           i.hay
         ),
+    ],
+    [
+      'work_auth.citizenship_status',
+      (i) =>
+        !/^\s*(are|do|will|have)\s+you\b/.test(i.label) &&
+        /\b(employment|work)\s+eligibilit\w*\b|\bwork\s+authoriz\w*\s+(status|type|category|option)\b|\b(citizenship|immigration)\s+status\b/.test(
+          i.hay
+        ) &&
+        !/\b(export|sanction|embargo|cuba|iran|north korea|syria|russia|crimea)\b/.test(i.hay),
     ],
     [
       'work_auth.us_authorized',
@@ -114,7 +123,7 @@
     ['defaults.related_to_employee', (i) => !/\bgovernment\s+entity\b/.test(i.hay) && (/related to\b.{0,35}\b(employee|someone|anyone)|\b(family\s+member|relatives?)\b.{0,40}\b(work\w*|employ\w*)/.test(i.hay))],
     ['defaults.consent_sms', (i) => /\b(sms|text\s*message)\b.{0,35}\b(consent|opt|recruit|receive)\b/.test(i.hay)],
     ['defaults.target_season', (i) => SHORT_LABEL(i) && /\b(intern(ship)?\s+season|preferred\s+season|which\s+season|target\s+season|term\s+are\s+you\s+interested)\b/.test(i.hay)],
-    ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred)\s+start\s+date\b|\bdate\s+of\s+availability\b|\bavailability\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join)\b/.test(i.hay)],
+    ['defaults.earliest_start_date', (i) => SHORT_LABEL(i) && /\b(ideal|earliest|available|preferred|desired|expected|anticipated|target|possible)\s+start\s+date\b|\bdate\s+of\s+availability\b|\bavailability\s+date\b|\bwhen\s+(can|are)\s+you\s+(able\s+to\s+)?(start|join|available)\b/.test(i.hay)],
     ['profile.skills_csv', (i) => SHORT_LABEL(i) && /\b(technical\s+)?skills\b/.test(i.hay) && !/\b(years|experience|level|rate|proficiency)\b/.test(i.hay)],
   ];
 
@@ -185,6 +194,7 @@
 
       case 'work_auth.us_authorized': return W.us_authorized ? 'Yes' : 'No';
       case 'work_auth.requires_sponsorship': return W.requires_sponsorship ? 'Yes' : 'No';
+      case 'work_auth.citizenship_status': return W.citizenship_status || (W.us_citizen ? 'US Citizen' : null);
       case 'work_auth.us_citizen': return W.us_citizen ? 'Yes' : 'No';
       case 'work_auth.over_18': return W.over_18 ? 'Yes' : 'No';
 
@@ -336,6 +346,19 @@
       push('Social Media');
       push('Online');
       push('Other');
+    } else if (semanticKey === 'work_auth.citizenship_status') {
+      push(profile.work_authorization?.citizenship_status);
+      if (profile.work_authorization?.us_citizen) {
+        push('U.S. Citizen');
+        push('US Citizen');
+        push('United States Citizen');
+        push('I am a U.S. Citizen');
+        push('I am a US citizen');
+        push('U.S. Citizen or Permanent Resident');
+        push('US Citizen or Permanent Resident');
+        push('Citizen');
+        push('Authorized to work in the United States without sponsorship');
+      }
     } else if (semanticKey === 'work_auth.requires_sponsorship') {
       if (profile.work_authorization?.us_citizen && !profile.work_authorization?.requires_sponsorship) {
         // Prefer explicit "US citizen / N/A" option on foreign-national visa dropdowns before plain "No"

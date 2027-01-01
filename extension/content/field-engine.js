@@ -410,7 +410,34 @@
       mouseClick(button);
       await JH.fillSleep(120);
     }
-    return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 8).map(JH.txt) };
+    return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 20).map(JH.txt) };
+  }
+
+  // Briefly open a Workday prompt dropdown to read its available option labels, then close it
+  async function peekWorkdayPromptOptions(button) {
+    JH.throwIfCancelled();
+    mouseClick(button);
+    const deadline = Date.now() + 1400;
+    let options = [];
+    while (Date.now() < deadline) {
+      await JH.fillSleep(120);
+      options = Array.from(
+        document.querySelectorAll('[data-automation-id="promptOption"], [role="option"]')
+      ).filter(JH.isVisible);
+      if (options.length) break;
+    }
+    const labels = options
+      .map(JH.txt)
+      .filter((t) => t && !/^(select one|select|choose|--)$/i.test(t))
+      .slice(0, 30);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await JH.fillSleep(90);
+    if (Array.from(document.querySelectorAll('[data-automation-id="promptOption"], [role="option"]')).some(JH.isVisible)) {
+      mouseClick(button);
+      await JH.fillSleep(100);
+    }
+    return labels;
   }
 
   const SKILL_TECH_QUALIFIER_WORDS =
@@ -788,7 +815,19 @@
     const a = JH.normalizeText(actual);
     const e = JH.normalizeText(expected);
     if (!a) return false;
-    return a === e || a.includes(e) || e.includes(a);
+    if (a === e || a.includes(e) || e.includes(a)) return true;
+    // Allow formatted numeric/currency/phone values (e.g. "$90,000" stripped by Workday to "90000" or "90000.00")
+    if (!/[a-z]/i.test(String(actual)) && !/[a-z]/i.test(String(expected))) {
+      const aDigits = String(actual).replace(/[^0-9.]/g, '');
+      const eDigits = String(expected).replace(/[^0-9.]/g, '');
+      if (aDigits && eDigits) {
+        if (aDigits === eDigits) return true;
+        const aNum = Number(aDigits);
+        const eNum = Number(eDigits);
+        if (Number.isFinite(aNum) && Number.isFinite(eNum) && aNum === eNum) return true;
+      }
+    }
+    return false;
   }
 
   async function verifyFilledFields(records) {
@@ -843,6 +882,7 @@
   JH.setButtonGroup = setButtonGroup;
   JH.setCombobox = setCombobox;
   JH.setWorkdayPromptButton = setWorkdayPromptButton;
+  JH.peekWorkdayPromptOptions = peekWorkdayPromptOptions;
   JH.setWorkdaySearchable = setWorkdaySearchable;
   JH.attachResumeToPage = attachResumeToPage;
   JH.verifyFilledFields = verifyFilledFields;
