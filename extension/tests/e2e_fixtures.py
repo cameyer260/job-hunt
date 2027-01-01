@@ -504,6 +504,12 @@ def main():
                 assert page.text_content("#primaryQuestionnaire--abc123").strip() == "Yes", (
                     f"Workday primaryQuestionnaire with aria-label='Select One Required' was not matched! got {page.text_content('#primaryQuestionnaire--abc123')!r}"
                 )
+                assert page.text_content("#primaryQuestionnaire--immSupport").strip() == "No", (
+                    f"Immigration Support to maintain work authorization must be 'No' (not us_authorized='Yes'!), got {page.text_content('#primaryQuestionnaire--immSupport')!r}"
+                )
+                assert page.text_content("#primaryQuestionnaire--authWithoutSponsor").strip() == "Yes", (
+                    f"Authorized to work without sponsorship must be 'Yes', got {page.text_content('#primaryQuestionnaire--authWithoutSponsor')!r}"
+                )
                 assert page.text_content("#primaryQuestionnaire--essential").strip() == "Yes"
                 assert page.text_content("#primaryQuestionnaire--berkshire").strip() == "No"
                 assert page.text_content("#secondaryQuestionnaire--minGpa").strip() == "Yes", (

@@ -182,8 +182,11 @@
       }
     }
 
-    // Special fallback: if asking about sponsorship/work auth on a Yes/No list
-    if (/sponsor/i.test(label) && /\b(no|citizen)\b/i.test(String(candidates[0] || ''))) {
+    // Special fallback: if asking about sponsorship/immigration support/work auth on a Yes/No list
+    if (
+      /sponsor|immigration\s+(support|assistance|sponsorship|petition)|visa/i.test(label) &&
+      /\b(no|citizen)\b/i.test(String(candidates[0] || ''))
+    ) {
       const noOpt = items.find((i) => /^no\b/.test(i.normText));
       if (noOpt) return noOpt.raw;
     }

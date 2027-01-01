@@ -54,9 +54,29 @@
     ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\b/.test(i.hay)) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export|authoriz\w*|eligib\w*|work|sponsor\w*|based)\b/.test(i.hay)],
     ['personal.location_full', (i) => SHORT_LABEL(i) && !/workexperience|education/i.test(i.id) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
 
-    // Work authorization & sponsorship
-    ['work_auth.us_authorized', (i) => /\b(authoriz\w*|eligib\w*|legally|right)\b.{0,45}\bwork\b|\bwork\b.{0,45}\b(authoriz\w*|eligib\w*|permit)\b/.test(i.hay) && !/\bsponsor\w*\b/.test(i.hay)],
-    ['work_auth.requires_sponsorship', (i) => /\bsponsor\w*\b|\brequire.{0,30}\bvisa\b|\bvisa\s+status\b/.test(i.hay)],
+    // Work authorization & sponsorship (match sponsorship/immigration support BEFORE general work_auth
+    // so phrasings like "Will you require Immigration Support to maintain work authorization" map to requires_sponsorship)
+    [
+      'work_auth.requires_sponsorship',
+      (i) =>
+        !/\bwithout\b.{0,35}\b(sponsor\w*|visa|immigration\s+(support|assistance|sponsorship|petition)|work\s+permit)\b/.test(
+          i.hay
+        ) &&
+        /\bsponsor\w*\b|\bimmigration\s+(support|assistance|sponsorship|petition)\b|\b(require|need)\w*.{0,35}\b(visa|work\s+permit|immigration|employer\s+support|company\s+support)\b|\b(require|need)\w*.{0,35}\b(support|assistance)\b.{0,35}\bwork\s+authoriz\w*\b|\bvisa\s+(status|support|assistance)\b/.test(
+          i.hay
+        ),
+    ],
+    [
+      'work_auth.us_authorized',
+      (i) =>
+        /\b(authoriz\w*|eligib\w*|legally|right)\b.{0,45}\bwork\b|\bwork\b.{0,45}\b(authoriz\w*|eligib\w*|permit)\b/.test(
+          i.hay
+        ) &&
+        (!/\b(sponsor\w*|immigration\s+(support|assistance|sponsorship|petition))\b/.test(i.hay) ||
+          /\bwithout\b.{0,35}\b(sponsor\w*|visa|immigration\s+(support|assistance|sponsorship|petition)|work\s+permit)\b/.test(
+            i.hay
+          )),
+    ],
     ['work_auth.us_citizen', (i) => /\bu\.?s\.?\s*citizen\b|\bcitizen\s+of\s+the\s+united\s+states\b/.test(i.hay) && !/\b(export|sanction|embargo|cuba|iran|north korea|syria|russia|crimea|most recent country)\b/.test(i.hay)],
     ['work_auth.over_18', (i) => /\b(over|at least|older than)\s+(the\s+age\s+of\s+)?18\b|\b18\s*(years|or older|\+)\b|\bage\s+of\s+18\b|\blegal working age\b/.test(i.hay)],
 

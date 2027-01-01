@@ -127,6 +127,18 @@
         <div data-automation-id="richText"><p>Are you legally authorized to work in the United States?</p></div>
         <button id="primaryQuestionnaire--abc123" name="abc123" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
       </div>
+      <div data-fkit-id="primaryQuestionnaire--immSupport">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p><b>Will you require Immigration Support to maintain work authorization</b><abbr title="required">*</abbr></p></div></legend>
+          <button id="primaryQuestionnaire--immSupport" name="immSupport" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+        </fieldset>
+      </div>
+      <div data-fkit-id="primaryQuestionnaire--authWithoutSponsor">
+        <fieldset>
+          <legend><div data-automation-id="richText"><p>Are you legally authorized to work in the United States without requiring visa sponsorship?</p></div></legend>
+          <button id="primaryQuestionnaire--authWithoutSponsor" name="authWithoutSponsor" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+        </fieldset>
+      </div>
       <div data-fkit-id="primaryQuestionnaire--essential">
         <div data-automation-id="richText"><p>Are you able to perform the essential functions indicated in this job posting with or without reasonable accommodation?</p></div>
         <button id="primaryQuestionnaire--essential" name="essential" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
@@ -330,6 +342,8 @@
     bindPrompt('primaryQuestionnaire--priorNames', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--over18', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--abc123', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--immSupport', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--authWithoutSponsor', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--essential', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--berkshire', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
