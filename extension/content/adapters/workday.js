@@ -75,6 +75,7 @@
   }
 
   async function fillSegmentedDate(container, month, year, directInputs = null, day = null) {
+    JH.throwIfCancelled();
     let touched = false;
     const monthInput =
       directInputs?.month ||
@@ -94,29 +95,30 @@
       JH.setTextValue(monthInput, mm, { noBlur: true });
       lastTouched = monthInput;
       touched = true;
-      await JH.sleep(60);
+      await JH.fillSleep(60);
     }
     if (day && dayInput && JH.isVisible(dayInput)) {
       const dd = String(day).padStart(2, '0');
       JH.setTextValue(dayInput, dd, { noBlur: true });
       lastTouched = dayInput;
       touched = true;
-      await JH.sleep(60);
+      await JH.fillSleep(60);
     }
     if (year && yearInput && JH.isVisible(yearInput)) {
       JH.setTextValue(yearInput, String(year), { noBlur: true });
       lastTouched = yearInput;
       touched = true;
-      await JH.sleep(80);
+      await JH.fillSleep(80);
     }
     if (lastTouched) {
       JH.bridgeCall(lastTouched, 'blur');
-      await JH.sleep(30);
+      await JH.fillSleep(30);
     }
     return touched;
   }
 
   async function fillWorkdayPromptBySelector(selector, candidates, label, trace, skipElements, opts = {}) {
+    JH.throwIfCancelled();
     const el = document.querySelector(selector);
     if (!el || !JH.isVisible(el)) return null;
     skipElements.add(el);
@@ -174,7 +176,7 @@
         );
         // Workday sometimes opens a second sub-option level after clicking a parent category
         if (res.ok) {
-          await JH.sleep(300);
+          await JH.fillSleep(300);
           const hasChip = Boolean(multiBox?.querySelector('[data-automation-id="selectedItem"]'));
           if (!hasChip) {
             const subOpts = Array.from(document.querySelectorAll('[data-automation-id="promptOption"]')).filter(JH.isVisible);
@@ -229,6 +231,7 @@
     ];
 
     for (const [daid, val, label, key] of textPairs) {
+      JH.throwIfCancelled();
       if (!val) continue;
       const el = findByDaid(daid);
       if (!el || el.tagName !== 'INPUT' || !JH.isVisible(el) || (el.value && el.value.trim())) continue;
@@ -338,6 +341,7 @@
     if (alreadyFilledCount >= jobs.length) return;
 
     for (let idx = alreadyFilledCount; idx < jobs.length; idx++) {
+      JH.throwIfCancelled();
       const job = jobs[idx];
       let panels = getPanels();
       if (panels.length <= idx) {
@@ -346,7 +350,7 @@
           Array.from(section.querySelectorAll('button')).find((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b)));
         if (!addBtn) break;
         JH.mouseClick(addBtn);
-        await JH.sleep(450);
+        await JH.fillSleep(450);
         panels = getPanels();
       }
 
@@ -437,6 +441,7 @@
     if (alreadyHasSchool || alreadyChip) return;
 
     for (let idx = 0; idx < schools.length; idx++) {
+      JH.throwIfCancelled();
       const edu = schools[idx];
       const getPanels = () => {
         const byDaid = Array.from(section.querySelectorAll('[data-automation-id^="education-"]')).filter(JH.isVisible);
@@ -472,7 +477,7 @@
           Array.from(section.querySelectorAll('button')).find((b) => /^\s*add(\s+another)?\s*$/i.test(JH.txt(b)));
         if (addBtn) {
           JH.mouseClick(addBtn);
-          await JH.sleep(450);
+          await JH.fillSleep(450);
           panels = getPanels();
         }
       }
@@ -592,6 +597,7 @@
     ).filter((b) => JH.isVisible(b) && !skipElements.has(b));
 
     for (const btn of buttons) {
+      JH.throwIfCancelled();
       const curText = JH.txt(btn);
       if (curText && !/^(select one|select|choose)$/i.test(curText)) continue;
 
@@ -711,6 +717,7 @@
     const added = [];
     // Walk ordered pool (JD-matched skills first, then top defaults) until we reach MAX_SKILLS_TO_FILL (10)
     for (const skill of plan.allOrdered) {
+      JH.throwIfCancelled();
       if (chipCount >= MAX_SKILLS_TO_FILL) break;
       const key = String(skill || '').trim().toLowerCase();
       if (existing.has(key) || existing.has(JH.normalizeText(skill))) continue;
@@ -725,7 +732,7 @@
         chipCount++;
         added.push(res.selectedText || skill);
       }
-      await JH.sleep(100);
+      await JH.fillSleep(100);
     }
 
     // Close the Skills search popup cleanly so its option checkboxes don't stay open over the form
@@ -751,6 +758,7 @@
     const wrappers = Array.from(document.querySelectorAll('[data-automation-id="dateInputWrapper"]')).filter(JH.isVisible);
 
     for (const wrap of wrappers) {
+      JH.throwIfCancelled();
       const monthEl = wrap.querySelector('[data-automation-id="dateSectionMonth-input"]');
       const dayEl = wrap.querySelector('[data-automation-id="dateSectionDay-input"]');
       const yearEl = wrap.querySelector('[data-automation-id="dateSectionYear-input"]');
@@ -874,12 +882,19 @@
     trace.push({ label: `Workday Step: ${step}`, widget: 'meta', status: 'info' });
 
     await fillMyInformation(profile, trace, skipElements, filledRecords);
+    JH.throwIfCancelled();
     await fillRepeatingWorkExperience(profile, trace, skipElements, filledRecords);
+    JH.throwIfCancelled();
     await fillRepeatingEducation(profile, trace, skipElements, filledRecords);
+    JH.throwIfCancelled();
     await fillWorkdaySkills(profile, ctx.jobContext, trace, skipElements);
+    JH.throwIfCancelled();
     await fillWorkdaySelfIdentifyAndExtras(profile, trace, skipElements, filledRecords);
+    JH.throwIfCancelled();
     await fillWorkdayQuestionDates(profile, trace, skipElements);
+    JH.throwIfCancelled();
     await fillWorkdayPromptDropdowns(profile, answers, trace, skipElements, filledRecords);
+    JH.throwIfCancelled();
 
     // Run generic sweep for any remaining standard inputs/radios/checkboxes/textareas + Resume PDF upload
     const more = await JH.adapters.Generic.fill({

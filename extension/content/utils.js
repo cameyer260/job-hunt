@@ -45,7 +45,67 @@
   JH.MONTHS = MONTHS;
   JH.getRecentErrors = () => recentErrors.slice();
 
+  class FillCancelledError extends Error {
+    constructor() {
+      super('Autofill stopped by user');
+      this.name = 'FillCancelledError';
+      this.isFillCancelled = true;
+    }
+  }
+  JH.FillCancelledError = FillCancelledError;
+
+  let activeFillController = null;
+
+  JH.beginFillSession = () => {
+    if (activeFillController) {
+      try {
+        activeFillController.abort();
+      } catch {
+        /* ignore */
+      }
+    }
+    activeFillController = new AbortController();
+    return activeFillController.signal;
+  };
+
+  JH.endFillSession = (signal) => {
+    if (activeFillController && (!signal || activeFillController.signal === signal)) {
+      activeFillController = null;
+    }
+  };
+
+  JH.getActiveFillSignal = () => activeFillController?.signal || null;
+
+  JH.cancelActiveFill = () => {
+    if (!activeFillController || activeFillController.signal.aborted) return false;
+    activeFillController.abort();
+    return true;
+  };
+
+  JH.isFillCancelled = () => Boolean(activeFillController?.signal?.aborted);
+
+  JH.throwIfCancelled = (signal = activeFillController?.signal) => {
+    if (signal?.aborted) throw new FillCancelledError();
+  };
+
   JH.sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  JH.fillSleep = (ms, signal = activeFillController?.signal) =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new FillCancelledError());
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new FillCancelledError());
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
 
   JH.txt = (el) => String(el?.innerText || el?.textContent || '').replace(/\s+/g, ' ').trim();
 
@@ -128,9 +188,25 @@
 
   JH.escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-  JH.hostCall = (action, payload = {}) =>
+  JH.hostCall = (action, payload = {}, opts = {}) =>
     new Promise((resolve, reject) => {
+      const signal = opts?.signal;
+      if (signal?.aborted) {
+        reject(new FillCancelledError());
+        return;
+      }
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        reject(new FillCancelledError());
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
       chrome.runtime.sendMessage({ type: 'JH_HOST_CALL', action, payload }, (res) => {
+        signal?.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
         if (chrome.runtime.lastError) {
           reject(new Error(chrome.runtime.lastError.message));
           return;

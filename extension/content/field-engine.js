@@ -287,6 +287,7 @@
 
   // Open ARIA / React-Select combobox, match visible options or type-to-filter, then click match
   async function setCombobox(input, candidates, label = '') {
+    JH.throwIfCancelled();
     const control = input.closest('[class*="__control"], [role="combobox"], .select2-container') || input.parentElement;
     const opener =
       control?.querySelector('[class*="__indicators"], [class*="__value-container"]') ||
@@ -294,7 +295,7 @@
       input;
     input.focus({ preventScroll: true });
     mouseClick(opener);
-    await JH.sleep(160);
+    await JH.fillSleep(160);
 
     const getOptions = () => {
       const listIds = [input.getAttribute('aria-controls'), input.getAttribute('aria-owns')].filter(Boolean);
@@ -335,11 +336,12 @@
       }
 
       for (const query of queries) {
+        JH.throwIfCancelled();
         if (!query) continue;
         setTextValue(input, query, { noBlur: true });
         const deadline = Date.now() + 1800;
         while (Date.now() < deadline) {
-          await JH.sleep(180);
+          await JH.fillSleep(180);
           options = getOptions();
           if (options.length) {
             // Only fall back to secondary candidates ("Other") once we're actually querying them
@@ -354,8 +356,9 @@
     }
 
     if (match) {
+      JH.throwIfCancelled();
       mouseClick(match);
-      await JH.sleep(140);
+      await JH.fillSleep(140);
       highlightSuccess(control || input);
       return { ok: true, selectedText: JH.txt(match) };
     }
@@ -368,30 +371,32 @@
 
   // Workday "Select One" prompt dropdown button -> [data-automation-id="promptOption"]
   async function setWorkdayPromptButton(button, candidates, label = '') {
+    JH.throwIfCancelled();
     mouseClick(button);
     const deadline = Date.now() + 2500;
     let options = [];
     while (Date.now() < deadline) {
-      await JH.sleep(140);
+      await JH.fillSleep(140);
       options = Array.from(
         document.querySelectorAll('[data-automation-id="promptOption"], [role="option"]')
       ).filter(JH.isVisible);
       if (options.length) break;
     }
+    JH.throwIfCancelled();
     const match = pickBestOption(options, candidates, label);
     if (match) {
       mouseClick(match);
-      await JH.sleep(160);
+      await JH.fillSleep(160);
       highlightSuccess(button);
       return { ok: true, selectedText: JH.txt(match) };
     }
     button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await JH.sleep(100);
+    await JH.fillSleep(100);
     // Ensure a failed dropdown is closed so its promptOptions cannot leak into the next dropdown
     if (Array.from(document.querySelectorAll('[data-automation-id="promptOption"], [role="option"]')).some(JH.isVisible)) {
       mouseClick(button);
-      await JH.sleep(120);
+      await JH.fillSleep(120);
     }
     return { ok: false, reason: 'no-wd-prompt-option', available: options.slice(0, 8).map(JH.txt) };
   }
@@ -506,6 +511,7 @@
 
   // Workday searchable typeahead (School, Field of Study, Skills, How Did You Hear nested prompt)
   async function setWorkdaySearchable(input, candidates, label = '', opts = {}) {
+    JH.throwIfCancelled();
     const candList = (Array.isArray(candidates) ? candidates : [candidates])
       .map((c) => String(c || '').trim())
       .filter(Boolean);
@@ -524,7 +530,7 @@
     const openPopup = document.querySelector('[data-automation-id="activeListContainer"], [data-automation-id="promptPopup"]');
     if (openPopup && JH.isVisible(openPopup) && !multiContainer?.contains(openPopup)) {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      await JH.sleep(150);
+      await JH.fillSleep(150);
     }
 
     input.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -590,7 +596,7 @@
       const end = start + timeoutMs;
       let latestOpts = [];
       while (Date.now() < end) {
-        await JH.sleep(140);
+        await JH.fillSleep(140);
         latestOpts = getOpts();
         if (latestOpts.length) {
           const hit = matcherFn(latestOpts);
@@ -624,6 +630,7 @@
     let lastOptions = [];
 
     for (let qi = 0; qi < queries.length; qi++) {
+      JH.throwIfCancelled();
       const q = queries[qi];
       // Allow up to 3s for slow Workday REMOTE_SKILL XHRs (returns immediately once a match arrives or "No Items" appears)
       const timeoutMs = opts.strictSkill ? 3000 : candList.length === 1 ? (initialChips === 0 ? 2200 : 1500) : 2000;
@@ -660,6 +667,7 @@
       const panelToggle = row?.querySelector('[data-automation-id="checkboxPanel"], [data-automation-id="radioBtn"]');
 
       // Click the primary target ONCE (never double-click a div toggle and accidentally uncheck it!)
+      JH.throwIfCancelled();
       if (nativeToggle) {
         mouseClick(nativeToggle);
         if (!nativeToggle.checked) nativeToggle.click();
@@ -668,17 +676,17 @@
       } else {
         mouseClick(match);
       }
-      await JH.sleep(220);
+      await JH.fillSleep(220);
 
       // Fallback only if chip count did NOT increase AND native toggle isn't checked
       const chipAdded = () => !multiContainer || countSelectedChips() > initialChips;
       if (!chipAdded() && !nativeToggle?.checked && match.isConnected && JH.isVisible(match)) {
         mouseClick(match);
-        await JH.sleep(180);
+        await JH.fillSleep(180);
       }
       if (!chipAdded() && !nativeToggle?.checked && row && row !== match && row.isConnected && JH.isVisible(row)) {
         mouseClick(row);
-        await JH.sleep(180);
+        await JH.fillSleep(180);
       }
 
       // If caller requires a confirmed chip (e.g. Workday Skills), verify the chip count actually increased
@@ -734,17 +742,24 @@
   }
 
   async function attachResumeToPage(variantId) {
+    JH.throwIfCancelled();
     const inputs = Array.from(document.querySelectorAll('input[type="file"]')).filter(
       (input) => !input.disabled && !(input.files && input.files.length) && isResumeFileInput(input)
     );
     if (!inputs.length) return { attached: 0, reason: 'no-resume-input' };
 
-    const resume = await JH.hostCall('get_resume', { variant_id: variantId || '' });
+    const resume = await JH.hostCall(
+      'get_resume',
+      { variant_id: variantId || '' },
+      { signal: JH.getActiveFillSignal() }
+    );
+    JH.throwIfCancelled();
     if (!resume?.data_base64) return { attached: 0, reason: 'no-resume-data' };
 
     const file = base64ToFile(resume.data_base64, resume.filename, resume.mime_type);
     let attached = 0;
     for (const input of inputs) {
+      JH.throwIfCancelled();
       const dt = new DataTransfer();
       dt.items.add(file);
       input.files = dt.files;

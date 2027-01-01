@@ -21,6 +21,7 @@
     ];
 
     for (const [sel, val, key] of directMap) {
+      JH.throwIfCancelled();
       if (!val) continue;
       const el = document.querySelector(sel);
       if (!el || !JH.isVisible(el) || (el.value && el.value.trim())) continue;
@@ -41,6 +42,7 @@
     }
 
     // Greenhouse React-Select location autocomplete (`#candidate-location`)
+    JH.throwIfCancelled();
     const locInput = document.querySelector('#candidate-location, input[id*="candidate-location"]');
     if (locInput && JH.isVisible(locInput) && !locInput.value) {
       const locText = [P.city, P.state, P.country].filter(Boolean).join(', ');

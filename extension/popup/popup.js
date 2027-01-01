@@ -20,6 +20,9 @@ function tabAction(command, payload = {}) {
 
 const hostBadge = document.getElementById('hostBadge');
 const hostMeta = document.getElementById('hostMeta');
+const btnFill = document.getElementById('btnFill');
+const btnStop = document.getElementById('btnStop');
+const btnDraftAll = document.getElementById('btnDraftAll');
 const actionStatus = document.getElementById('actionStatus');
 const aiHarness = document.getElementById('aiHarness');
 const aiEffort = document.getElementById('aiEffort');
@@ -28,6 +31,46 @@ const aiStatus = document.getElementById('aiStatus');
 const answerCount = document.getElementById('answerCount');
 const answerList = document.getElementById('answerList');
 const logList = document.getElementById('logList');
+
+function setActionStatus(text, tone = '') {
+  actionStatus.textContent = text;
+  actionStatus.className = `status-msg ${tone}`.trim();
+}
+
+function setPopupAutofilling(active, message = '') {
+  if (active) {
+    btnFill.style.display = 'none';
+    btnFill.disabled = true;
+    btnStop.style.display = 'block';
+    btnStop.disabled = false;
+    btnStop.textContent = '■ Stop Autofill';
+    btnDraftAll.disabled = true;
+    if (message) setActionStatus(message, 'running');
+  } else {
+    btnStop.style.display = 'none';
+    btnStop.disabled = false;
+    btnStop.textContent = '■ Stop Autofill';
+    btnFill.style.display = 'block';
+    btnFill.disabled = false;
+    btnDraftAll.disabled = false;
+  }
+}
+
+async function syncTabFillState(showIdleStatus = false) {
+  try {
+    const ping = await tabAction('JH_PING_PAGE');
+    if (ping?.isAutofilling) {
+      setPopupAutofilling(true, ping.statusText || 'Autofilling page…');
+    } else {
+      setPopupAutofilling(false);
+      if (showIdleStatus && ping?.statusText) {
+        setActionStatus(ping.statusText, ping.statusText.startsWith('Stopped') ? 'warn' : '');
+      }
+    }
+  } catch {
+    setPopupAutofilling(false);
+  }
+}
 
 async function loadState() {
   try {
@@ -44,6 +87,7 @@ async function loadState() {
 
     renderAnswers(data.answers || {});
     await loadLogs();
+    await syncTabFillState();
   } catch (err) {
     hostBadge.textContent = 'Offline';
     hostBadge.className = 'badge err';
@@ -124,44 +168,60 @@ async function loadLogs() {
   }
 }
 
-document.getElementById('btnFill').addEventListener('click', async () => {
-  actionStatus.textContent = 'Autofilling page…';
+btnFill.addEventListener('click', async () => {
+  setPopupAutofilling(true, 'Autofilling page…');
   try {
     const res = await tabAction('JH_CMD_FILL');
-    actionStatus.textContent = res?.summaryText || 'Fill triggered.';
+    setActionStatus(res?.summaryText || 'Fill finished.', res?.cancelled ? 'warn' : '');
   } catch (err) {
-    actionStatus.textContent = err.message;
+    setActionStatus(err.message);
+  } finally {
+    setPopupAutofilling(false);
   }
 });
 
-document.getElementById('btnDraftAll').addEventListener('click', async () => {
-  actionStatus.textContent = 'Drafting visible open questions…';
+btnStop.addEventListener('click', async () => {
+  btnStop.disabled = true;
+  btnStop.textContent = 'Stopping…';
+  setActionStatus('Stopping autofill…', 'warn');
+  try {
+    await tabAction('JH_CMD_STOP');
+    // Poll briefly in case popup opened mid-fill without holding the JH_CMD_FILL promise
+    setTimeout(() => syncTabFillState(true), 300);
+  } catch (err) {
+    setActionStatus(err.message);
+    setPopupAutofilling(false);
+  }
+});
+
+btnDraftAll.addEventListener('click', async () => {
+  setActionStatus('Drafting visible open questions…', 'running');
   try {
     const res = await tabAction('JH_CMD_DRAFT_ALL');
-    actionStatus.textContent = res?.summaryText || 'Drafting finished.';
+    setActionStatus(res?.summaryText || 'Drafting finished.');
   } catch (err) {
-    actionStatus.textContent = err.message;
+    setActionStatus(err.message);
   }
 });
 
 document.getElementById('btnLogApp').addEventListener('click', async () => {
-  actionStatus.textContent = 'Logging application…';
+  setActionStatus('Logging application…');
   try {
     const res = await tabAction('JH_CMD_LOG_APP');
-    actionStatus.textContent = res?.summaryText || 'Logged to applications.csv.';
+    setActionStatus(res?.summaryText || 'Logged to applications.csv.');
   } catch (err) {
-    actionStatus.textContent = err.message;
+    setActionStatus(err.message);
   }
 });
 
 document.getElementById('btnCaptureBug').addEventListener('click', async () => {
-  actionStatus.textContent = 'Capturing sanitized form snapshot…';
+  setActionStatus('Capturing sanitized form snapshot…');
   try {
     const res = await tabAction('JH_CMD_CAPTURE_BUG');
-    actionStatus.textContent = res?.summaryText || 'Bug snapshot saved.';
+    setActionStatus(res?.summaryText || 'Bug snapshot saved.');
     await loadLogs();
   } catch (err) {
-    actionStatus.textContent = err.message;
+    setActionStatus(err.message);
   }
 });
 

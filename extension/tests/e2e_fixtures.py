@@ -643,6 +643,62 @@ def main():
                 assert "Failed 0" in gem_status, f"Gem should have 0 failures, got: {gem_status!r}"
                 print("[PASS] Gem: CSS-in-JS sibling labels, nameless radio/checkbox grouping, EEO race, grad date, major textarea, resume PDF")
 
+                # ── TEST 5c: Active autofilling status + Stop button cancellation on multi-step Workday fixture ──
+                page.goto(f"{fixture_base}/workday.html", wait_until="networkidle")
+                wait_overlay_ready(page)
+                time.sleep(0.3)
+                click_overlay(page, "btnFill")
+                page.wait_for_function(
+                    """() => {
+                        const sr = document.getElementById('jh-autofill-root')?.shadowRoot;
+                        if (!sr) return false;
+                        const panel = sr.getElementById('panel');
+                        const stopBtn = sr.getElementById('btnStop');
+                        const pill = sr.getElementById('runningPill');
+                        const status = sr.getElementById('statusBox');
+                        return Boolean(
+                            panel?.classList.contains('autofilling') &&
+                            stopBtn && stopBtn.style.display !== 'none' && !stopBtn.disabled &&
+                            pill && getComputedStyle(pill).display !== 'none' &&
+                            status?.classList.contains('running')
+                        );
+                    }""",
+                    timeout=3000,
+                )
+                time.sleep(0.45)
+                click_overlay(page, "btnStop")
+                page.wait_for_function(
+                    """() => {
+                        const sr = document.getElementById('jh-autofill-root')?.shadowRoot;
+                        if (!sr) return false;
+                        const panel = sr.getElementById('panel');
+                        const stopBtn = sr.getElementById('btnStop');
+                        const fillBtn = sr.getElementById('btnFill');
+                        const status = sr.getElementById('statusBox');
+                        return Boolean(
+                            !panel?.classList.contains('autofilling') &&
+                            stopBtn?.style.display === 'none' &&
+                            fillBtn?.style.display !== 'none' && !fillBtn.disabled &&
+                            (status?.textContent || '').startsWith('Stopped') &&
+                            status?.classList.contains('warn')
+                        );
+                    }""",
+                    timeout=3000,
+                )
+                chips_right_after_stop = page.locator('#skills_chips [data-automation-id="selectedItem"]').count()
+                assert chips_right_after_stop < 10, f"Stop did not abort before all 10 skills filled: {chips_right_after_stop}"
+                time.sleep(0.8)
+                chips_later = page.locator('#skills_chips [data-automation-id="selectedItem"]').count()
+                assert chips_later == chips_right_after_stop, f"Autofill kept mutating DOM after Stop ({chips_right_after_stop} -> {chips_later})!"
+                # Verify Autofill Page can cleanly resume/run again after being stopped
+                click_overlay(page, "btnFill")
+                page.wait_for_function(
+                    "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
+                    timeout=20000,
+                )
+                assert page.locator('#skills_chips [data-automation-id="selectedItem"]').count() == 10
+                print("[PASS] Stop button: live autofilling indicator, immediate cancellation, no post-stop mutation, clean resume")
+
                 # ── TEST 6: False-positive guard (Google search & generic non-app pages with "intern" + textareas) ──
                 google_search_html = """<!DOCTYPE html>
                 <html lang="en">

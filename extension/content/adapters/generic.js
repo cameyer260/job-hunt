@@ -73,6 +73,7 @@
     });
 
     for (const el of controls) {
+      JH.throwIfCancelled();
       if (el.type === 'radio') {
         const groupBox = el.name ? null : JH.getChoiceGroup?.(el);
         const groupKey = el.name || groupBox || JH.getRadioGroupQuestion(el) || el.id;
@@ -254,6 +255,7 @@
     }
 
     // 2. Resume PDF upload (unless caller already attached it)
+    JH.throwIfCancelled();
     if (!ctx.skipResume) {
       try {
         const res = await JH.attachResumeToPage(resumeVariantId);
@@ -267,6 +269,7 @@
           });
         }
       } catch (err) {
+        if (err?.isFillCancelled) throw err;
         trace.push({
           label: 'Resume Upload',
           widget: 'file',

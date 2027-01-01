@@ -27,6 +27,11 @@
       overflow: hidden;
       font-size: 12.5px;
       line-height: 1.4;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .panel.autofilling {
+      border-color: #3b82f6;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(59, 130, 246, 0.45);
     }
     .panel.collapsed {
       width: auto;
@@ -89,6 +94,28 @@
     .pill.applied { background: rgba(63, 185, 80, 0.2); color: #3fb950; }
     .pill.tracked { background: rgba(88, 166, 255, 0.2); color: #58a6ff; }
     .pill.warn { background: rgba(210, 153, 34, 0.2); color: #facc15; }
+    .pill.running {
+      display: none;
+      align-items: center;
+      gap: 5px;
+      background: rgba(37, 99, 235, 0.24);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.45);
+    }
+    .panel.autofilling .pill.running { display: inline-flex; }
+    .panel.autofilling #trackerPill { display: none; }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #60a5fa;
+      flex-shrink: 0;
+      animation: jhPulse 1.1s ease-in-out infinite;
+    }
+    @keyframes jhPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.8); }
+    }
     .icon-btn {
       appearance: none;
       background: transparent;
@@ -106,6 +133,19 @@
     }
     .icon-btn:hover { color: #e6edf3; border-color: #58a6ff; }
     .icon-btn.close:hover { color: #fca5a5; border-color: #f85149; }
+    .icon-btn.hdr-stop {
+      display: none;
+      width: auto;
+      padding: 0 7px;
+      gap: 3px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: #dc2626;
+      border-color: #ef4444;
+      color: #fff;
+    }
+    .icon-btn.hdr-stop:hover { background: #b91c1c; border-color: #f87171; color: #fff; }
+    .panel.collapsed.autofilling .icon-btn.hdr-stop { display: inline-flex; }
 
     .body {
       padding: 10px;
@@ -154,6 +194,8 @@
     .btn:disabled { opacity: 0.55; cursor: wait; }
     .btn.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
     .btn.primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn.danger { background: #dc2626; border-color: #ef4444; color: #fff; }
+    .btn.danger:hover:not(:disabled) { background: #b91c1c; border-color: #f87171; }
     .btn.ai { background: #6d28d9; border-color: #7c3aed; color: #fff; }
     .btn.ai:hover:not(:disabled) { background: #5b21b6; }
     .btn.ok { background: #15803d; border-color: #16a34a; color: #fff; }
@@ -168,10 +210,29 @@
       border-radius: 7px;
       padding: 6px 8px;
       word-break: break-word;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     .status.clickable { cursor: pointer; }
     .status.ok { border-color: rgba(63, 185, 80, 0.45); color: #86efac; }
     .status.err { border-color: rgba(248, 81, 73, 0.5); color: #fca5a5; }
+    .status.warn { border-color: rgba(210, 153, 34, 0.55); color: #fde047; }
+    .status.running {
+      border-color: rgba(59, 130, 246, 0.6);
+      background: rgba(37, 99, 235, 0.14);
+      color: #bfdbfe;
+      font-weight: 600;
+    }
+    .status.running::before {
+      content: '';
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #60a5fa;
+      flex-shrink: 0;
+      animation: jhPulse 1.1s ease-in-out infinite;
+    }
     .trace-details {
       display: none;
       max-height: 140px;
@@ -251,8 +312,10 @@
             <span class="logo">JH</span>
             <span class="title" id="atsTitle">Autofill</span>
             <span class="pill" id="trackerPill">…</span>
+            <span class="pill running" id="runningPill"><span class="pulse-dot"></span>Autofilling</span>
           </div>
           <div class="hdr-actions">
+            <button class="icon-btn hdr-stop" id="btnHdrStop" title="Stop autofilling">■ Stop</button>
             <button class="icon-btn" id="btnToggle" title="Collapse / expand">−</button>
             <button class="icon-btn close" id="btnClose" title="Close overlay">×</button>
           </div>
@@ -266,6 +329,7 @@
             <select id="resumeSelect"></select>
           </div>
           <button class="btn primary" id="btnFill">Autofill Page</button>
+          <button class="btn danger" id="btnStop" style="display:none">■ Stop Autofill</button>
           <label class="toggle-row" title="Automatically use fast AI to answer remaining unknown dropdowns, radios, and short fields">
             <input type="checkbox" id="chkAiFallback" checked />
             <span>✦ AI fallback for unknown fields</span>
@@ -306,9 +370,12 @@
     const btnClose = $('btnClose');
     const atsTitle = $('atsTitle');
     const trackerPill = $('trackerPill');
+    const runningPill = $('runningPill');
+    const btnHdrStop = $('btnHdrStop');
     const resumeSelect = $('resumeSelect');
     const resumeHint = $('resumeHint');
     const btnFill = $('btnFill');
+    const btnStop = $('btnStop');
     const chkAiFallback = $('chkAiFallback');
     const btnDraftAll = $('btnDraftAll');
     const btnNextSkill = $('btnNextSkill');
@@ -356,15 +423,47 @@
       close();
     });
 
+    function setAutofilling(active, statusMessage = '') {
+      panel.classList.toggle('autofilling', Boolean(active));
+      if (active) {
+        btnFill.style.display = 'none';
+        btnFill.disabled = true;
+        btnStop.style.display = 'block';
+        btnStop.disabled = false;
+        btnStop.textContent = '■ Stop Autofill';
+        btnHdrStop.disabled = false;
+        btnDraftAll.disabled = true;
+        if (statusMessage) setStatus(statusMessage, 'running');
+      } else {
+        btnStop.style.display = 'none';
+        btnStop.disabled = false;
+        btnStop.textContent = '■ Stop Autofill';
+        btnHdrStop.disabled = false;
+        btnFill.style.display = 'block';
+        btnFill.disabled = false;
+        btnDraftAll.disabled = false;
+      }
+    }
+
+    function triggerStop() {
+      btnStop.disabled = true;
+      btnStop.textContent = 'Stopping…';
+      btnHdrStop.disabled = true;
+      setStatus('Stopping autofill…', 'warn');
+      handlers.onStop?.();
+    }
+
     btnFill.addEventListener('click', async () => {
-      btnFill.disabled = true;
-      setStatus('Filling form…');
+      setAutofilling(true, 'Autofilling form…');
       try {
         await handlers.onFill(resumeSelect.value);
       } finally {
-        btnFill.disabled = false;
+        setAutofilling(false);
       }
     });
+
+    btnStop.addEventListener('click', triggerStop);
+    btnHdrStop.addEventListener('click', triggerStop);
 
     btnDraftAll.addEventListener('click', async () => {
       btnDraftAll.disabled = true;
@@ -544,7 +643,9 @@
       host,
       shadow,
       close,
+      setAutofilling,
       setStatus,
+      getStatusText: () => statusBox.textContent || '',
       setTraceDetails,
       setAts,
       setTrackerStatus,

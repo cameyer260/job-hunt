@@ -17,9 +17,9 @@
   let isAutofilling = false;
   let lastUrl = location.href;
 
-  async function ensureProfileData(forceRefresh = false) {
+  async function ensureProfileData(forceRefresh = false, signal = null) {
     if (cachedData && !forceRefresh) return cachedData;
-    cachedData = await JH.hostCall('get_profile');
+    cachedData = await JH.hostCall('get_profile', {}, signal ? { signal } : {});
     return cachedData;
   }
 
@@ -48,7 +48,8 @@
     return [];
   }
 
-  async function runAiFallbackForUnknowns(trace, filledRecords, jobCtx) {
+  async function runAiFallbackForUnknowns(trace, filledRecords, jobCtx, signal) {
+    JH.throwIfCancelled(signal);
     const eligible = [];
     for (const rec of trace) {
       if (rec.status !== 'skipped_unknown') continue;
@@ -77,26 +78,33 @@
     if (!eligible.length) return 0;
 
     overlay?.setStatus(
-      `Checking ${eligible.length} unknown field${eligible.length === 1 ? '' : 's'} with AI…`,
-      ''
+      `Autofilling: checking ${eligible.length} unknown field${eligible.length === 1 ? '' : 's'} with AI…`,
+      'running'
     );
 
     let res;
     try {
-      res = await JH.hostCall('fill_unknown_fields', {
-        fields: eligible.map((e) => e.item),
-        company: jobCtx.company || '',
-        role: jobCtx.role || '',
-        job_description: jobCtx.jobDescription || '',
-      });
-    } catch {
+      res = await JH.hostCall(
+        'fill_unknown_fields',
+        {
+          fields: eligible.map((e) => e.item),
+          company: jobCtx.company || '',
+          role: jobCtx.role || '',
+          job_description: jobCtx.jobDescription || '',
+        },
+        { signal }
+      );
+    } catch (err) {
+      if (err?.isFillCancelled) throw err;
       return 0;
     }
 
+    JH.throwIfCancelled(signal);
     const answers = res?.answers || {};
     let aiCount = 0;
 
     for (const { id, rec } of eligible) {
+      JH.throwIfCancelled(signal);
       const answer = answers[id];
       if (typeof answer !== 'string' || !answer.trim()) continue;
       const val = answer.trim();
@@ -138,23 +146,47 @@
     return aiCount;
   }
 
+  function stopFill() {
+    const cancelledLocal = JH.cancelActiveFill();
+    if (isTopFrame && document.querySelector('iframe[src]')) {
+      chrome.runtime.sendMessage({
+        type: 'JH_RELAY_TO_FRAMES',
+        inner: { type: 'JH_IFRAME_STOP' },
+      });
+    }
+    if (isAutofilling || cancelledLocal) {
+      overlay?.setStatus('Stopping autofill…', 'warn');
+    }
+    return { ok: true, stopped: isAutofilling || cancelledLocal };
+  }
+
   async function runFill(resumeVariantId) {
-    const data = await ensureProfileData(true);
-    if (!data?.profile) {
-      const msg = 'No autofill.json found — run `job-hunt autofill init`.';
-      overlay?.setStatus(msg, 'err');
-      return { ok: false, summaryText: msg };
+    if (isAutofilling) {
+      return { ok: false, alreadyRunning: true, summaryText: 'Autofill is already running.' };
     }
 
+    const signal = JH.beginFillSession();
     const jobCtx = JH.extractJobContext();
     const adapter = pickAdapter(jobCtx.ats);
     const trace = [];
     const startedAt = new Date().toISOString();
 
-    let filledRecords;
+    let filledRecords = [];
     let aiFilledCount = 0;
+    let wasCancelled = false;
+    let unexpectedError = null;
+
     isAutofilling = true;
+    overlay?.setAutofilling?.(true, 'Autofilling form…');
     try {
+      const data = await ensureProfileData(true, signal);
+      JH.throwIfCancelled(signal);
+      if (!data?.profile) {
+        const msg = 'No autofill.json found — run `job-hunt autofill init`.';
+        overlay?.setStatus(msg, 'err');
+        return { ok: false, summaryText: msg };
+      }
+
       filledRecords = await adapter.fill({
         profile: data.profile,
         answers: data.answers || {},
@@ -163,16 +195,38 @@
         trace,
       });
 
+      JH.throwIfCancelled(signal);
+
       // Pass 2: automatic batched fast-LLM fallback for any remaining unresolved structured fields
       if (isTopFrame && overlay?.isAiFallbackEnabled?.() !== false) {
-        aiFilledCount = await runAiFallbackForUnknowns(trace, filledRecords, jobCtx);
+        aiFilledCount = await runAiFallbackForUnknowns(trace, filledRecords, jobCtx, signal);
+      }
+    } catch (err) {
+      if (err?.isFillCancelled) {
+        wasCancelled = true;
+        // Close any open dropdown/typeahead popup cleanly when cancelled mid-fill
+        try {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        } catch {
+          /* ignore */
+        }
+      } else {
+        unexpectedError = err;
       }
     } finally {
+      JH.endFillSession(signal);
       isAutofilling = false;
+      overlay?.setAutofilling?.(false);
     }
 
-    // 300ms post-fill read-back verification to detect controlled inputs that reverted
-    const stickFailures = await JH.verifyFilledFields(filledRecords);
+    if (unexpectedError) {
+      const msg = `Autofill error: ${unexpectedError.message || unexpectedError}`;
+      overlay?.setStatus(msg, 'err');
+      return { ok: false, summaryText: msg };
+    }
+
+    // 300ms post-fill read-back verification (skip wait when user explicitly stopped)
+    const stickFailures = wasCancelled ? [] : await JH.verifyFilledFields(filledRecords);
 
     // Refresh inline AI draft buttons on any newly revealed/visible open questions
     const openQs = JH.scanAndInjectInlineDraftButtons(() => JH.extractJobContext());
@@ -203,6 +257,7 @@
         failed_to_stick: stickFailures.length,
         skipped_unknown: skippedCount,
         open_questions_visible: openQs.length,
+        cancelled: wasCancelled,
       },
       fields: serializableTrace,
       console_errors: JH.getRecentErrors(),
@@ -213,11 +268,18 @@
     JH.hostCall('save_trace_log', tracePayload).catch(() => {});
 
     // If top frame hosts an embedded ATS iframe (e.g., iCIMS / Greenhouse iframe), also relay fill into frames
-    if (isTopFrame && filledCount === 0 && document.querySelector('iframe[src]')) {
+    if (!wasCancelled && isTopFrame && filledCount === 0 && document.querySelector('iframe[src]')) {
       chrome.runtime.sendMessage({
         type: 'JH_RELAY_TO_FRAMES',
         inner: { type: 'JH_IFRAME_FILL', payload: { resumeVariantId } },
       });
+    }
+
+    if (wasCancelled) {
+      const summaryText = `Stopped — filled ${filledCount} field${filledCount === 1 ? '' : 's'} before stopping.`;
+      overlay?.setTraceDetails?.(serializableTrace);
+      overlay?.setStatus(summaryText, 'warn');
+      return { ok: true, cancelled: true, summaryText, trace: tracePayload };
     }
 
     const summaryText = `Filled ${filledCount}${aiFilledCount ? ` (${aiFilledCount} AI)` : ''} · Skipped ${skippedCount} · Failed ${failedCount}${
@@ -425,6 +487,7 @@
     const ctx = JH.extractJobContext();
     overlay = JH.createOverlay({
       onFill: runFill,
+      onStop: stopFill,
       onDraftAll: runDraftAll,
       onLogApplied: runLogApplied,
       onCaptureBug: runCaptureBug,
@@ -455,6 +518,7 @@
         }
       },
       onClose: () => {
+        if (isAutofilling) stopFill();
         dismissed = true;
         overlay = null;
         clearTimeout(mutationTimer);
@@ -537,11 +601,19 @@
       runFill(msg.payload?.resumeVariantId).then(sendResponse);
       return true;
     }
+    if (msg.type === 'JH_CMD_STOP' && isTopFrame) {
+      sendResponse(stopFill());
+      return false;
+    }
     if (msg.type === 'JH_IFRAME_FILL' && !isTopFrame) {
       if (JH.hasApplicationForm()) {
         runFill(msg.payload?.resumeVariantId).then(sendResponse);
         return true;
       }
+      return false;
+    }
+    if (msg.type === 'JH_IFRAME_STOP' && !isTopFrame) {
+      sendResponse({ ok: true, stopped: JH.cancelActiveFill() });
       return false;
     }
     if (msg.type === 'JH_CMD_DRAFT_ALL' && isTopFrame) {
@@ -557,7 +629,13 @@
       return true;
     }
     if (msg.type === 'JH_PING_PAGE' && isTopFrame) {
-      sendResponse({ ok: true, ats: JH.detectAts(), context: JH.extractJobContext() });
+      sendResponse({
+        ok: true,
+        ats: JH.detectAts(),
+        context: JH.extractJobContext(),
+        isAutofilling,
+        statusText: overlay?.getStatusText?.() || '',
+      });
       return false;
     }
     return false;

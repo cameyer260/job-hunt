@@ -14,6 +14,7 @@
     ).filter(JH.isVisible);
 
     for (const group of yesNoGroups) {
+      JH.throwIfCancelled();
       const buttons = Array.from(group.querySelectorAll('button')).filter(
         (b) => b.type === 'button' && !b.disabled && JH.isVisible(b)
       );
