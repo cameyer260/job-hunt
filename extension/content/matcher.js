@@ -306,6 +306,18 @@
         push('Heterosexual / Straight');
       }
     } else if (semanticKey === 'eeo.veteran_status') {
+      const v = String(primaryValue || '');
+      const isNonVeteran =
+        /\b(not\s+a\s+(?:protected\s+)?veteran|non[\s-]?veteran|^no$)\b/i.test(v) &&
+        !/\b(identify\s+as\s+(?:a\s+|one\s+or\s+more\b.*\b)?veterans?|i\s+am\s+a\s+(?:protected\s+|disabled\s+|military\s+)?veteran)\b/i.test(
+          v
+        );
+      if (isNonVeteran) {
+        // Prefer "I am not a veteran" before "I am not a protected veteran" so 4-option VEVRAA
+        // dropdowns pick the non-veteran choice rather than "I identify as a veteran, just not a protected veteran".
+        return ['I am not a veteran', 'Not a veteran', 'I am not a protected veteran', 'No'];
+      }
+      push('I am not a veteran');
       push('I am not a protected veteran');
       push('Not a veteran');
       push('No');

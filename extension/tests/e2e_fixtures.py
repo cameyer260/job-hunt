@@ -532,6 +532,12 @@ def main():
                 assert page.text_content("#wd_ethnicity_walmart").strip() == "Hispanic (United States of America)", (
                     f"Expected Hispanic (never Asian/No Hispanic Origin!), got {page.text_content('#wd_ethnicity_walmart')!r}"
                 )
+                assert page.text_content("#personalInfoUS--veteranStatus").strip() == "I AM NOT A VETERAN", (
+                    f"4-option VEVRAA veteran dropdown must pick 'I AM NOT A VETERAN' (never 'I IDENTIFY AS A VETERAN, JUST NOT A PROTECTED VETERAN'!), got {page.text_content('#personalInfoUS--veteranStatus')!r}"
+                )
+                assert page.text_content("#wd_veteran_ofccp").strip() == "I am not a protected veteran", (
+                    f"3-option OFCCP veteran dropdown should pick 'I am not a protected veteran', got {page.text_content('#wd_veteran_ofccp')!r}"
+                )
                 assert page.input_value('#workExperience-4--jobTitle') == "Software Engineer Intern"
                 assert page.input_value('#workExperience-4--companyName') == "ExampleTech"
                 assert page.input_value('#workExperience-4--location') == "Remote", (

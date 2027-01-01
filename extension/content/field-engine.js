@@ -89,6 +89,9 @@
 
     const NEGATED_HISPANIC_RE = /\b(not|no|non|without)\s+(?:of\s+)?(?:hispanic|latino|latinx)\b/;
     const POS_HISPANIC_RE = /\b(?:hispanic|latino|latinx)\b/;
+    const POS_VETERAN_RE =
+      /\b(?:i\s+identify\s+as\s+(?:a\s+|one\s+or\s+more\b.*\b)?veterans?|i\s+am\s+a\s+(?:protected\s+|disabled\s+|military\s+)?veteran|yes\b.*\bveterans?|other\s+veteran|non\s+protected\s+veteran|veterans?\b.*\b(?:just|but)\s+not\b)\b/;
+    const NEG_VETERAN_RE = /\b(?:not\s+a\s+(?:protected\s+)?veteran|non\s+veteran|no\b.*\bveteran)\b/;
 
     for (const cand of candidates) {
       if (!cand) continue;
@@ -98,13 +101,19 @@
       if (!wantNorm) continue;
 
       // Guard against negated EEO options ("Asian/No Hispanic Origin", "White (Not Hispanic or Latino)")
-      // matching positive "Hispanic or Latino" candidates (and vice versa).
+      // matching positive "Hispanic or Latino" candidates (and vice versa), and guard non-veteran
+      // candidates against positive-veteran options like "I IDENTIFY AS A VETERAN, JUST NOT A PROTECTED VETERAN".
       const wantNegHispanic = NEGATED_HISPANIC_RE.test(wantNorm);
       const wantPosHispanic = POS_HISPANIC_RE.test(wantNorm) && !wantNegHispanic;
+      const wantPosVeteran = POS_VETERAN_RE.test(wantNorm);
+      const wantNotVeteran = NEG_VETERAN_RE.test(wantNorm) && !wantPosVeteran;
       const eligible = items.filter((item) => {
         const itemNeg = NEGATED_HISPANIC_RE.test(item.normText);
         if (wantPosHispanic && itemNeg) return false;
         if (wantNegHispanic && POS_HISPANIC_RE.test(item.normText) && !itemNeg) return false;
+        const itemPosVet = POS_VETERAN_RE.test(item.normText);
+        if (wantNotVeteran && itemPosVet) return false;
+        if (wantPosVeteran && NEG_VETERAN_RE.test(item.normText) && !itemPosVet) return false;
         return true;
       });
       if (!eligible.length) continue;

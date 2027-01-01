@@ -191,6 +191,14 @@
         <label for="wd_ethnicity_walmart">Please select your ethnicity.</label>
         <button id="wd_ethnicity_walmart" type="button" aria-haspopup="listbox">Select One</button>
       </div>
+      <div data-automation-id="formField-veteranStatus">
+        <label for="personalInfoUS--veteranStatus">Please indicate your veteran status:</label>
+        <button id="personalInfoUS--veteranStatus" name="veteranStatus" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
+      <div data-automation-id="formField-veteranStatusOfccp">
+        <label for="wd_veteran_ofccp">Protected Veteran Status</label>
+        <button id="wd_veteran_ofccp" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
 
       <!-- Resume PDF upload -->
       <div>
@@ -360,6 +368,17 @@
       'Asian/No Hispanic Origin (United States of America)',
       'Hispanic (United States of America)',
       'White/No Hispanic Origin (United States of America)',
+    ]);
+    bindPrompt('personalInfoUS--veteranStatus', [
+      'I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF A PROTECTED VETERAN',
+      'I IDENTIFY AS A VETERAN, JUST NOT A PROTECTED VETERAN',
+      'I AM NOT A VETERAN',
+      'I DO NOT WISH TO ANSWER',
+    ]);
+    bindPrompt('wd_veteran_ofccp', [
+      'I identify as one or more of the classifications of protected veteran listed above',
+      'I am not a protected veteran',
+      "I don't wish to answer",
     ]);
 
     // Repeating Work Experience Add handler
