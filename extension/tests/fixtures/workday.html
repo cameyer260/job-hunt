@@ -165,6 +165,10 @@
         <div data-automation-id="richText"><p>Are you able to perform the essential functions indicated in this job posting with or without reasonable accommodation?</p></div>
         <button id="primaryQuestionnaire--essential" name="essential" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
       </div>
+      <div data-fkit-id="primaryQuestionnaire--essentialLong">
+        <div data-automation-id="richText"><p>Can you perform the essential functions of the position(s) for which you are applying with or without reasonable accommodation?</p></div>
+        <button id="primaryQuestionnaire--essentialLong" name="essentialLong" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
+      </div>
       <div data-fkit-id="primaryQuestionnaire--berkshire">
         <div data-automation-id="richText"><p>Have you ever worked (or currently work) for any Berkshire Hathaway company or any of its affiliates? Any related company must be disclosed.</p></div>
         <button id="primaryQuestionnaire--berkshire" name="berkshire" type="button" aria-haspopup="listbox" aria-label="Select One Required">Select One</button>
@@ -220,6 +224,19 @@
       <div data-automation-id="formField-veteranStatusOfccp">
         <label for="wd_veteran_ofccp">Protected Veteran Status</label>
         <button id="wd_veteran_ofccp" type="button" aria-haspopup="listbox">Select One</button>
+      </div>
+      <!-- Copart WD115 ethnicityMulti checkbox group (must resolve via eeo.race -> White fallback, NOT eeo.hispanic_or_latino!) -->
+      <fieldset id="wd_eth_multi_fs">
+        <div><input type="checkbox" id="6a39cd4d-ethnicityMulti" /><label for="6a39cd4d-ethnicityMulti">Asian (Not Hispanic or Latino) (United States of America)</label></div>
+        <div><input type="checkbox" id="6a39cd4e-ethnicityMulti" /><label for="6a39cd4e-ethnicityMulti">White (Not Hispanic or Latino) (United States of America)</label></div>
+      </fieldset>
+      <!-- WD115 Self-Identify Signature Date (id ends with --dateSignedOn, no data-automation-id="dateSignedOn") -->
+      <div data-automation-id="formField-dateSignedOn">
+        <div id="selfIdentifiedDisabilityData--dateSignedOn" data-automation-id="dateInputWrapper">
+          <input id="selfIdentifiedDisabilityData--dateSignedOn-dateSectionMonth-input" data-automation-id="dateSectionMonth-input" type="text" aria-label="Month" />
+          <input id="selfIdentifiedDisabilityData--dateSignedOn-dateSectionDay-input" data-automation-id="dateSectionDay-input" type="text" aria-label="Day" />
+          <input id="selfIdentifiedDisabilityData--dateSignedOn-dateSectionYear-input" data-automation-id="dateSectionYear-input" type="text" aria-label="Year" />
+        </div>
       </div>
 
       <!-- Resume PDF upload -->
@@ -392,6 +409,7 @@
       'Require Sponsorship',
     ]);
     bindPrompt('primaryQuestionnaire--essential', ['Yes', 'No']);
+    bindPrompt('primaryQuestionnaire--essentialLong', ['Yes', 'No']);
     bindPrompt('primaryQuestionnaire--berkshire', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--minGpa', ['Yes', 'No']);
     bindPrompt('secondaryQuestionnaire--hybridAi', ['Yes', 'No']);

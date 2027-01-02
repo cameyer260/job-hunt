@@ -26,6 +26,35 @@
         <label><input type="radio" name="reloc" value="No" /> No</label>
       </li>
       <li class="application-question">
+        <div class="application-label">What is your anticipated start date? (Month/Year)</div>
+        <input id="lev_start" name="cards[start][field0]" type="text" />
+      </li>
+      <li class="application-question">
+        <div class="application-label">Year of High School Graduation</div>
+        <select id="lev_hs_year" name="cards[hs][field0]">
+          <option value="">Select...</option>
+          <option value="2024">2024</option>
+          <option value="2027">2027</option>
+        </select>
+      </li>
+      <li class="application-question">
+        <div class="application-label">Which university are you currently attending or did you last attend? Please select "Other (School Not Listed)" if your school is not listed.</div>
+        <select id="lev_uni" name="cards[uni][field0]">
+          <option value="">Select...</option>
+          <option value="MIT">MIT</option>
+          <option value="Other (School Not Listed)">Other (School Not Listed)</option>
+        </select>
+      </li>
+      <li class="application-question">
+        <div class="application-label">Please include your intended graduation year for the degree or relevant learning program that you are currently pursuing or have completed.</div>
+        <select id="lev_grad_year" name="cards[grad][field0]">
+          <option value="">Select...</option>
+          <option value="2026">2026</option>
+          <option value="2027">2027</option>
+          <option value="2028">2028</option>
+        </select>
+      </li>
+      <li class="application-question">
         <div class="application-label">Why are you interested in backend systems at LeverCo?</div>
         <textarea name="cards[0][field0]" rows="3"></textarea>
       </li>

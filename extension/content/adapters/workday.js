@@ -904,17 +904,22 @@
       filledRecords.push(rec);
     }
 
-    // Self-Identify signature name + today's date
-    const sigName = findByDaid('name');
+    // Self-Identify signature name + today's date (supports both legacy daid and WD115 `selfIdentifiedDisabilityData--*` IDs)
+    const sigName =
+      findByDaid('name') ||
+      document.querySelector('input[id$="--name"][name="name"], [data-fkit-id$="--name"] input[type="text"]');
     if (sigName && sigName.tagName === 'INPUT' && JH.isVisible(sigName) && !sigName.value && P.full_name) {
       JH.setTextValue(sigName, P.full_name);
       skipElements.add(sigName);
-      const rec = { el: sigName, label: 'Signature Name', widget: 'text', source: 'rule:workday', expected: P.full_name, status: 'filled' };
+      const rec = { el: sigName, label: 'Signature Name', widget: 'text', source: 'rule:workday', expected: P.full_name, status: 'filled', selector: JH.describeElementSelector(sigName) };
       trace.push(rec);
       filledRecords.push(rec);
     }
 
-    const sigDate = findByDaid('dateSignedOn');
+    const sigDate =
+      findByDaid('dateSignedOn') ||
+      findByDaid('formField-dateSignedOn') ||
+      document.querySelector('[id$="--dateSignedOn"], [data-fkit-id$="--dateSignedOn"]');
     if (sigDate) {
       const now = new Date();
       const monthEl = sigDate.querySelector('[data-automation-id="dateSectionMonth-input"]');
@@ -925,13 +930,24 @@
         (dayEl && JH.isVisible(dayEl) && !dayEl.value) ||
         (yearEl && JH.isVisible(yearEl) && !yearEl.value);
       if (needSign) {
+        const mm = now.getMonth() + 1;
+        const dd = now.getDate();
+        const yyyy = now.getFullYear();
         await fillSegmentedDate(
           sigDate,
-          now.getMonth() + 1,
-          now.getFullYear(),
+          mm,
+          yyyy,
           { month: monthEl, day: dayEl, year: yearEl },
-          now.getDate()
+          dd
         );
+        trace.push({
+          label: 'Signature Date',
+          widget: 'wddate',
+          source: 'rule:workday',
+          expected: `${String(mm).padStart(2, '0')}/${String(dd).padStart(2, '0')}/${yyyy}`,
+          status: 'filled',
+          selector: JH.describeElementSelector(sigDate),
+        });
       }
       if (monthEl) skipElements.add(monthEl);
       if (dayEl) skipElements.add(dayEl);

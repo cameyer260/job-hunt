@@ -165,7 +165,7 @@
     }
 
     const hostSignal = /(?:^|\.)(careers?|jobs?|apply|recruit(?:ing|ment)?|talent|hiring)\./.test(host);
-    const pathSignal = /apply|career|job|recruit|intern|position|application|opening/.test(pathname);
+    const pathSignal = /apply|career|job|recruit|intern|position|application|opening|hiring/.test(pathname);
     // Only check explicit job/application query param keys — never free-text search params like ?q=intern
     const querySignal = /[?&](?:job_?id|req_?id|requisition_?id|position_?id|opening_?id|application_?id|apply|gh_jid)=/.test(search);
     if (hostSignal || pathSignal || querySignal) {

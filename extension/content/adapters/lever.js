@@ -44,54 +44,76 @@
       filledRecords.push(rec);
     }
 
-    // Lever location autocomplete (`input.location-input` / `input[name="location"]`)
-    JH.throwIfCancelled();
+    // Reserve Lever location autocomplete so Generic sweep doesn't fill & blur it prematurely
     const locInput = document.querySelector('input[name="location"], input.location-input');
     if (locInput && JH.isVisible(locInput) && !locInput.value) {
-      const locVal = [P.city, P.state_abbr || P.state].filter(Boolean).join(', ');
-      if (locVal) {
-        JH.setTextValue(locInput, P.city || locVal, { noBlur: true });
-        locInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }));
-        let match = null;
-        const deadline = Date.now() + 1800;
-        while (Date.now() < deadline) {
-          await JH.fillSleep(200);
-          const sug = Array.from(
-            document.querySelectorAll('.dropdown-results > div, .dropdown-results li, .dropdown-container [role="option"], [class*="location"] [role="option"]')
-          ).filter((n) => JH.isVisible(n) && JH.txt(n).length > 1);
-          if (sug.length) {
-            match = JH.pickBestOption(sug, [locVal, `${P.city}, ${P.state}`, P.city], 'Location');
-            if (match) break;
-          }
-        }
-        JH.throwIfCancelled();
-        if (match) {
-          JH.mouseClick(match);
-          await JH.fillSleep(150);
-        } else {
-          // Do NOT blur on Lever location-input without a picked suggestion (Lever clears unpicked text on blur)
-          JH.setTextValue(locInput, locVal, { noBlur: true });
-        }
-        skipElements.add(locInput);
-        const rec = {
-          el: locInput,
-          label: 'Location',
-          widget: 'text',
-          semanticKey: 'personal.location_full',
-          source: 'rule:lever',
-          expected: match ? JH.txt(match) : locVal,
-          status: 'filled',
-          selector: JH.describeElementSelector(locInput),
-        };
-        trace.push(rec);
-        filledRecords.push(rec);
-      }
+      skipElements.add(locInput);
     }
 
     const more = await JH.adapters.Generic.fill({
       ...ctx,
       skipElements,
     });
+
+    // Run Lever location autocomplete LAST so subsequent field focus doesn't blur/clear unpicked text
+    JH.throwIfCancelled();
+    if (locInput && JH.isVisible(locInput) && !locInput.value) {
+      const locVal = [P.city, P.state_abbr || P.state].filter(Boolean).join(', ');
+      if (locVal) {
+        const queries = [locVal, P.city].filter((v, i, a) => v && a.indexOf(v) === i);
+        let match = null;
+        for (const q of queries) {
+          JH.throwIfCancelled();
+          JH.setTextValue(locInput, q, { noBlur: true });
+          locInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }));
+          const deadline = Date.now() + 1000;
+          while (Date.now() < deadline) {
+            await JH.fillSleep(180);
+            const sug = Array.from(
+              document.querySelectorAll(
+                '.dropdown-results > *, .dropdown-results li, .dropdown-location, .dropdown-container [role="option"], [class*="location"] [role="option"], .pac-item'
+              )
+            ).filter((n) => JH.isVisible(n) && JH.txt(n).length > 1);
+            if (sug.length) {
+              match = JH.pickBestOption(sug, [locVal, `${P.city}, ${P.state}`, P.city], 'Location') || sug[0];
+              if (match) break;
+            }
+          }
+          if (match) break;
+        }
+        JH.throwIfCancelled();
+        if (match) {
+          JH.mouseClick(match);
+          await JH.fillSleep(150);
+          const rec = {
+            el: locInput,
+            label: 'Location',
+            widget: 'text',
+            semanticKey: 'personal.location_full',
+            source: 'rule:lever',
+            expected: JH.txt(match),
+            status: 'filled',
+            selector: JH.describeElementSelector(locInput),
+          };
+          trace.push(rec);
+          filledRecords.push(rec);
+        } else {
+          JH.setTextValue(locInput, locVal, { noBlur: true });
+          const rec = {
+            el: locInput,
+            label: 'Location',
+            widget: 'text',
+            semanticKey: 'personal.location_full',
+            source: 'rule:lever',
+            expected: locVal,
+            status: 'filled',
+            selector: JH.describeElementSelector(locInput),
+          };
+          trace.push(rec);
+          filledRecords.push(rec);
+        }
+      }
+    }
 
     return filledRecords.concat(more);
   }

@@ -471,7 +471,12 @@ def main():
                 )
                 assert page.input_value('input[name="urls[GitHub]"]') == "https://github.com/alexrivera-test"
                 assert page.is_checked('input[name="reloc"][value="Yes"]')
-                print("[PASS] Lever: canonical fields, URLs, radio group, PDF upload")
+                assert page.input_value("#lev_start") == "05/2027", f"Expected MM/YYYY start date '05/2027', got {page.input_value('#lev_start')!r}"
+                assert page.input_value("#lev_hs_year") != "2027", "High School graduation year wrongly filled with college grad year 2027!"
+                assert page.input_value("#lev_uni") == "Other (School Not Listed)", f"Long university select failed: {page.input_value('#lev_uni')!r}"
+                assert page.input_value("#lev_grad_year") == "2027", f"Long intended graduation year select failed: {page.input_value('#lev_grad_year')!r}"
+                assert "Failed 0" in get_overlay_status(page), f"Lever should have 0 failures, got: {get_overlay_status(page)!r}"
+                print("[PASS] Lever: canonical fields, URLs, radio, MM/YYYY start date, long university & grad year selects, PDF upload")
 
                 # ── TEST 4: Workday fixture (STRICT controlled React inputs + repeating panels + searchable typeahead!) ──
                 page.goto(f"{fixture_base}/workday.html", wait_until="networkidle")
@@ -496,7 +501,7 @@ def main():
                 # Wait for fill + 300ms read-back verification to finish cleanly
                 page.wait_for_function(
                     "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
-                    timeout=18000,
+                    timeout=30000,
                 )
                 time.sleep(0.3)
                 source_chip = page.text_content("#source_chips [data-automation-id='selectedItem']")
@@ -537,6 +542,9 @@ def main():
                 assert page.input_value("#primaryQuestionnaire--desiredStart-dateSectionDay-input") == "15"
                 assert page.input_value("#primaryQuestionnaire--desiredStart-dateSectionYear-input") == "2027"
                 assert page.text_content("#primaryQuestionnaire--essential").strip() == "Yes"
+                assert page.text_content("#primaryQuestionnaire--essentialLong").strip() == "Yes", (
+                    f"Long essential functions question failed: {page.text_content('#primaryQuestionnaire--essentialLong')!r}"
+                )
                 assert page.text_content("#primaryQuestionnaire--berkshire").strip() == "No"
                 assert page.text_content("#secondaryQuestionnaire--minGpa").strip() == "Yes", (
                     f"Min 3.0 GPA question should be 'Yes' for 3.57 GPA, got {page.text_content('#secondaryQuestionnaire--minGpa')!r}"
@@ -563,6 +571,12 @@ def main():
                 )
                 assert page.text_content("#wd_veteran_ofccp").strip() == "I am not a protected veteran", (
                     f"3-option OFCCP veteran dropdown should pick 'I am not a protected veteran', got {page.text_content('#wd_veteran_ofccp')!r}"
+                )
+                assert page.is_checked('[id="6a39cd4e-ethnicityMulti"]') and not page.is_checked('[id="6a39cd4d-ethnicityMulti"]'), (
+                    "Workday ethnicityMulti checkbox group must fall back to White (Not Hispanic or Latino) via eeo.race!"
+                )
+                assert page.input_value("#selfIdentifiedDisabilityData--dateSignedOn-dateSectionYear-input") != "", (
+                    "WD115 Self-Identify dateSignedOn was not filled with today's date!"
                 )
                 assert page.input_value('#workExperience-4--jobTitle') == "Software Engineer Intern"
                 assert page.input_value('#workExperience-4--companyName') == "ExampleTech"
@@ -738,7 +752,7 @@ def main():
                 click_overlay(page, "btnFill")
                 page.wait_for_function(
                     "() => (document.getElementById('jh-autofill-root')?.shadowRoot?.getElementById('statusBox')?.textContent || '').startsWith('Filled ')",
-                    timeout=20000,
+                    timeout=30000,
                 )
                 assert page.locator('#skills_chips [data-automation-id="selectedItem"]').count() == 10
                 assert page.input_value("#webAddress-1--url") == "https://alexrivera.test"
@@ -776,6 +790,11 @@ def main():
                   <form>
                     <label for="g_fn">First Name</label><input id="g_fn" type="text" autocomplete="given-name" />
                     <label for="g_em">Email</label><input id="g_em" type="email" />
+                    <label for="g_sec_phone">Secondary Phone</label><input id="g_sec_phone" type="tel" />
+                    <label for="g_country_reg">Country/Region</label>
+                    <select id="g_country_reg"><option value="">Select</option><option value="US">United States</option><option value="CA">Canada</option></select>
+                    <label for="g_ret_prog">Will you be returning to an undergraduate or graduate program after the internship if selected?</label>
+                    <select id="g_ret_prog"><option value="">Select</option><option value="Yes">Yes</option><option value="No">No</option></select>
                     <label for="g_comp">What is your desired compensation?</label><input id="g_comp" type="text" oninput="this.value = this.value.replace(/[^0-9]/g, '')" />
                     <label for="g_why">Why do you want to join StartupCo?</label><textarea id="g_why"></textarea>
                   </form>
@@ -788,7 +807,7 @@ def main():
                         return route.fulfill(status=200, content_type="text/html", body=google_search_html)
                     if url.startswith("https://example-blog.test/intern-guide"):
                         return route.fulfill(status=200, content_type="text/html", body=generic_blog_html)
-                    if url.startswith("https://startupco.test/careers/apply"):
+                    if url.startswith("https://startupco.test/careers/apply") or url.startswith("https://join.example-firm.test/hiring"):
                         return route.fulfill(status=200, content_type="text/html", body=generic_app_html)
                     if route.request.method in ("POST", "PUT", "PATCH") and "127.0.0.1" not in url:
                         return route.abort()
@@ -818,7 +837,16 @@ def main():
                     timeout=8000,
                 )
                 assert page.input_value("#g_comp") == "90000"
+                assert page.input_value("#g_sec_phone") == "", "Secondary Phone trap was wrongly filled!"
+                assert page.input_value("#g_country_reg") == "US", f"Country/Region wrongly matched state instead of country: {page.input_value('#g_country_reg')!r}"
+                assert page.input_value("#g_ret_prog") == "Yes", f"Returning to undergraduate program failed: {page.input_value('#g_ret_prog')!r}"
                 assert "Failed 0" in get_overlay_status(page), f"Numeric-stripped salary wrongly flagged failed_to_stick: {get_overlay_status(page)!r}"
+
+                # Verify custom `/hiring` career pages (e.g. join.kittelson.com/hiring) activate Generic overlay + Draft bar
+                page.goto("https://join.example-firm.test/hiring", wait_until="domcontentloaded")
+                wait_overlay_ready(page)
+                time.sleep(0.3)
+                assert page.locator("[data-jh-draft-bar]").count() == 1, "Expected Draft bar on /hiring application page!"
 
                 # Verify close (×) button removes overlay + inline draft bars and stays dismissed across DOM mutations
                 click_overlay(page, "btnClose")

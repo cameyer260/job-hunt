@@ -444,8 +444,14 @@
     JH.throwIfCancelled();
     const match = pickBestOption(options, candidates, label);
     if (match) {
+      match.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       mouseClick(match);
       await JH.fillSleep(160);
+      // If Workday's scroll container swallowed the first click on a long dropdown, retry native click
+      if (/^(select one|select|choose|--)$/i.test(JH.txt(button)) && match.isConnected && JH.isVisible(match)) {
+        match.click();
+        await JH.fillSleep(140);
+      }
       highlightSuccess(button);
       return { ok: true, selectedText: JH.txt(match) };
     }
