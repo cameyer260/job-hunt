@@ -486,7 +486,7 @@
     // Let SSR React apps (e.g. job-boards.greenhouse.io Remix, Eightfold) finish hydrating before injecting DOM nodes.
     await JH.sleep(500);
     if (!JH.isJobApplicationPage()) {
-      // Retry briefly on slow-hydrating Generic SPA career pages (never retries on non-app hosts where detectAts() is null)
+      // On career/job portals (Generic), watch lazily for SPA navigation or "Apply" drawer rendering the form
       if (JH.detectAts() !== 'Generic') return;
       let ready = false;
       for (const delay of [1000, 1500, 2000]) {
@@ -496,7 +496,28 @@
           break;
         }
       }
-      if (!ready) return;
+      if (!ready) {
+        let lazyTimer = null;
+        const lazyObs = new MutationObserver(() => {
+          if (dismissed || overlay) {
+            lazyObs.disconnect();
+            return;
+          }
+          clearTimeout(lazyTimer);
+          lazyTimer = setTimeout(() => {
+            if (dismissed || overlay) {
+              lazyObs.disconnect();
+              return;
+            }
+            if (JH.isJobApplicationPage()) {
+              lazyObs.disconnect();
+              initTopFrame();
+            }
+          }, 900);
+        });
+        lazyObs.observe(document.documentElement, { childList: true, subtree: true });
+        return;
+      }
     }
 
     const ctx = JH.extractJobContext();

@@ -338,9 +338,17 @@
 
   JH.getFieldLabel = (el) => {
     if (!el) return '';
-    if (el.type === 'radio' || el.type === 'checkbox') {
+    if (el.type === 'radio') {
       const gq = JH.getRadioGroupQuestion(el);
       if (gq) return gq.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+    }
+    if (el.type === 'checkbox') {
+      const cbBox = JH.getChoiceGroup?.(el);
+      const cbCount = cbBox ? cbBox.querySelectorAll('input[type="checkbox"]').length : 1;
+      if (cbCount >= 2) {
+        const gq = JH.getRadioGroupQuestion(el);
+        if (gq) return gq.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+      }
     }
 
     // 1. Explicit aria-labelledby
@@ -368,14 +376,18 @@
     if (aria && !PLACEHOLDER_LABEL_RE.test(aria)) return aria;
 
     // 4. ATS dedicated question labels (Lever, Ashby, Workday primaryQuestionnaire / formField)
-    const atsBox = el.closest(
+    const rawAtsBox = el.closest(
       '.application-question, [class*="application-question"], .ashby-application-form-field-entry, [data-automation-id^="formField-"], [data-fkit-id^="primaryQuestionnaire"], [data-fkit-id^="secondaryQuestionnaire"], fieldset'
     );
+    const nonChoiceCount = (node) =>
+      node.querySelectorAll('input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]), select, textarea').length;
+    const atsBox = rawAtsBox && (rawAtsBox.tagName !== 'FIELDSET' || nonChoiceCount(rawAtsBox) <= 1) ? rawAtsBox : null;
     if (atsBox) {
       const dedicated = Array.from(
         atsBox.querySelectorAll('.application-label, label, legend, [data-automation-id="richText"], [data-automation-id*="label"], p')
       ).find((n) => {
         if (n.contains(el) || n.closest('[data-jh-ui="true"]')) return false;
+        if (n.tagName === 'LABEL' && n.htmlFor && n.htmlFor !== el.id) return false;
         const t = JH.txt(n).replace(/\*/g, '').trim();
         return t && t.length >= 3 && !PLACEHOLDER_LABEL_RE.test(t);
       });
@@ -398,17 +410,21 @@
       return el.placeholder.replace(/\*/g, '').trim();
     }
 
-    // 7. Nearest fieldset legend or ancestor label (bounded walk)
+    // 7. Nearest single-control fieldset legend or ancestor label (bounded walk — never cross into multi-field containers!)
     const fs = el.closest('fieldset');
-    if (fs) {
+    if (fs && nonChoiceCount(fs) <= 1) {
       const leg = fs.querySelector('legend');
       if (leg && JH.txt(leg)) return JH.txt(leg).replace(/\*/g, '').trim();
     }
 
     let parent = el.parentElement;
-    for (let depth = 0; depth < 5 && parent; depth++) {
-      const lbl = parent.querySelector(':scope > label, :scope > .label, :scope > legend, :scope > div > label');
-      if (lbl && !lbl.closest('[data-jh-ui="true"]') && JH.txt(lbl)) {
+    for (let depth = 0; depth < 5 && parent && parent !== document.body; depth++) {
+      if (nonChoiceCount(parent) > 1) break;
+      const lbls = Array.from(parent.querySelectorAll(':scope > label, :scope > .label, :scope > legend, :scope > div > label'));
+      const lbl = lbls.find(
+        (n) => !n.closest('[data-jh-ui="true"]') && !(n.tagName === 'LABEL' && n.htmlFor && n.htmlFor !== el.id) && JH.txt(n)
+      );
+      if (lbl) {
         return JH.txt(lbl).replace(/\*/g, '').trim();
       }
       parent = parent.parentElement;

@@ -51,7 +51,7 @@
     ['personal.state', (i) => SHORT_LABEL(i) && (i.ac === 'address-level1' || /\b(state|province|region|countryregion)\b/.test(i.hay)) && !/\b(united states|please state|state whether|state your|export|itar|ear|compliance)\b/.test(i.hay) && !(/\bcountry\s*[\/_-]\s*region\b/.test(i.hay) || (/\bcountry\b/.test(i.label) && !/\b(state|province)\b/.test(i.label)))],
     ['personal.postal_code', (i) => SHORT_LABEL(i) && (i.ac === 'postal-code' || /\b(postal|zip)[\s_-]?code\b|\bzip\b|\bpostcode\b/.test(i.hay))],
     ['personal.country', (i) => SHORT_LABEL(i) && (i.ac === 'country' || i.ac === 'country-name' || /\bcountry\s*[\/_-]\s*region\b/.test(i.hay) || (/\bcountry\b/.test(i.hay) && !/\b(code|phone|calling|dial|region|state|citizenship|residency|sanction|export|authoriz\w*|eligib\w*|work|sponsor\w*|based)\b/.test(i.hay))) && !/\b(code|phone|calling|dial|citizenship|residency|sanction|export|authoriz\w*|eligib\w*|work|sponsor\w*|based)\b/.test(i.hay)],
-    ['personal.location_full', (i) => SHORT_LABEL(i) && !i.inRepeatingSection && !/workexperience|education/i.test(`${i.id} ${i.name}`) && (/\b(current\s*location|your\s*location|where are you located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
+    ['personal.location_full', (i) => SHORT_LABEL(i) && !i.inRepeatingSection && !/workexperience|education/i.test(`${i.id} ${i.name}`) && (/\b(current\s*location|your\s*location|where\s+are\s+you\s+(?:currently\s+)?located|location \(city\))\b/.test(i.hay) || i.label === 'location')],
 
     // Work authorization & sponsorship (match sponsorship/immigration support BEFORE general work_auth
     // so phrasings like "Will you require Immigration Support to maintain work authorization" map to requires_sponsorship)
@@ -85,10 +85,29 @@
             i.hay
           )),
     ],
-    ['work_auth.us_citizen', (i) => /\bu\.?s\.?\s*citizen\b|\bcitizen\s+of\s+the\s+united\s+states\b/.test(i.hay) && !/\b(export|sanction|embargo|cuba|iran|north korea|syria|russia|crimea|most recent country)\b/.test(i.hay)],
+    [
+      'work_auth.us_citizen',
+      (i) =>
+        (/\bu\.?s\.?\s*citizen\b|\bcitizen\s+of\s+the\s+united\s+states\b|\b8\s*u\.?s\.?c\.?\s*1324b\b/.test(i.hay) ||
+          (/\bprotected\s+individual\b/.test(i.hay) && /\bu\.?s\.?\s*export\s+control|\bitar\b|\bear\b/.test(i.hay))) &&
+        !/\b(sanction|embargo|cuba|iran|north korea|syria|russia|crimea|belarus|most recent country|citizenship\s+status)\b/.test(
+          i.hay
+        ),
+    ],
     ['work_auth.over_18', (i) => /\b(over|at least|older than)\s+(the\s+age\s+of\s+)?18\b|\b18\s*(years|or older|\+)\b|\bage\s+of\s+18\b|\blegal working age\b/.test(i.hay)],
 
-    // Education (top-level flat forms; Workday repeating panels handled explicitly)
+    // Education (check enrollment/currently_attending BEFORE school & degree so yes/no questions like
+    // "Are you currently enrolled at a university?" or "Are you currently enrolled in a degree program?" map cleanly)
+    [
+      'education.currently_attending',
+      (i) =>
+        (/\bcurrently\s+(enrolled|attending|pursuing)\b|\breturning\s+to\s+(?:an?\s+)?(school|university|college|undergraduate|graduate|degree|academic)\b/.test(
+          i.hay
+        ) &&
+          !/\b(gpa|grade\s*point|grad(uation)?\s+year)\b|\b(which|what|when|provide|enter|include)\b.{0,40}\b(school|university|college|degree|major|gpa|date|year|month)\b/.test(
+            i.hay
+          )),
+    ],
     [
       'education.school',
       (i) =>
@@ -106,7 +125,7 @@
           i.hay
         ) && /\bdegrees?\b/.test(i.hay),
     ],
-    ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/\b(year|date|month|already\s+completed)\b/.test(i.hay)],
+    ['education.degree', (i) => SHORT_LABEL(i) && /\bdegree\b/.test(i.hay) && !/^\s*when\b|\b(year|date|month|already\s+completed|complete\s+your\s+degree|finish\s+your\s+degree)\b/.test(i.hay)],
     ['education.field_of_study', (i) => SHORT_LABEL(i) && /\b(field\s+of\s+study|major|discipline|area\s+of\s+study)\b/.test(i.hay)],
     ['education.meets_min_gpa', (i) => /\b(minimum|at\s+least|above|greater\s+than|>=?|meet\w*)\b.{0,30}\b\d\.\d{1,2}\b.{0,35}\bgpa\b|\bgpa\b.{0,30}\b(minimum|at\s+least|above|greater\s+than|>=?)\b.{0,20}\b\d\.\d{1,2}\b/.test(i.hay)],
     [
@@ -119,7 +138,14 @@
             ))) &&
         !/\b(comments?|notes?|explain|describe|elaborate)\b/.test(i.hay),
     ],
-    ['education.grad_date', (i) => (i.rawLabel || '').length <= 100 && /\b(expected\s+)?grad(uation)?\s+date\b/.test(i.hay) && /\bmonth\b/.test(i.hay) && !/\bhigh\s+school\b/.test(i.hay)],
+    [
+      'education.grad_date',
+      (i) =>
+        (i.rawLabel || '').length <= 120 &&
+        ((/\b(expected\s+)?grad(uation)?\s+date\b/.test(i.hay) && /\bmonth\b/.test(i.hay)) ||
+          /\bwhen\s+do\s+you\s+(?:expect\s+to\s+)?(?:graduat\w*|complete\s+your\s+degree|finish\s+your\s+degree)\b/.test(i.hay)) &&
+        !/\bhigh\s+school\b/.test(i.hay),
+    ],
     [
       'education.grad_year',
       (i) =>
@@ -136,16 +162,6 @@
     ['education.grad_month', (i) => SHORT_LABEL(i) && (/\bgrad(uation)?\s*month\b|\bend\s+date\s+month\b/.test(i.hay))],
     ['education.start_year', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+year\b/.test(i.hay)],
     ['education.start_month', (i) => SHORT_LABEL(i) && /\bstart\s+date\s+month\b/.test(i.hay)],
-    [
-      'education.currently_attending',
-      (i) =>
-        /\bcurrently\s+(enrolled|attending|pursuing)\b|\breturning\s+to\s+(?:an?\s+)?(school|university|college|undergraduate|graduate|degree|academic)\b/.test(
-          i.hay
-        ) &&
-        !/\b(gpa|grade\s*point|grad(uation)?\s+year)\b|\b(which|what|when|provide|enter|include)\b.{0,40}\b(school|university|college|degree|major|gpa|date|year|month)\b/.test(
-          i.hay
-        ),
-    ],
     ['experience.has_prior_internship', (i) => /\b(prior|previous|past)\b.{0,25}\b(intern(ship)?|co-?op)\b|\bcompleted\s+(an?|any)\s+(prior\s+|previous\s+)?(intern(ship)?|co-?op)\b/.test(i.hay) && !/\b(at|with)\s+[a-z]+\s*\??$/.test(i.hay)],
 
     // EEO / Voluntary disclosures
@@ -159,6 +175,7 @@
     ],
     ['eeo.race', (i) => /\b(race|racial|ethnic\w*)\b/.test(i.hay)],
     ['eeo.gender', (i) => /\bgender\b|\bsex\b/.test(i.hay) && !/\bsexual\s+orientation\b|\btransgender\b/.test(i.hay)],
+    ['eeo.lgbtq_member', (i) => /\b(member\s+of|part\s+of|consider\s+yourself|identify\s+as)\b.{0,95}\blgbtq/i.test(i.hay)],
     ['eeo.sexual_orientation', (i) => /\bsexual\s+orientation\b|\blgbtq/.test(i.hay)],
     ['eeo.transgender', (i) => /\btransgender\b/.test(i.hay)],
     [
@@ -170,7 +187,7 @@
     ['eeo.disability_status', (i) => /\bdisabilit\w*\b/.test(i.hay)],
 
     // Common screening defaults
-    ['defaults.how_did_you_hear', (i) => /how did you (hear|learn|find)|how.{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourcesection/.test(i.hay)],
+    ['defaults.how_did_you_hear', (i) => /(how|where)\s+did\s+you\s+(?:\w+\s+){0,2}(hear|learn|find)|(how|where).{0,30}\b(hear|find)\b.{0,20}\b(us|role|position|job|about)\b|referral\s*source|sourcesection/.test(i.hay)],
     [
       'defaults.willing_to_relocate',
       (i) =>
@@ -311,6 +328,14 @@
       case 'eeo.hispanic_or_latino': return EEO.hispanic_or_latino || null;
       case 'eeo.race': return EEO.race || null;
       case 'eeo.gender': return EEO.gender || null;
+      case 'eeo.lgbtq_member': {
+        const ori = String(EEO.sexual_orientation || '').toLowerCase();
+        const trans = String(EEO.transgender || '').toLowerCase();
+        if (!ori && !trans) return null;
+        if (/hetero|straight/.test(ori) && (!trans || trans === 'no')) return 'No';
+        if (ori && !/decline|prefer not/.test(ori)) return 'Yes';
+        return null;
+      }
       case 'eeo.sexual_orientation': return EEO.sexual_orientation || null;
       case 'eeo.transgender': return EEO.transgender || null;
       case 'eeo.veteran_status': return EEO.veteran_status || null;
@@ -385,6 +410,32 @@
       push('Other (School Not Listed)');
       push('Other (Not Listed)');
       push('Other');
+    } else if (semanticKey === 'education.grad_date') {
+      const e = profile.education?.[0];
+      if (e?.end_year) {
+        const m = Number(e.end_month || 0);
+        if (m >= 1 && m <= 12) {
+          push(`${JH.MONTHS[m]} ${e.end_year}`);
+          const season = m >= 8 ? 'Fall' : m <= 5 ? 'Spring' : 'Summer';
+          push(`${season} ${e.end_year}`);
+          push(`${String(m).padStart(2, '0')}/${e.end_year}`);
+        }
+        push(String(e.end_year));
+      }
+    } else if (semanticKey === 'work_auth.us_citizen') {
+      if (profile.work_authorization?.us_citizen) {
+        push('Yes');
+        push('U.S. Citizen');
+        push('US Citizen');
+        push('A United States Citizen');
+      }
+    } else if (semanticKey === 'eeo.lgbtq_member') {
+      push(primaryValue);
+      if (String(primaryValue || '').toLowerCase() === 'no') {
+        push('No');
+        push('Heterosexual');
+        push('Straight');
+      }
     } else if (semanticKey === 'education.completed_degree') {
       if (/not\s+yet\s+completed/i.test(String(primaryValue || ''))) {
         push('I have not yet completed a degree');

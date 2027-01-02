@@ -4,7 +4,7 @@
 (() => {
   const JH = (window.JH = window.JH || {});
 
-  const RESUME_INPUT_RE = /\b(resume|cv|curriculum vitae)\b/i;
+  const RESUME_INPUT_RE = /\b(r[eé]sum[eé]|cv|curriculum\s+vitae)\b/i;
   const NOT_RESUME_INPUT_RE = /\b(cover letter|transcript|portfolio|writing sample|autofill|auto-fill|parse|import)\b/i;
 
   function mouseClick(el) {
@@ -218,16 +218,20 @@
       }
 
       // 6. Token overlap scoring for verbose EEO / sponsorship / veteran / disability statements
-      if (wantWords.length >= 2) {
+      // Skip loose overlap for school/university pickers so unknown schools fall through to "Other"
+      // instead of selecting a completely wrong university that shares generic words like "University".
+      const isSchoolField = /\b(school|university|college|institution)\b/i.test(label);
+      if (wantWords.length >= 2 && !isSchoolField) {
         let best = null;
         let bestScore = 0;
         const significant = wantWords.filter((w) => w.length >= 3);
         for (const item of eligible) {
+          const itemWordSet = new Set(item.expanded.split(' ').filter(Boolean));
           let score = 0;
           if (/not a.*veteran|no.*disability/.test(wantNorm) && /\bno\b|not a/.test(item.normText)) score += 3;
           if (wantPosHispanic && /\bhispanic\b|\blatino\b|\blatinx\b/.test(item.normText)) score += 5;
           for (const w of significant) {
-            if (item.expanded.includes(w)) score += 1;
+            if (itemWordSet.has(w)) score += 1;
           }
           if (score > bestScore && score >= Math.min(2, significant.length)) {
             bestScore = score;
@@ -390,10 +394,11 @@
       addQ(baseQuery);
       if (words.length >= 3) addQ(words.slice(0, 3).join(' '));
       if (words.length >= 2 && words[words.length - 1].length >= 6) addQ(words[words.length - 1]);
-      for (const fallback of candList.slice(1, 3)) {
-        addQ(fallback);
+      for (const fallback of candList.slice(1, 4)) {
+        addQ(/^other\b/i.test(fallback) ? 'Other' : fallback);
       }
 
+      const primaryQueries = new Set([baseQuery, words.slice(0, 3).join(' '), words[words.length - 1]].filter(Boolean));
       for (const query of queries) {
         JH.throwIfCancelled();
         if (!query) continue;
@@ -403,8 +408,8 @@
           await JH.fillSleep(180);
           options = getOptions();
           if (options.length) {
-            // Only fall back to secondary candidates ("Other") once we're actually querying them
-            const activeCands = query === candList[1] || query === candList[2] ? candList : [firstCand];
+            // Only fall back to secondary candidates ("Other") once we're actually querying fallback terms
+            const activeCands = primaryQueries.has(query) ? [firstCand] : candList;
             match = pickBestOption(options, activeCands, label);
             if (match) break;
           }
